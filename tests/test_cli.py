@@ -39,6 +39,7 @@ def test_helper_starts_the_service_and_ocp_on_this_mac(
         "ocp_health_url": "http://127.0.0.1:3456/health",
         "log_dir": str(tmp_path / "logs"),
         "tmp_dir": str(tmp_path / "tmp"),
+        "helper_link_path": str(tmp_path / "helper.json"),
     }
 
 

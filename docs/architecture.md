@@ -20,7 +20,8 @@ those.
                                                                         ├──▶ servers/memory/  → profile.md
                                                                         ├──▶ servers/reminders/ → reminders.db
                                                                         ├──▶ servers/todos/  → todos.db
-                                                                        └──▶ servers/desk/   (fill text, typed by the helper)
+                                                                        ├──▶ servers/desk/   (fill text, typed by the helper)
+                                                                        └──▶ servers/computer/ ──loopback──▶ the helper (steps on the Mac)
 ```
 
 ## Packages and what they own
@@ -71,6 +72,28 @@ loop never imports a server or an integration.
 5. The CLI prints the result as one line before speaking; the helper types the
    fill into the noted field, at the cursor, without pressing any key. It
    refuses terminals and password fields (`FillRules` in the helper).
+
+## A task on the Mac, end to end
+
+1. The helper sends every question with `--control` (`can_control`), and from
+   then until the answer arrives its control endpoint (`Control.swift`, loopback
+   only, token in `helper.json`) accepts steps.
+2. The model calls `computer__open_url`, `computer__click` and the rest. They
+   are `local_control`: the loop runs them without asking, but only when the
+   event says `can_control`, and once one has run the run may take up to
+   `GROOT_CONTROL_MAX_STEPS` rounds instead of `GROOT_MAX_TOOL_ROUNDS`.
+3. `servers/computer` passes each step to the helper. `ControlRules` refuses
+   off-limits apps and password fields, or asks the user (**Do It** / **Stop**)
+   before a Send/Buy/Delete-style click or a Return in a messaging app. Then the
+   helper posts the input and answers with a screenshot of the main display,
+   without Groot's own windows or any off-limits app.
+4. The screenshot goes back to the model in the tool result. It is other
+   people's text, so the run is tainted (`untrusted_content`). Adapters keep
+   only the latest three step screenshots in the transcript
+   (`SCREENSHOTS_KEPT`; the OpenAI Responses transcript is held by OpenAI, so
+   it keeps them all).
+5. Esc stops the helper's `groot ask` and makes the endpoint refuse every
+   further step, so the run ends at its next step whatever the model wants.
 
 ## A timer, end to end
 
@@ -142,6 +165,9 @@ Never edit one that has shipped.
 | Memory, to-dos and physical tools refused after untrusted content | `RunState.read_untrusted`, `clean_run_only` in the registry |
 | A run carrying the screen starts tainted; screen text cannot close its block | `agent/loop.py`, `agent/prompt.py` (`build_user_turn`) |
 | Fills offered only to clients that can type, one per answer, never submitted | `local_input` in `domain/permissions.py`, `agent/loop.py`, `clients/macos/Sources/Fill.swift` |
+| Steps on the Mac only from the helper, only while it answers, stopped by Esc | `local_control`, `can_control` in `agent/loop.py`; `Controller` in `clients/macos/Sources/Control.swift` |
+| Off-limits apps, password fields, and a yes before sending, buying or deleting, in code | `clients/macos/Sources/ControlRules.swift` (checked by `Groot --self-test`) |
+| The control endpoint is loopback only, with a per-launch token only the user can read | `ControlServer` in `Control.swift`, `servers/computer/helper.py` |
 | No raw fields reach the model | `domain/calendar.py`, `domain/mail.py` (`for_model`), `domain/text.py` |
 | Safety rules drop OTPs and resets before your rules run | `servers/rules/rulebook/mail.py` (`SENSITIVE_SUBJECT`) |
 | Read-only Google scopes; `calendar.events` only with holds on | `integrations/google/oauth.py` (`required_scopes`) |

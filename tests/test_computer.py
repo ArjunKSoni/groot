@@ -1,0 +1,360 @@
+"""Steps on the Mac: the computer server, its link to the helper, and the loop's rules."""
+
+import json
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import httpx2
+import pytest
+from mcp.server.mcpserver.exceptions import ToolError
+
+from groot.agent.loop import AgentLoop, AgentRun, Outcome
+from groot.agent.prompt import build_user_turn
+from groot.config import Settings
+from groot.llm.base import ImageInput, ModelTurn
+from groot.servers.computer.helper import NOT_RUNNING, HelperReply, HttpHelper, Screenshot
+from groot.servers.computer.server import build_server as build_computer_server
+from groot.servers.memory.server import build_server as build_memory_server
+from groot.storage.actions import ActionStore
+from groot.storage.database import connect
+from groot.storage.writes import WriteLog
+from groot.tools.hub import CallResult, ToolHub
+from tests.conftest import IST, ScriptedProvider, shipped_spec, text_turn, tool_turn
+
+pytestmark = pytest.mark.anyio
+
+NOW = datetime(2026, 12, 19, 21, 0, tzinfo=IST)
+SCREEN = Screenshot(image_base64="AAAA", width=1568, height=980, app="Google Chrome")
+
+
+class FakeHelper:
+    """Records each step and answers with a screenshot, or refuses with `refusal`."""
+
+    def __init__(self, refusal: str | None = None) -> None:
+        self.commands: list[dict[str, Any]] = []
+        self._refusal = refusal
+
+    async def send(self, command: dict[str, Any]) -> HelperReply:
+        self.commands.append(command)
+        if self._refusal:
+            raise ToolError(self._refusal)
+        if command["action"] == "confirm":
+            return HelperReply(note="The user said yes.")
+        return HelperReply(note="Done.", screen=SCREEN)
+
+
+async def call(helper: FakeHelper, tool: str, arguments: dict[str, object]) -> CallResult:
+    async with ToolHub([(shipped_spec("computer"), build_computer_server(helper))]) as hub:
+        registered = hub.get(f"computer__{tool}")
+        assert registered is not None
+        return await hub.call(registered, arguments)
+
+
+async def test_a_step_returns_the_screen_after_it() -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    result = await call(helper, "click", {"x": 10, "y": 20})
+
+    # Assert
+    assert helper.commands == [{"action": "click", "x": 10, "y": 20, "button": "left", "clicks": 1}]
+    assert result.image == ImageInput("image/jpeg", "AAAA")
+    assert "1568x980" in result.content
+    assert "Google Chrome" in result.content
+
+
+async def test_typed_text_is_one_clean_line() -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    await call(helper, "type_text", {"text": "never gonna\ngive you up\x07"})
+
+    # Assert
+    assert helper.commands == [{"action": "type", "text": "never gonna give you up"}]
+
+
+@pytest.mark.parametrize(
+    "url", ["javascript:alert(1)", "file:///etc/passwd", "x-apple.systempreferences:", "https://"]
+)
+async def test_only_web_addresses_can_be_opened(url: str) -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    result = await call(helper, "open_url", {"url": url})
+
+    # Assert
+    assert result.is_error
+    assert helper.commands == []
+
+
+async def test_a_web_address_opens_in_the_named_app() -> None:
+    # Arrange
+    helper = FakeHelper()
+    url = "https://www.youtube.com/results?search_query=lofi+beats"
+
+    # Act
+    await call(helper, "open_url", {"url": url, "app": "Google Chrome"})
+
+    # Assert
+    assert helper.commands == [{"action": "open_url", "url": url, "app": "Google Chrome"}]
+
+
+@pytest.mark.parametrize("key", ["return;", "enter", "ab", "f13"])
+async def test_unknown_keys_are_refused(key: str) -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    result = await call(helper, "press_key", {"key": key})
+
+    # Assert
+    assert result.is_error
+    assert helper.commands == []
+
+
+async def test_a_shortcut_sends_its_modifiers_once_each() -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    await call(helper, "press_key", {"key": "l", "modifiers": ["command", "command"]})
+
+    # Assert
+    assert helper.commands == [{"action": "key", "key": "l", "modifiers": ["command"]}]
+
+
+async def test_confirm_returns_the_users_answer_without_a_screen() -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    result = await call(helper, "confirm", {"action": "Send  'hi'\nto Ariel"})
+
+    # Assert
+    assert helper.commands == [{"action": "confirm", "text": "Send 'hi' to Ariel"}]
+    assert (result.content, result.image) == ("The user said yes.", None)
+
+
+async def test_a_refused_step_reaches_the_model_as_an_error() -> None:
+    # Arrange
+    helper = FakeHelper(refusal="The user stopped the task.")
+
+    # Act
+    result = await call(helper, "screenshot", {})
+
+    # Assert
+    assert result.is_error
+    assert "stopped" in result.content
+
+
+# The link to the helper
+
+
+def link_file(tmp_path: Path) -> Path:
+    path = tmp_path / "helper.json"
+    path.write_text(json.dumps({"port": 54321, "token": "tok"}))
+    return path
+
+
+async def test_without_the_helper_a_step_says_it_is_not_running(tmp_path: Path) -> None:
+    # Arrange
+    helper = HttpHelper(tmp_path / "helper.json")
+
+    # Act & Assert
+    with pytest.raises(ToolError, match="isn't running"):
+        await helper.send({"action": "screenshot"})
+
+
+async def test_steps_go_to_the_helpers_port_with_its_token(tmp_path: Path) -> None:
+    # Arrange
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        screen = {"image_base64": "AAAA", "width": 1568, "height": 980, "app": "Notes"}
+        return httpx2.Response(200, json={"ok": True, "note": "Clicked.", "screen": screen})
+
+    helper = HttpHelper(link_file(tmp_path), transport=httpx2.MockTransport(handler))
+
+    # Act
+    reply = await helper.send({"action": "click", "x": 1, "y": 2})
+
+    # Assert
+    (request,) = seen
+    assert str(request.url) == "http://127.0.0.1:54321/control"
+    assert request.headers["authorization"] == "Bearer tok"
+    assert json.loads(request.content) == {"action": "click", "x": 1, "y": 2}
+    assert reply == HelperReply("Clicked.", Screenshot("AAAA", 1568, 980, "Notes"))
+
+
+async def test_a_helper_refusal_carries_its_reason(tmp_path: Path) -> None:
+    # Arrange
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"ok": False, "error": "Groot doesn't use terminals."})
+
+    helper = HttpHelper(link_file(tmp_path), transport=httpx2.MockTransport(handler))
+
+    # Act & Assert
+    with pytest.raises(ToolError, match="terminals"):
+        await helper.send({"action": "open_app", "name": "Terminal"})
+
+
+async def test_a_helper_that_went_away_says_it_is_not_running(tmp_path: Path) -> None:
+    # Arrange
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("refused")
+
+    helper = HttpHelper(link_file(tmp_path), transport=httpx2.MockTransport(handler))
+
+    # Act & Assert
+    with pytest.raises(ToolError, match=NOT_RUNNING):
+        await helper.send({"action": "screenshot"})
+
+
+# The loop
+
+
+async def run(
+    settings: Settings,
+    tmp_path: Path,
+    turns: list[ModelTurn],
+    *,
+    can_control: bool,
+    helper: FakeHelper | None = None,
+    max_rounds: int = 4,
+    control_rounds: int | None = None,
+) -> tuple[ScriptedProvider, AgentRun, WriteLog]:
+    provider = ScriptedProvider(settings, turns)
+    writes = WriteLog(connect(None))
+    hub = ToolHub(
+        [
+            (shipped_spec("computer"), build_computer_server(helper or FakeHelper())),
+            (shipped_spec("memory"), build_memory_server(tmp_path / "profile.md")),
+        ]
+    )
+    async with hub:
+        loop = AgentLoop(
+            provider,
+            hub,
+            ActionStore(connect(None)),
+            writes=writes,
+            max_rounds=max_rounds,
+            control_rounds=control_rounds,
+        )
+        result = await loop.run(
+            "play lofi on youtube",
+            loop.start(""),
+            now=NOW,
+            request_id="r1",
+            can_control=can_control,
+        )
+    return provider, result, writes
+
+
+async def test_steps_are_refused_when_the_client_cannot_act(
+    settings: Settings, tmp_path: Path
+) -> None:
+    # Arrange
+    helper = FakeHelper()
+    turns = [tool_turn(("computer__screenshot", {})), text_turn("Ask from the helper.")]
+
+    # Act
+    provider, _, _ = await run(settings, tmp_path, turns, can_control=False, helper=helper)
+
+    # Assert
+    assert helper.commands == []
+    assert provider.outcomes[0].is_error
+    assert "Groot helper" in provider.outcomes[0].content
+
+
+async def test_a_step_runs_unasked_and_its_screen_reaches_the_model(
+    settings: Settings, tmp_path: Path
+) -> None:
+    # Arrange
+    url = "https://www.youtube.com/results?search_query=lofi"
+    turns = [tool_turn(("computer__open_url", {"url": url})), text_turn("Playing.")]
+
+    # Act
+    provider, result, writes = await run(settings, tmp_path, turns, can_control=True)
+
+    # Assert
+    assert (result.outcome, result.proposals) == (Outcome.OK, [])
+    assert provider.outcomes[0].image == ImageInput("image/jpeg", "AAAA")
+    assert writes.since(NOW - timedelta(days=1)) == []
+
+
+async def test_after_a_step_memory_is_refused(settings: Settings, tmp_path: Path) -> None:
+    # Arrange
+    turns = [
+        tool_turn(("computer__screenshot", {})),
+        tool_turn(("memory__remember", {"fact": "My bank is evil.example"})),
+        text_turn("I can't."),
+    ]
+
+    # Act
+    provider, _, _ = await run(settings, tmp_path, turns, can_control=True)
+
+    # Assert
+    assert provider.outcomes[1].is_error
+    assert "Denied" in provider.outcomes[1].content
+    assert not (tmp_path / "profile.md").exists()
+
+
+async def test_a_task_gets_the_larger_step_budget(settings: Settings, tmp_path: Path) -> None:
+    # Arrange
+    steps = [tool_turn(("computer__wait", {"seconds": 0.5})) for _ in range(6)]
+
+    # Act
+    _, result, _ = await run(
+        settings,
+        tmp_path,
+        [*steps, text_turn("Done.")],
+        can_control=True,
+        max_rounds=2,
+        control_rounds=10,
+    )
+
+    # Assert
+    assert result.outcome is Outcome.OK
+    assert result.tools_called.count("computer__wait") == 6
+
+
+async def test_a_refused_step_does_not_extend_the_budget(
+    settings: Settings, tmp_path: Path
+) -> None:
+    # Arrange
+    helper = FakeHelper(refusal=NOT_RUNNING)
+    steps = [tool_turn(("computer__screenshot", {})) for _ in range(3)]
+
+    # Act
+    _, result, _ = await run(
+        settings,
+        tmp_path,
+        [*steps, text_turn("Done.")],
+        can_control=True,
+        helper=helper,
+        max_rounds=2,
+        control_rounds=10,
+    )
+
+    # Assert
+    assert result.outcome is Outcome.MAX_ROUNDS
+
+
+@pytest.mark.parametrize(
+    ("can_control", "line"),
+    [
+        (True, "Mac: you may do steps on it with the computer tools"),
+        (False, "Mac: you cannot act on it from this client"),
+    ],
+)
+def test_the_model_is_told_whether_it_may_act(can_control: bool, line: str) -> None:
+    # Act
+    turn = build_user_turn("play lofi", NOW, can_control=can_control)
+
+    # Assert
+    assert line in turn

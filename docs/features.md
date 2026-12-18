@@ -3,7 +3,8 @@
 Groot is a personal assistant for one person. You ask it about your calendar
 and mail by voice or by typing, it keeps your reminders and to-dos, remembers
 what you tell it about yourself, can look at your front window and fill a field
-for you when you ask, and it sends you briefings and alerts. It answers only through rules you own, runs on your own Mac (or a
+for you when you ask, does things on your Mac while you watch ("open YouTube in
+Chrome and play..."), and it sends you briefings and alerts. It answers only through rules you own, runs on your own Mac (or a
 box you own), and never acts on anything that matters without asking you.
 
 Contents:
@@ -39,6 +40,7 @@ Contents:
 | **Typed questions** | ⌥⇧Space opens a box. The answer appears in a window. Or run `groot ask "..."` in a terminal. |
 | **Questions about your screen** | Hold ⌥⇧/ instead of ⌥/, or tick "Include the front window" in the typed box: the front window's text and a screenshot go with the question. Only when you ask. |
 | **Filling a field** | "Fill this with my free slots on Thursday" types the answer into the field you had focused. Never submitted. |
+| **Doing things on your Mac** | "Open Chrome, go to YouTube and play the new Veritasium video": Groot does it step by step while you watch, by voice or typed from the helper. Esc stops it at once. See [Controlling your Mac](control.md). |
 | **Spoken answers from the terminal** | `groot ask --speak "..."` prints the answer and also says it aloud. |
 | **Plain-language dates** | "Tomorrow", "Thursday", "since this morning" are worked out from the current date, time and your time zone, which are sent with every question. |
 | **Follow-up questions** | Ask again within 5 minutes of an answer and Groot carries on the same conversation, by voice, typed or from the terminal: "What's on Friday?" then "And the second one?" Start with "new question" (or "new topic") to start fresh; saying only that just clears the conversation. **New Conversation** in the helper's menu, `groot new-conversation` and `groot ask --new` do the same. A conversation also starts fresh after 10 questions, after an answer that didn't finish, and when the service restarts. `GROOT_CONVERSATION_MINUTES` sets the window; 0 turns follow-ups off. |
@@ -68,6 +70,7 @@ window and no Dock icon, and it holds none of Groot's logic: every action is a
 | **Stop an answer (Esc)** | Esc stops the answer while it is being worked out or spoken, and skips any fill. Esc is claimed only while Groot is answering, so other apps keep it the rest of the time. Holding the talk keys again also stops it and starts a new question. |
 | **Spoken errors** | Problems are said out loud ("Groot could not answer…"), not hidden. |
 | **Typed question box (⌥⇧Space)** | For when you can't talk. "Include the front window" sends the window that was in front when you pressed the keys; it is read only if you tick it. |
+| **Steps on your Mac** | When you ask Groot to do something on your Mac, the helper does each step (open an app or a web address, click, type, press a key, scroll) and sends back a screenshot of the main display. Only while it is answering you; Esc stops the task for good. It refuses terminals, password managers, System Settings and password fields, hides those apps from its screenshots, and asks you (out loud and in a box: **Do It** / **Stop**) before clicking a Send/Buy/Pay/Delete-style button or pressing Return in a messaging or mail app. Needs Accessibility and Screen Recording. |
 | **Fill the focused field** | When an answer comes with text to fill, the helper types it into the field you had focused when you pressed the hotkey: at the cursor, replacing any selection. It never presses Enter, Tab or any key, so you see it before anything is sent, and ⌘Z undoes it. |
 | **Fill safety** | Refused in terminals (Terminal, iTerm2, Ghostty, Warp, kitty, Alacritty, WezTerm) and password fields. Line breaks are kept only in multi-line fields, and never in code editors with built-in terminals (VS Code, Cursor, Zed, Xcode, JetBrains). If the field lost focus, the text is copied instead. Apps that refuse typed text get it through their own Edit > Paste item, and your clipboard is put back. |
 | **History…** | A menu item: what Groot changed in the last 24 hours, in a window. |
@@ -168,8 +171,9 @@ window and no Dock icon, and it holds none of Groot's logic: every action is a
 | **Expiry** | Unconfirmed proposals expire after `GROOT_ACTION_TTL_MINUTES` (30). |
 | **Re-checked when you confirm** | It refuses if the tool has gone, its permission level has changed, or the proposal expired. Two confirmations at once can't both run. |
 | **History** | `groot history` (or **History…** in the helper's menu) lists everything Groot changed, oldest first: reminders set or cancelled, to-dos added, ticked off or removed, facts remembered or forgotten, fields typed into, and holds you confirmed. `--days N` looks back up to `GROOT_RETENTION_DAYS`; the menu shows the last 24 hours. |
+| **Steps aren't history** | Clicks and keys during a task change nothing Groot keeps, so `groot history` doesn't list them; the usage log counts them by tool name. |
 | **History keeps no text** | For writes that ran without asking, Groot logs only the kind of change, when, and the id of what changed. The text is looked up live, so a reminder you cancelled, a to-do you finished or a fact you made Groot forget shows as "(no longer listed)": forgetting really forgets. Fills show only "Typed into a field". Confirmed holds show what ran, from the proposal you confirmed. Entries are deleted after `GROOT_RETENTION_DAYS`. |
-| **Permission levels** | `read`, `private_write` (Groot's own local data: reminders, to-dos, memory) and `local_input` (text the helper types into your focused field, never submitted) run straight away. `reversible_write` and `irreversible_write` need confirmation. `physical` (devices) needs confirmation and is refused after reading other people's text. Memory and to-dos are also refused after reading other people's text. |
+| **Permission levels** | `read`, `private_write` (Groot's own local data: reminders, to-dos, memory), `local_input` (text the helper types into your focused field, never submitted) and `local_control` (steps on your Mac during a task you asked for, guarded by the helper) run straight away. `reversible_write` and `irreversible_write` need confirmation. `physical` (devices) needs confirmation and is refused after reading other people's text. Memory and to-dos are also refused after reading other people's text. |
 
 ## 9. Briefings, alerts and other scheduled jobs
 
@@ -238,7 +242,7 @@ test.
 | `google-login` | Signs in to the assistant's Google account. |
 | `rules-check` | Validates and lists your mail rules. |
 | `notify-test` | Sends a test notification. |
-| `ask "…"` | Asks a question (`--speak` to hear it, `--client` to label it, `--new` to start fresh instead of following up; `--screen <file>`, `--fill` and `--json` are for the helper). |
+| `ask "…"` | Asks a question (`--speak` to hear it, `--client` to label it, `--new` to start fresh instead of following up; `--screen <file>`, `--fill`, `--control` and `--json` are for the helper). |
 | `new-conversation` | Makes the next question start fresh. |
 | `actions` | Lists pending writes (`--json` for the helper). |
 | `confirm <id>` / `reject <id>` | Runs or drops a pending write. |
@@ -309,8 +313,9 @@ Mail-derived records, proposals and history entries are deleted after
 - **Other people's text is data**: invite titles and mail are never treated as instructions. Links are stripped everywhere.
 - **Tainted conversations**: once a conversation reads mail, calendar or your screen, memory, to-dos and device actions are refused, for every follow-up too, until you say "new question".
 - **Conversations stay in memory**: a conversation you can follow up on is held by the service for a few minutes and never written to disk; the usage log records only whether a question was a follow-up.
-- **The screen only when you ask**: the front window is captured only when you press ⌥⇧/ or tick the box, never on its own. Password fields are skipped, and the capture file is deleted as soon as it is read.
+- **The screen only when you ask**: the front window is captured only when you press ⌥⇧/ or tick the box, and the whole display only after each step of a task you asked for, never on its own. Password fields are skipped, and the capture file is deleted as soon as it is read.
 - **Fills never submit**: typed at the cursor, no key pressed, terminals and password fields refused.
+- **Steps on your Mac only while you watch**: only during a question you asked from the helper, Esc stops them for good, and the helper's own rules (not the model) refuse terminals, password managers, System Settings and password fields, and ask you before Send/Buy/Delete-style clicks and Return in messaging apps. A task's screenshots are other people's text: memory and to-dos are refused after one, and they are never saved.
 - **Your voice stays on your Mac**: speech is recognized on the device.
 - **OCP locked down**: local only, Claude Code's own tools off, no cache, token kept out of process listings.
 - **Secrets never echoed**: errors from Telegram, Discord or Google never include tokens.
@@ -335,6 +340,7 @@ All in `.env` (see `.env.example`).
 | `GROOT_COMPAT_API_KEY` | empty | Its key, if it needs one. |
 | `GROOT_EFFORT` | `medium` | How hard the model thinks. |
 | `GROOT_MAX_TOOL_ROUNDS` | `8` | Tool-call rounds per question. |
+| `GROOT_CONTROL_MAX_STEPS` | `40` | Rounds a task on your Mac may take once its first step has run. |
 | `GROOT_CONVERSATION_MINUTES` | `5` | How long after an answer a question follows up on it; 0 turns follow-ups off. |
 | `GROOT_GOOGLE_SOURCE` | `fixture` | `google` for real data, `fixture` for samples. |
 | `GROOT_FIXTURES_DIR` | `config/fixtures` | Sample data. |
@@ -369,7 +375,8 @@ All in `.env` (see `.env.example`).
 ## 21. Not built (on purpose, or yet)
 
 - Drafting or sending mail (Groot never gets permission to send).
-- Clicking, pressing keys, submitting or otherwise controlling apps (filling one field is the only action), and devices.
+- Devices (lights, locks): later, as a separate server marked `physical`.
+- Steps on a Mac other than the one running the helper, or on a second display (the main display only).
 - Looking at the screen on its own: always-on perception is out for good.
 - Web browsing or fetching links.
 - Reconnecting a crashed tool server without restarting the service.

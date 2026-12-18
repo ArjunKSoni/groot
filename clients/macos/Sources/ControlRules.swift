@@ -1,0 +1,119 @@
+// What Groot may do on this Mac during a task, decided here in code so nothing
+// on the screen can talk the model past it. Some apps are off limits entirely
+// (and hidden from its screenshots), password fields are never typed into, and
+// a click on a Send/Buy/Delete-style button or a Return that sends a message
+// waits for the user to say yes.
+
+import Foundation
+
+enum ControlDecision: Equatable {
+    case allow
+    /// Ask the user first; the text says what would happen.
+    case confirm(String)
+    case refuse(String)
+}
+
+enum ControlRules {
+    static let passwordManagers: Set<String> = [
+        "com.apple.keychainaccess", "com.apple.Passwords", "com.1password.1password",
+        "com.agilebits.onepassword7", "com.bitwarden.desktop", "com.lastpass.LastPass",
+        "com.dashlane.dashlanephonefinal", "in.sinew.Enpass-Desktop", "com.keepassxc.keepassxc",
+    ]
+    /// Settings that change the Mac itself, and Groot's own helper.
+    static let system: Set<String> = [
+        "com.apple.systempreferences", "com.apple.SystemSettings", "com.apple.ActivityMonitor",
+        "local.groot.helper",
+    ]
+    /// Never controlled and never shown to the model.
+    static let offLimits = FillRules.terminals.union(passwordManagers).union(system)
+
+    /// Apps where Return sends what was typed to other people.
+    static let sendingApps: Set<String> = [
+        "com.apple.MobileSMS", "com.apple.mail", "com.microsoft.Outlook", "com.tinyspeck.slackmacgap",
+        "net.whatsapp.WhatsApp", "desktop.WhatsApp", "ru.keepcoder.Telegram", "com.tdesktop.Telegram",
+        "com.hnc.Discord", "com.microsoft.teams2", "org.whispersystems.signal-desktop", "com.facebook.archon",
+    ]
+
+    /// Words on a button that commit something to other people or can't be undone.
+    private static let committing =
+        #"\b(send|submit|post|publish|tweet|pay|buy|purchase|place order|checkout|check out|"#
+        + #"order now|delete|remove|erase|trash|transfer|book|subscribe|confirm|sign out|log out)\b"#
+    /// Longer labels are content (a video title), not a button's action.
+    private static let buttonWords = 4
+
+    /// Shortcuts that log out, lock or force-quit.
+    private static let blockedShortcuts: [Set<String>] = [
+        ["command", "shift", "q"], ["command", "option", "shift", "q"], ["command", "control", "q"],
+        ["command", "option", "escape"],
+    ]
+
+    static func app(_ bundleID: String) -> ControlDecision {
+        if FillRules.terminals.contains(bundleID) { return .refuse("Groot doesn't control terminals.") }
+        if passwordManagers.contains(bundleID) { return .refuse("Groot doesn't control password managers.") }
+        if system.contains(bundleID) { return .refuse("Groot doesn't control System Settings or itself.") }
+        return .allow
+    }
+
+    static func click(label: String?, app: String, bundleID: String) -> ControlDecision {
+        if case .refuse = self.app(bundleID) { return self.app(bundleID) }
+        guard let label = label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty,
+            label.split(whereSeparator: \.isWhitespace).count <= buttonWords,
+            label.range(of: committing, options: [.regularExpression, .caseInsensitive]) != nil
+        else { return .allow }
+        return .confirm("Click “\(label)” in \(app)")
+    }
+
+    static func type(role: String, subrole: String?, bundleID: String) -> ControlDecision {
+        if case .refuse = app(bundleID) { return app(bundleID) }
+        if role == "AXSecureTextField" || subrole == "AXSecureTextField" {
+            return .refuse("Groot doesn't type into password fields.")
+        }
+        return .allow
+    }
+
+    static func key(_ key: String, modifiers: Set<String>, app: String, bundleID: String) -> ControlDecision {
+        if case .refuse = self.app(bundleID) { return self.app(bundleID) }
+        if blockedShortcuts.contains(modifiers.union([key])) {
+            return .refuse("Groot doesn't log out, lock or force-quit.")
+        }
+        if key == "return", sendingApps.contains(bundleID) {
+            return .confirm("Press Return in \(app), which may send a message")
+        }
+        return .allow
+    }
+
+    /// Part of `Groot --self-test`: the rules above, checked without any app.
+    static func selfTest() -> Bool {
+        let cases: [(String, ControlDecision, ControlDecision)] = [
+            ("terminal app", app("com.apple.Terminal"), .refuse("Groot doesn't control terminals.")),
+            ("1Password", app("com.1password.1password"), .refuse("Groot doesn't control password managers.")),
+            ("Chrome", app("com.google.Chrome"), .allow),
+            ("Send button", click(label: "Send", app: "Mail", bundleID: "com.apple.mail"),
+             .confirm("Click “Send” in Mail")),
+            ("Place order", click(label: "Place order", app: "Safari", bundleID: "com.apple.Safari"),
+             .confirm("Click “Place order” in Safari")),
+            ("video title", click(label: "Send Me On My Way (Official Video) - Rusted Root",
+                                   app: "Chrome", bundleID: "com.google.Chrome"), .allow),
+            ("play button", click(label: "Play", app: "Chrome", bundleID: "com.google.Chrome"), .allow),
+            ("resend is not send", click(label: "Sender", app: "Mail", bundleID: "com.apple.mail"), .allow),
+            ("password field", type(role: "AXTextField", subrole: "AXSecureTextField", bundleID: "com.apple.Safari"),
+             .refuse("Groot doesn't type into password fields.")),
+            ("search field", type(role: "AXTextField", subrole: nil, bundleID: "com.google.Chrome"), .allow),
+            ("log out", key("q", modifiers: ["command", "shift"], app: "Finder", bundleID: "com.apple.finder"),
+             .refuse("Groot doesn't log out, lock or force-quit.")),
+            ("lock", key("q", modifiers: ["command", "control"], app: "Finder", bundleID: "com.apple.finder"),
+             .refuse("Groot doesn't log out, lock or force-quit.")),
+            ("return in Messages", key("return", modifiers: [], app: "Messages", bundleID: "com.apple.MobileSMS"),
+             .confirm("Press Return in Messages, which may send a message")),
+            ("return in Chrome", key("return", modifiers: [], app: "Chrome", bundleID: "com.google.Chrome"), .allow),
+            ("command+l", key("l", modifiers: ["command"], app: "Chrome", bundleID: "com.google.Chrome"), .allow),
+        ]
+        var passed = true
+        for (name, got, expected) in cases {
+            let ok = got == expected
+            passed = passed && ok
+            print("\(ok ? "ok  " : "FAIL") control: \(name): \(got)")
+        }
+        return passed
+    }
+}

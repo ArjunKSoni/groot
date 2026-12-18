@@ -9,7 +9,16 @@ from pydantic import ValidationError
 
 from groot.config import Settings
 from groot.errors import LLMError
-from groot.llm.base import ImageInput, StopReason, ToolOutcome, ToolSpec, Usage
+from groot.llm.base import (
+    SCREENSHOT_REMOVED,
+    SCREENSHOTS_KEPT,
+    ImageInput,
+    LLMSession,
+    StopReason,
+    ToolOutcome,
+    ToolSpec,
+    Usage,
+)
 from groot.llm.openai_compatible import OpenAICompatibleProvider
 from groot.llm.registry import build_provider
 
@@ -246,3 +255,51 @@ async def test_a_screenshot_is_an_image_url_part(tmp_path: Path) -> None:
         {"type": "text", "text": "what is this?"},
         {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
     ]
+
+
+def answering_session(tmp_path: Path, sent: list[dict[str, Any]]) -> LLMSession:
+    reply = completion({"role": "assistant", "content": "Playing."})
+    llm = provider(tmp_path, [httpx2.Response(200, json=reply)], sent).open_session(
+        system="s", tools=TOOLS
+    )
+    llm.add_user_text("play it")
+    return llm
+
+
+async def test_a_step_screenshot_follows_the_tool_messages(tmp_path: Path) -> None:
+    # Arrange
+    sent: list[dict[str, Any]] = []
+    llm = answering_session(tmp_path, sent)
+    llm.add_tool_outcomes([ToolOutcome("c1", "Clicked.", image=ImageInput("image/jpeg", "AAAA"))])
+
+    # Act
+    await llm.complete()
+
+    # Assert
+    tool, screen = sent[0]["body"]["messages"][2:]
+    assert tool == {"role": "tool", "tool_call_id": "c1", "content": "Clicked."}
+    assert screen == {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": "The screen after c1:"},
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,AAAA"}},
+        ],
+    }
+
+
+async def test_only_the_latest_step_screenshots_are_kept(tmp_path: Path) -> None:
+    # Arrange
+    sent: list[dict[str, Any]] = []
+    llm = answering_session(tmp_path, sent)
+    for step in range(SCREENSHOTS_KEPT + 1):
+        llm.add_tool_outcomes(
+            [ToolOutcome(f"c{step}", "Done.", image=ImageInput("image/jpeg", "AAAA"))]
+        )
+
+    # Act
+    await llm.complete()
+
+    # Assert
+    screens = [m["content"] for m in sent[0]["body"]["messages"] if m["role"] == "user"][1:]
+    assert screens[0][1] == {"type": "text", "text": SCREENSHOT_REMOVED}
+    assert all(s[1]["type"] == "image_url" for s in screens[1:])

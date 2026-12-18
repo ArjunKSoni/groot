@@ -89,6 +89,7 @@ class EventHandler:
                 request_id=trace.id,
                 screen=event.screen,
                 can_fill=event.can_fill,
+                can_control=event.can_control,
             )
         except GrootError:
             # The transcript may be half-written: the conversation is dropped.

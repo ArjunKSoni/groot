@@ -13,6 +13,7 @@ import openai
 from openai.types.responses import (
     FunctionToolParam,
     Response,
+    ResponseFunctionCallOutputItemListParam,
     ResponseInputParam,
     ResponseTextConfigParam,
 )
@@ -143,10 +144,18 @@ class OpenAISession(LLMSession):
         )
 
     def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None:
+        # The transcript lives on OpenAI's side (previous_response_id), so a
+        # step's screenshot stays in it: older ones cannot be dropped here.
         for outcome in outcomes:
             content = f"Error: {outcome.content}" if outcome.is_error else outcome.content
+            output: str | ResponseFunctionCallOutputItemListParam = content
+            if outcome.image is not None:
+                output = [
+                    {"type": "input_image", "image_url": outcome.image.data_url, "detail": "auto"},
+                    {"type": "input_text", "text": content},
+                ]
             self._pending.append(
-                {"type": "function_call_output", "call_id": outcome.call_id, "output": content}
+                {"type": "function_call_output", "call_id": outcome.call_id, "output": output}
             )
 
     async def complete(self) -> ModelTurn:

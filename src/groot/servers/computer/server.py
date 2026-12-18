@@ -1,0 +1,169 @@
+"""The computer server: doing what the user asked on their Mac, step by step.
+
+Each tool is one step (a click, some typing, a key, opening an app or a site)
+that the macOS helper performs while the user watches; every step answers with
+a fresh screenshot of the main display. The helper is the guard, in code the
+model cannot talk past: it acts only during a question it sent, refuses
+terminals, password managers and password fields, asks the user before a
+Send/Buy/Delete-style click or a Return that sends a message, and stops at Esc.
+
+The registry gives these tools the `local_control` level; the loop offers them
+only when the client says it can act. Screens are other people's text, so the
+server is marked `untrusted_content`.
+"""
+
+import re
+from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
+
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ImageContent, TextContent
+from pydantic import Field
+
+from groot.servers.computer.helper import Helper, HelperReply
+
+TYPE_LIMIT = 2000
+KEY_NAMES = (
+    "return",
+    "tab",
+    "escape",
+    "space",
+    "delete",
+    "forward_delete",
+    "up",
+    "down",
+    "left",
+    "right",
+    "home",
+    "end",
+    "page_up",
+    "page_down",
+)
+KEY_PATTERN = rf"^({'|'.join(KEY_NAMES)}|f([1-9]|1[0-2])|[a-z0-9])$"
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+type Step = list[TextContent | ImageContent]
+Coordinate = Annotated[int, Field(ge=0, le=20_000)]
+Modifier = Literal["command", "shift", "option", "control"]
+
+
+def build_server(helper: Helper) -> MCPServer:
+    server = MCPServer(
+        "computer",
+        instructions=(
+            "Doing what the user asked on their Mac. Every step returns the screen "
+            "afterwards; coordinates are pixels in the latest screenshot."
+        ),
+    )
+
+    async def step(command: dict[str, Any]) -> Step:
+        return as_content(await helper.send(command))
+
+    @server.tool()
+    async def screenshot() -> Step:
+        """See the user's main display now. Start a task with this unless opening an
+        app or a site is enough to begin."""
+        return await step({"action": "screenshot"})
+
+    @server.tool()
+    async def click(
+        x: Coordinate,
+        y: Coordinate,
+        button: Literal["left", "right"] = "left",
+        clicks: Annotated[int, Field(ge=1, le=3)] = 1,
+    ) -> Step:
+        """Click at (x, y), in pixels of the latest screenshot. `clicks` 2 double-clicks.
+
+        A click on a button such as Send, Buy, Pay, Delete or Post first asks the
+        user; if they say no, the click does not happen.
+        """
+        return await step({"action": "click", "x": x, "y": y, "button": button, "clicks": clicks})
+
+    @server.tool()
+    async def type_text(text: Annotated[str, Field(min_length=1, max_length=TYPE_LIMIT)]) -> Step:
+        """Type `text` at the cursor, as one line. Click the field first. It never
+        presses Return: use press_key for that."""
+        return await step({"action": "type", "text": clean_typed(text)})
+
+    @server.tool()
+    async def press_key(
+        key: Annotated[str, Field(pattern=KEY_PATTERN)],
+        modifiers: Annotated[list[Modifier], Field(max_length=4)] | None = None,
+    ) -> Step:
+        """Press one key, with modifiers held: "return", "tab", "escape", "space",
+        "delete", arrows ("up"...), "home", "end", "page_up", "page_down", "f1"-"f12",
+        or a letter or digit (with "command" for shortcuts like command+l).
+
+        Return in a messaging or mail app, which sends, first asks the user.
+        """
+        return await step({"action": "key", "key": key, "modifiers": sorted(set(modifiers or []))})
+
+    @server.tool()
+    async def scroll(
+        x: Coordinate,
+        y: Coordinate,
+        direction: Literal["up", "down", "left", "right"],
+        amount: Annotated[int, Field(ge=1, le=25)] = 5,
+    ) -> Step:
+        """Scroll the content under (x, y) by `amount` lines."""
+        return await step(
+            {"action": "scroll", "x": x, "y": y, "direction": direction, "amount": amount}
+        )
+
+    @server.tool()
+    async def open_app(name: Annotated[str, Field(min_length=1, max_length=100)]) -> Step:
+        """Open or switch to an app by its name, such as "Google Chrome" or "Notes"."""
+        return await step({"action": "open_app", "name": name.strip()})
+
+    @server.tool()
+    async def open_url(
+        url: Annotated[str, Field(min_length=1, max_length=2000)],
+        app: Annotated[str, Field(max_length=100)] | None = None,
+    ) -> Step:
+        """Open an http or https address, in `app` (such as "Google Chrome") or the
+        default browser. Faster than typing it: for a search, open the site's own
+        search address, such as https://www.youtube.com/results?search_query=..."""
+        return await step({"action": "open_url", "url": checked_url(url), "app": app})
+
+    @server.tool()
+    async def wait(seconds: Annotated[float, Field(ge=0.5, le=10)] = 2) -> Step:
+        """Wait for a page or app to finish loading, then see the screen."""
+        return await step({"action": "wait", "seconds": seconds})
+
+    @server.tool()
+    async def confirm(action: Annotated[str, Field(min_length=1, max_length=300)]) -> str:
+        """Ask the user before anything that sends, posts, submits, buys, books,
+        deletes or shares. `action` says exactly what will happen, such as
+        "Send the message 'On my way' to Ariel in WhatsApp". Stop if they say no."""
+        reply = await helper.send({"action": "confirm", "text": " ".join(action.split())})
+        return reply.note
+
+    return server
+
+
+def as_content(reply: HelperReply) -> Step:
+    if reply.screen is None:
+        return [TextContent(type="text", text=reply.note or "Done.")]
+    screen = reply.screen
+    about = f"Screen: {screen.width}x{screen.height} pixels. Front app: {screen.app or 'unknown'}."
+    return [
+        TextContent(type="text", text=f"{reply.note} {about}".strip()),
+        ImageContent(type="image", data=screen.image_base64, mime_type="image/jpeg"),
+    ]
+
+
+def clean_typed(text: str) -> str:
+    """One line of text: line breaks become spaces, other control characters go."""
+    clean = _CONTROL.sub("", re.sub(r"[\r\n\t]+", " ", text)).strip()
+    if not clean:
+        raise ToolError("text must not be empty")
+    return clean
+
+
+def checked_url(url: str) -> str:
+    """Only web addresses: no files, scripts or other apps' schemes."""
+    parts = urlsplit(url.strip())
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        raise ToolError("only http and https addresses can be opened")
+    return parts.geturl()

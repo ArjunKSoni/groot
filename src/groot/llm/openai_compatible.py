@@ -14,6 +14,7 @@ import openai
 from openai.types.chat import (
     ChatCompletion,
     ChatCompletionAssistantMessageParam,
+    ChatCompletionContentPartParam,
     ChatCompletionFunctionToolParam,
     ChatCompletionMessage,
     ChatCompletionMessageFunctionToolCallParam,
@@ -24,6 +25,8 @@ from openai.types.shared_params import ResponseFormatJSONSchema
 from groot.config import Settings
 from groot.errors import LLMError
 from groot.llm.base import (
+    SCREENSHOT_REMOVED,
+    SCREENSHOTS_KEPT,
     BaseLLMProvider,
     ImageInput,
     LLMSession,
@@ -117,6 +120,8 @@ class OpenAICompatibleSession(LLMSession):
         self._provider = provider
         self._tools = tools
         self._messages: list[ChatCompletionMessageParam] = [{"role": "system", "content": system}]
+        # User messages that carry step screenshots, oldest first.
+        self._screenshots: list[list[ChatCompletionContentPartParam]] = []
 
     def add_user_text(self, text: str, image: ImageInput | None = None) -> None:
         if image is None:
@@ -134,11 +139,29 @@ class OpenAICompatibleSession(LLMSession):
         )
 
     def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None:
+        screens: list[ChatCompletionContentPartParam] = []
         for outcome in outcomes:
             content = f"Error: {outcome.content}" if outcome.is_error else outcome.content
             self._messages.append(
                 {"role": "tool", "tool_call_id": outcome.call_id, "content": content}
             )
+            if outcome.image is not None:
+                screens.append({"type": "text", "text": f"The screen after {outcome.call_id}:"})
+                screens.append({"type": "image_url", "image_url": {"url": outcome.image.data_url}})
+        if screens:
+            # Tool messages carry text only, so a step's screenshot follows them
+            # in a user message.
+            self._messages.append({"role": "user", "content": screens})
+            self._screenshots.append(screens)
+            self._drop_old_screenshots()
+
+    def _drop_old_screenshots(self) -> None:
+        """Keep the latest few step screenshots; older ones become a short note."""
+        while len(self._screenshots) > SCREENSHOTS_KEPT:
+            parts = self._screenshots.pop(0)
+            for i, part in enumerate(parts):
+                if part["type"] == "image_url":
+                    parts[i] = {"type": "text", "text": SCREENSHOT_REMOVED}
 
     async def complete(self) -> ModelTurn:
         completion = await self._provider.create(messages=self._messages, tools=self._tools)

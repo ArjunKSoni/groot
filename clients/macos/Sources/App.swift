@@ -7,6 +7,8 @@
 // screenshot). ⌥⇧Space opens a box for a typed question, ⌥⇧T the to-do list,
 // ⌥⇧B shows or hides the buddy, and Esc stops an answer. When Groot answers with
 // text to fill, it is typed into the field you had focused, never submitted.
+// Asked to do something on the Mac ("open YouTube in Chrome and play..."),
+// Groot does it step by step while you watch (Control.swift); Esc stops it.
 // The menu lists writes waiting for confirmation, shown in full before they run.
 //
 // It holds no logic of Groot's: every action is a `groot` command run from the
@@ -42,6 +44,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var services: [Supervised] = []
     private var buddy: Buddy?
     private let todoPanel = TodoPanel()
+    private let control = Controller()
+    private var controlServer: ControlServer?
     private static let shortestHold: TimeInterval = 0.3
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -64,6 +68,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             locale = Locale(identifier: settings.voiceLocale)
             tmpDir = URL(fileURLWithPath: settings.tmpDir)
+            startControl(URL(fileURLWithPath: settings.helperLinkPath))
             await startServices(settings)
             await refreshProposals()
         }
@@ -71,6 +76,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         services.forEach { $0.stop() }
+        controlServer?.stop()
+    }
+
+    /// The endpoint Groot's steps on this Mac arrive at, and Esc's part in them.
+    private func startControl(_ linkPath: URL) {
+        let control = control
+        control.escapeHotkey = { [weak self] on in self?.hotkeys?.setEscape(on) }
+        controlServer = ControlServer(linkPath: linkPath) { command in await control.handle(command) }
+        if controlServer == nil { fail("Groot can't act on this Mac: its control endpoint didn't start.") }
     }
 
     /// OCP first (when Groot reaches the model through it), then the service.
@@ -100,6 +114,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Hotkeys
 
     private func pressed(_ key: Hotkeys.Key) {
+        // Keys Groot itself just pressed during a task are not the user's hotkeys.
+        guard Date().timeIntervalSince(control.lastPosted) > 0.3 else { return }
         switch key {
         case .talk, .talkScreen: startListening(key)
         case .type: askTyped()
@@ -178,6 +194,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Esc, or a new question: stop speaking, stop waiting, skip any fill.
     private func stopAnswer() {
         guard let answering else { return }
+        control.stop()
         stopped = true
         answering.interrupt()
         hotkeys?.setEscape(false)
@@ -191,11 +208,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let ask = currentAsk
         stopped = false
         setStatus(.thinking)
-        var args = ["ask", "--client", client, "--json"]
+        var args = ["ask", "--client", client, "--json", "--control"]
         if speak { args.append("--speak") }
         if target != nil { args.append("--fill") }
         if let screen { args += ["--screen", screen.path] }
         hotkeys?.setEscape(true)
+        control.begin()
         var reply: Reply?
         var filling: Task<String, Never>?
         let output = await Groot.run(
@@ -213,6 +231,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Self.discard(screen)  // `groot ask` deletes it; this covers a run that never started
         let filled = await filling?.value
         guard ask == currentAsk else { return }
+        control.end()
         answering = nil
         hotkeys?.setEscape(false)
         if stopped {
@@ -467,7 +486,9 @@ enum Main {
     static func main() {
         let arguments = CommandLine.arguments
         if arguments.count >= 2, arguments[1] == "--self-test" {
-            exit(FillRules.selfTest() ? 0 : 1)
+            let fill = FillRules.selfTest()
+            let control = ControlRules.selfTest()
+            exit(fill && control ? 0 : 1)
         }
         if arguments.count >= 3, arguments[1] == "--transcribe" {
             let locale = Locale(identifier: arguments.count > 3 ? arguments[3] : "en-IN")

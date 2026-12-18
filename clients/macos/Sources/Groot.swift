@@ -98,6 +98,7 @@ struct ClientSettings: Decodable {
     let ocpHealthUrl: String?
     let logDir: String
     let tmpDir: String
+    let helperLinkPath: String
 
     enum CodingKeys: String, CodingKey {
         case voiceLocale = "voice_locale"
@@ -106,6 +107,7 @@ struct ClientSettings: Decodable {
         case ocpHealthUrl = "ocp_health_url"
         case logDir = "log_dir"
         case tmpDir = "tmp_dir"
+        case helperLinkPath = "helper_link_path"
     }
 }
 

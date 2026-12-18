@@ -73,7 +73,12 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                 ),
             }
             agent = AgentLoop(
-                provider, hub, action_store, writes=writes, max_rounds=settings.max_tool_rounds
+                provider,
+                hub,
+                action_store,
+                writes=writes,
+                max_rounds=settings.max_tool_rounds,
+                control_rounds=settings.control_max_steps,
             )
             request_log = RequestLog(conn)
             yield Services(

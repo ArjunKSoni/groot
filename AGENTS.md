@@ -20,7 +20,7 @@ edit to the loop. First-party servers live in `servers/<name>/`.
 
 ### Permission Levels Belong To The Registry
 
-A tool's level (`read`, `private_write`, `local_input`, `reversible_write`, `irreversible_write`, `physical`)
+A tool's level (`read`, `private_write`, `local_input`, `local_control`, `reversible_write`, `irreversible_write`, `physical`)
 is set in `config/servers.toml`, never by the server or its annotations. The
 loop enforces it through `domain/permissions.py`. Never add a path that runs a
 tool without that check.
@@ -53,13 +53,19 @@ decided by the service.
 
 ### Writes Are Proposals
 
-A tool above `local_input` never runs inside the loop. `private_write` is
+A tool above `local_control` never runs inside the loop. `private_write` is
 only for changes to Groot's own local data that nobody else sees and one call
 undoes (reminders, to-dos, memory in `profile.md`); memory and to-dos are also
 `clean_run_only`, so they come only from the user's own words. `local_input` is
 only text the client types into the field the user had focused: it never
 submits or presses a key, and is offered only when the event says `can_fill`.
-Anything that reaches another system or other people is at least
+`local_control` is only a step on the user's Mac (click, type, key, scroll,
+open an app or a web address) that the helper does while the user watches a
+task they asked for, offered only when the event says `can_control`. The
+helper is its guard, in Swift (`ControlRules`): it acts only while answering a
+question it sent, stops for good at Esc, refuses terminals, password managers
+and password fields, and asks the user before a Send/Buy/Delete-style click or
+a Return that sends a message. Anything that reaches another system or other people is at least
 `reversible_write`. Such a tool becomes a `PendingAction`, shown in full, and
 runs only through `core/actions.py` after the user confirms it, exactly as
 stored.
@@ -77,8 +83,10 @@ stored.
   screen contents or fills.
 - Nothing read from mail, calendar or the screen is ever written to `profile.md`
   or the to-do list: the memory and to-dos servers are `clean_run_only`.
-- The screen is read only when the user presses the screen hotkey (or ticks the
-  box), by the helper, never by the model; a run carrying it starts tainted.
+- The screen is read only by the helper: when the user presses the screen
+  hotkey (or ticks the box), or after each step of a task the user asked for on
+  their Mac. A run carrying it starts tainted; a step taints it. Screenshots
+  never show Groot's own windows or an off-limits app, and are never stored.
 - Mail-derived rows are deleted after `retention_days` (`core/jobs/purge.py`).
 
 ### Reuse Before Creating, No Patch Fixes
@@ -95,7 +103,7 @@ fix the cause. Remove unused code instead of commenting it out.
 - `config/` — the server registry, the example rulebook and the offline fixtures.
 - `clients/` — thin clients: the macOS hold-to-talk helper (`clients/macos`).
 - `deploy/` — the launchd user service (laptop) and Docker compose (always-on box).
-- `docs/` — architecture, features, Google setup and one guide per area (mail, voice, always-on, holds).
+- `docs/` — architecture, features, Google setup and one guide per area (mail, voice, always-on, holds, control).
 - `tests/` — pytest, async tests via the anyio plugin.
 
 ---

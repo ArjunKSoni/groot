@@ -23,7 +23,7 @@ def test_shipped_registry_loads() -> None:
     specs = {s.name: s for s in load_servers(path)}
 
     # Assert
-    assert set(specs) == {"rules", "memory", "reminders", "todos", "desk"}
+    assert set(specs) == {"rules", "memory", "reminders", "todos", "desk", "computer"}
     rules, memory, reminders = specs["rules"], specs["memory"], specs["reminders"]
     assert rules.permission is PermissionLevel.READ
     assert rules.untrusted_content
@@ -48,6 +48,11 @@ def test_shipped_registry_loads() -> None:
     assert set(todos.internal_tools) == {"due_todos", "mark_nudged"}
     # Filling a field is done by the client and never submits.
     assert specs["desk"].permission is PermissionLevel.LOCAL_INPUT
+    # Steps on the Mac run unasked, guarded by the helper, and taint the run.
+    computer = specs["computer"]
+    assert computer.permission is PermissionLevel.LOCAL_CONTROL
+    assert computer.untrusted_content
+    assert not computer.tool_permissions
 
 
 def test_tool_permission_overrides_server_default(tmp_path: Path) -> None:

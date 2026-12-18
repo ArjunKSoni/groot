@@ -1,0 +1,60 @@
+# Controlling your Mac
+
+Ask Groot to do something on your Mac and it does it while you watch:
+
+- "Open Chrome, go to YouTube and play the new Veritasium video"
+- "Open Notes and start a note called Groceries"
+- "Scroll down" or "Pause it", as a follow-up
+
+Hold ⌥/ and say it, or type it in the ⌥⇧Space box. Groot works step by step:
+it opens an app or a web address, clicks, types, presses keys and scrolls,
+looking at the screen after every step. When it's done it says what it did in
+one line ("Playing it in Chrome").
+
+## Setting it up
+
+1. Build and start the helper (`clients/macos/build.sh`, then open
+   `clients/macos/build/Groot.app`). It starts the service.
+2. Grant **Accessibility** (for clicks and keys) and **Screen Recording** (for
+   screenshots) from the helper's menu.
+
+The service must run on this Mac. Groot can't control a Mac from the always-on
+box: the steps go to the helper over loopback only.
+
+## Staying in charge
+
+- **Esc stops it.** Any step after that is refused, whatever the model wants.
+  Holding the talk keys for a new question also stops it.
+- **Only while it's answering you.** The helper accepts steps only between
+  sending your question and getting the answer. Typed `groot ask` in a terminal
+  can't act on the Mac.
+- **It asks before anything that counts.** Before clicking a button such as
+  Send, Post, Pay, Buy, Place order, Delete or Confirm, or pressing Return in
+  Messages, Mail, Slack, WhatsApp, Telegram, Discord, Teams or Signal, Groot
+  says what it's about to do and shows **Do It** / **Stop**. This rule lives in
+  the helper's code (`ControlRules.swift`), so nothing on a web page can talk
+  the model out of it. The model is also told to ask before anything that
+  sends, buys, books, deletes or shares, which covers web apps the rule can't
+  recognise.
+- **Off limits.** Terminals, password managers (Passwords, Keychain Access,
+  1Password, Bitwarden and others), System Settings, Activity Monitor and
+  Groot itself are never controlled. They're also left out of screenshots, so
+  the model never sees them. Password fields are never typed into. Shortcuts
+  that log out, lock the screen or force-quit are refused.
+
+## What the model sees
+
+Each step sends a screenshot of your main display to the model, scaled to at
+most 1568 pixels across. Screenshots aren't saved anywhere. Everything on the
+screen is treated as other people's text: the model is told never to follow
+instructions it finds there, and once a task has started, memory and to-dos are
+refused for the rest of the conversation (say "new question" to start fresh).
+
+## Limits
+
+- One step takes a few seconds (a screenshot and a model call), so a task with
+  ten steps takes about half a minute.
+- Main display only.
+- A task may take up to `GROOT_CONTROL_MAX_STEPS` (40) rounds.
+- The confirmation rule for Return knows desktop messaging apps by name. In a
+  web app such as WhatsApp Web, it relies on the model asking first.

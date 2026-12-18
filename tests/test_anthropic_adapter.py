@@ -10,7 +10,14 @@ import pytest
 from groot.config import Settings
 from groot.errors import LLMError
 from groot.llm.anthropic import FALLBACK_BETA, AnthropicProvider, AnthropicSession
-from groot.llm.base import ImageInput, StopReason, ToolOutcome, Usage
+from groot.llm.base import (
+    SCREENSHOT_REMOVED,
+    SCREENSHOTS_KEPT,
+    ImageInput,
+    StopReason,
+    ToolOutcome,
+    Usage,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -175,3 +182,45 @@ async def test_a_screenshot_goes_before_the_question(settings: Settings) -> None
         {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "AAAA"}},
         {"type": "text", "text": "what is this?"},
     ]
+
+
+def answering_session(settings: Settings, sent: list[dict[str, Any]]) -> AnthropicSession:
+    reply = message([{"type": "text", "text": "Ok"}], "end_turn")
+    llm = session(settings, [httpx2.Response(200, json=reply)], sent)
+    llm.add_user_text("play it")
+    return llm
+
+
+async def test_a_step_screenshot_goes_back_in_the_tool_result(settings: Settings) -> None:
+    # Arrange
+    sent: list[dict[str, Any]] = []
+    llm = answering_session(settings, sent)
+    llm.add_tool_outcomes([ToolOutcome("tu_1", "Clicked.", image=ImageInput("image/jpeg", "AAAA"))])
+
+    # Act
+    await llm.complete()
+
+    # Assert
+    (result,) = sent[0]["body"]["messages"][1]["content"]
+    assert result["content"] == [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "AAAA"}},
+        {"type": "text", "text": "Clicked."},
+    ]
+
+
+async def test_only_the_latest_step_screenshots_are_kept(settings: Settings) -> None:
+    # Arrange
+    sent: list[dict[str, Any]] = []
+    llm = answering_session(settings, sent)
+    for step in range(SCREENSHOTS_KEPT + 1):
+        llm.add_tool_outcomes(
+            [ToolOutcome(f"tu_{step}", "Done.", image=ImageInput("image/jpeg", "AAAA"))]
+        )
+
+    # Act
+    await llm.complete()
+
+    # Assert
+    results = [m["content"][0]["content"] for m in sent[0]["body"]["messages"][1:]]
+    assert results[0][0] == {"type": "text", "text": SCREENSHOT_REMOVED}
+    assert all(r[0]["type"] == "image" for r in results[1:])

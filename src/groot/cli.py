@@ -28,6 +28,9 @@ from groot.memory.profile import PROFILE_TEMPLATE
 
 RULEBOOK_EXAMPLE = REPO_ROOT / "config" / "rulebook.example.toml"
 JOBS = get_args(JobName)
+# Seconds `groot ask` waits for the service: a question, or a task on the Mac.
+ASK_TIMEOUT = 180.0
+CONTROL_TIMEOUT = 900.0
 
 
 # Setup
@@ -107,11 +110,14 @@ def cmd_ask(settings: Settings, args: argparse.Namespace) -> None:
         "text": args.question,
         "client": args.client,
         "can_fill": args.fill,
+        "can_control": args.control,
         "new_conversation": args.new,
     }
     if args.screen:
         event["screen"] = _take_screen(args.screen)
-    answer, proposals = _ask(settings, event, as_json=args.json)
+    # A task on the Mac takes many steps, each a model call and a screenshot.
+    timeout = CONTROL_TIMEOUT if args.control else ASK_TIMEOUT
+    answer, proposals = _ask(settings, event, as_json=args.json, timeout=timeout)
     if args.speak:
         from groot.voice.speaker import speak
 
@@ -136,6 +142,7 @@ def cmd_client_settings(settings: Settings, _: argparse.Namespace) -> None:
                 "ocp_health_url": _ocp_health_url(settings),
                 "log_dir": str(settings.data_dir / "logs"),
                 "tmp_dir": str(settings.data_dir / "tmp"),
+                "helper_link_path": str(settings.helper_link_path),
             }
         )
     )
@@ -162,9 +169,13 @@ def _take_screen(path: Path) -> dict[str, Any]:
 
 
 def _ask(
-    settings: Settings, event: dict[str, object], *, as_json: bool = False
+    settings: Settings,
+    event: dict[str, object],
+    *,
+    as_json: bool = False,
+    timeout: float = ASK_TIMEOUT,
 ) -> tuple[str, list[dict[str, Any]]]:
-    body = _request(settings, "POST", "/events", event)
+    body = _request(settings, "POST", "/events", event, timeout=timeout)
     answer: str = body["answer"]
     proposals: list[dict[str, Any]] = body.get("proposals", [])
     if as_json:
@@ -377,7 +388,12 @@ def _print_proposal(proposal: dict[str, Any]) -> None:
 
 
 def _request(
-    settings: Settings, method: str, path: str, payload: dict[str, object] | None = None
+    settings: Settings,
+    method: str,
+    path: str,
+    payload: dict[str, object] | None = None,
+    *,
+    timeout: float = ASK_TIMEOUT,
 ) -> Any:
     token = read_token(settings.api_token_path)
     try:
@@ -386,7 +402,7 @@ def _request(
             settings.base_url + path,
             json=payload,
             headers={"Authorization": f"Bearer {token}"},
-            timeout=180.0,
+            timeout=timeout,
         )
     except httpx2.ConnectError:
         raise GrootError("the service is not running; start it with `groot serve`") from None
@@ -415,6 +431,9 @@ def _parser() -> argparse.ArgumentParser:
         "--screen", type=Path, help="a front-window capture from the helper (deleted after reading)"
     )
     ask.add_argument("--fill", action="store_true", help="the client can type into a field")
+    ask.add_argument(
+        "--control", action="store_true", help="the client can do steps on this Mac (the helper)"
+    )
     ask.add_argument("--json", action="store_true", help="print the full result as one JSON line")
     ask.add_argument("--new", action="store_true", help="start fresh, not a follow-up")
     sub.add_parser("new-conversation", help="make the next question start fresh")

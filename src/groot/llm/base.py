@@ -29,15 +29,8 @@ class ToolCall:
 
 
 @dataclass(frozen=True)
-class ToolOutcome:
-    call_id: str
-    content: str
-    is_error: bool = False
-
-
-@dataclass(frozen=True)
 class ImageInput:
-    """An image sent with the user's turn, such as a screenshot of their window."""
+    """An image for the model: the user's window, or the screen after a step."""
 
     media_type: Literal["image/jpeg", "image/png"]
     data_base64: str
@@ -45,6 +38,21 @@ class ImageInput:
     @property
     def data_url(self) -> str:
         return f"data:{self.media_type};base64,{self.data_base64}"
+
+
+@dataclass(frozen=True)
+class ToolOutcome:
+    call_id: str
+    content: str
+    is_error: bool = False
+    # The screen after a step on the user's Mac.
+    image: ImageInput | None = None
+
+
+# A task on the Mac returns a screenshot every step. Adapters that hold the
+# transcript keep only the latest few, so a long task doesn't resend them all.
+SCREENSHOTS_KEPT = 3
+SCREENSHOT_REMOVED = "[An earlier screenshot, removed to save space.]"
 
 
 @dataclass(frozen=True)

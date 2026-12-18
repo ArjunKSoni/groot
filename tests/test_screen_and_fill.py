@@ -253,7 +253,9 @@ def test_ask_json_sends_screen_and_prints_one_line(
         "client_actions": [{"kind": "fill", "text": "hello"}],
     }
 
-    def fake_request(_: Settings, method: str, path: str, body: Any = None) -> Any:
+    def fake_request(
+        _: Settings, method: str, path: str, body: Any = None, *, timeout: float
+    ) -> Any:
         sent.append(body)
         return result
 

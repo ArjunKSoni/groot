@@ -6,6 +6,7 @@ from typing import Any
 
 import anthropic
 from anthropic.types.beta import (
+    BetaImageBlockParam,
     BetaMessage,
     BetaMessageParam,
     BetaOutputConfigParam,
@@ -13,10 +14,13 @@ from anthropic.types.beta import (
     BetaToolParam,
     BetaToolResultBlockParam,
 )
+from anthropic.types.beta.beta_tool_result_block_param import Content as ToolResultContent
 
 from groot.config import Settings
 from groot.errors import LLMError
 from groot.llm.base import (
+    SCREENSHOT_REMOVED,
+    SCREENSHOTS_KEPT,
     BaseLLMProvider,
     ImageInput,
     LLMSession,
@@ -140,40 +144,39 @@ class AnthropicSession(LLMSession):
         self._tools = tools
         self._output_config: BetaOutputConfigParam = {"effort": provider.settings.effort}
         self._messages: list[BetaMessageParam] = []
+        # Tool results that carry a screenshot, oldest first.
+        self._screenshots: list[list[ToolResultContent]] = []
 
     def add_user_text(self, text: str, image: ImageInput | None = None) -> None:
         if image is None:
             self._messages.append({"role": "user", "content": text})
             return
         self._messages.append(
-            {
-                "role": "user",
-                "content": [
-                    {
-                        "type": "image",
-                        "source": {
-                            "type": "base64",
-                            "media_type": image.media_type,
-                            "data": image.data_base64,
-                        },
-                    },
-                    {"type": "text", "text": text},
-                ],
-            }
+            {"role": "user", "content": [_image_block(image), {"type": "text", "text": text}]}
         )
 
     def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None:
-        results: list[BetaToolResultBlockParam] = [
-            {
-                "type": "tool_result",
-                "tool_use_id": outcome.call_id,
-                "content": outcome.content,
-                "is_error": outcome.is_error,
-            }
-            for outcome in outcomes
-        ]
         # All results for one assistant turn go back in a single user message.
-        self._messages.append({"role": "user", "content": results})
+        self._messages.append({"role": "user", "content": [self._tool_result(o) for o in outcomes]})
+        self._drop_old_screenshots()
+
+    def _tool_result(self, outcome: ToolOutcome) -> BetaToolResultBlockParam:
+        if outcome.image is None:
+            content: str | list[ToolResultContent] = outcome.content
+        else:
+            content = [_image_block(outcome.image), {"type": "text", "text": outcome.content}]
+            self._screenshots.append(content)
+        return {
+            "type": "tool_result",
+            "tool_use_id": outcome.call_id,
+            "content": content,
+            "is_error": outcome.is_error,
+        }
+
+    def _drop_old_screenshots(self) -> None:
+        """Keep the latest few step screenshots; older ones become a short note."""
+        while len(self._screenshots) > SCREENSHOTS_KEPT:
+            self._screenshots.pop(0)[0] = {"type": "text", "text": SCREENSHOT_REMOVED}
 
     async def complete(self) -> ModelTurn:
         response = await self._provider.create(
@@ -211,6 +214,13 @@ def _usage(response: BetaMessage) -> Usage:
         cache_read_tokens=usage.cache_read_input_tokens or 0,
         cache_write_tokens=usage.cache_creation_input_tokens or 0,
     )
+
+
+def _image_block(image: ImageInput) -> BetaImageBlockParam:
+    return {
+        "type": "image",
+        "source": {"type": "base64", "media_type": image.media_type, "data": image.data_base64},
+    }
 
 
 def _system_blocks(system: str) -> list[BetaTextBlockParam]:

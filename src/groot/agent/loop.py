@@ -39,6 +39,9 @@ class AgentRun:
     proposals: list[PendingAction] = field(default_factory=list)
     # Text for the client to type into the user's focused field (local_input).
     fills: list[str] = field(default_factory=list)
+    # Whether a step ran on the user's Mac (local_control): the run then gets
+    # the larger round budget a task needs.
+    controlled: bool = False
 
 
 @dataclass
@@ -71,12 +74,16 @@ class AgentLoop:
         *,
         writes: WriteLog,
         max_rounds: int,
+        control_rounds: int | None = None,
     ) -> None:
+        """`control_rounds` is the budget once a run starts a task on the Mac,
+        one round per step; without it a task gets `max_rounds` like a question."""
         self._provider = provider
         self._hub = hub
         self._actions = actions
         self._writes = writes
         self._max_rounds = max_rounds
+        self._control_rounds = max(max_rounds, control_rounds or max_rounds)
 
     @property
     def provider(self) -> BaseLLMProvider:
@@ -98,12 +105,14 @@ class AgentLoop:
         request_id: str,
         screen: ScreenCapture | None = None,
         can_fill: bool = False,
+        can_control: bool = False,
     ) -> AgentRun:
         """Answer one question, the first in `conversation` or a follow-up.
 
         `screen` is the user's front window, captured because they asked: other
         people's text, so the conversation is tainted from here on. `can_fill`
-        says whether the client can type into the user's focused field this time.
+        says whether the client can type into the user's focused field this time,
+        and `can_control` whether it can do steps on the user's Mac.
         """
         image = None
         if screen is not None and screen.image_base64:
@@ -111,19 +120,30 @@ class AgentLoop:
         if screen is not None:
             conversation.state.read_untrusted = True
         session = conversation.session
-        session.add_user_text(build_user_turn(question, now, screen, can_fill=can_fill), image)
+        session.add_user_text(
+            build_user_turn(question, now, screen, can_fill=can_fill, can_control=can_control),
+            image,
+        )
         conversation.questions += 1
         run = AgentRun()
         state = conversation.state
 
-        for _ in range(self._max_rounds):
+        rounds = 0
+        while rounds < (self._control_rounds if run.controlled else self._max_rounds):
+            rounds += 1
             turn = await session.complete()
             run.usage += turn.usage
 
             if turn.stop is StopReason.TOOL_USE and turn.tool_calls:
                 outcomes = [
                     await self._execute(
-                        call, state, run, can_fill=can_fill, now=now, request_id=request_id
+                        call,
+                        state,
+                        run,
+                        can_fill=can_fill,
+                        can_control=can_control,
+                        now=now,
+                        request_id=request_id,
                     )
                     for call in turn.tool_calls
                 ]
@@ -145,6 +165,7 @@ class AgentLoop:
         run: AgentRun,
         *,
         can_fill: bool,
+        can_control: bool,
         now: datetime,
         request_id: str,
     ) -> ToolOutcome:
@@ -161,6 +182,14 @@ class AgentLoop:
             )
         if filling and run.fills:
             return ToolOutcome(call.id, "Only one fill per answer.", is_error=True)
+        controlling = tool.permission is PermissionLevel.LOCAL_CONTROL
+        if controlling and not can_control:
+            return ToolOutcome(
+                call.id,
+                "This client can't act on the user's Mac. Tell them to ask from the "
+                "Groot helper (hold the talk keys or press the type shortcut).",
+                is_error=True,
+            )
 
         decision = decide(tool.permission, state, clean_run_only=tool.server.clean_run_only)
         if decision is Decision.DENY:
@@ -194,7 +223,11 @@ class AgentLoop:
             return ToolOutcome(call.id, str(exc), is_error=True)
         if tool.server.untrusted_content:
             state.read_untrusted = True
-        if tool.permission is not PermissionLevel.READ and not result.is_error:
+        if controlling:
+            # Clicks and keys change nothing Groot keeps: the request log
+            # counts them by tool name, and there is nothing for history.
+            run.controlled = run.controlled or not result.is_error
+        elif tool.permission is not PermissionLevel.READ and not result.is_error:
             # Ran without asking: kept for `groot history`, by kind and id only.
             self._writes.record(
                 Write(
@@ -209,7 +242,7 @@ class AgentLoop:
             # The client types this after the answer arrives; it never submits.
             run.fills.append(json.loads(result.content)["fill"])
             return ToolOutcome(call.id, "The text will be typed into the user's field.")
-        return ToolOutcome(call.id, result.content, is_error=result.is_error)
+        return ToolOutcome(call.id, result.content, is_error=result.is_error, image=result.image)
 
     @staticmethod
     def _finish(run: AgentRun, outcome: Outcome, text: str) -> AgentRun:

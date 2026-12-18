@@ -14,12 +14,12 @@ from typing import Any, Self
 
 from mcp import Client, MCPError, StdioServerParameters
 from mcp.server.mcpserver import MCPServer
-from mcp.types import TextContent
+from mcp.types import ImageContent, TextContent
 
 from groot.config import REPO_ROOT
 from groot.domain.permissions import PermissionLevel
 from groot.errors import ConfigError, ToolError
-from groot.llm.base import ToolSpec
+from groot.llm.base import ImageInput, ToolSpec
 from groot.tools.registry import ServerSpec
 
 type ClientTarget = MCPServer | StdioServerParameters | str
@@ -42,6 +42,8 @@ class RegisteredTool:
 class CallResult:
     content: str
     is_error: bool
+    # The last JPEG or PNG the tool returned, such as the screen after a step.
+    image: ImageInput | None = None
 
 
 def client_target(spec: ServerSpec) -> ClientTarget:
@@ -183,8 +185,15 @@ class ToolHub:
             result = await client.call_tool(tool.tool_name, arguments)
         except MCPError as exc:
             raise ToolError(f"{tool.spec.name} failed: {exc}") from exc
-        parts = [
-            block.text if isinstance(block, TextContent) else f"[{block.type} content omitted]"
-            for block in result.content
-        ]
-        return CallResult(content="\n".join(parts), is_error=result.is_error)
+        parts: list[str] = []
+        image: ImageInput | None = None
+        for block in result.content:
+            if isinstance(block, TextContent):
+                parts.append(block.text)
+            elif isinstance(block, ImageContent) and block.mime_type in ("image/jpeg", "image/png"):
+                image = ImageInput(
+                    "image/png" if block.mime_type == "image/png" else "image/jpeg", block.data
+                )
+            else:
+                parts.append(f"[{block.type} content omitted]")
+        return CallResult(content="\n".join(parts), is_error=result.is_error, image=image)

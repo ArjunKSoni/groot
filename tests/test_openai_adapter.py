@@ -176,3 +176,32 @@ async def test_a_screenshot_is_an_input_image(tmp_path: Path) -> None:
         {"type": "input_text", "text": "what is this?"},
         {"type": "input_image", "image_url": "data:image/jpeg;base64,AAAA", "detail": "auto"},
     ]
+
+
+async def test_a_step_screenshot_is_part_of_the_tool_output(tmp_path: Path) -> None:
+    # Arrange
+    sent: list[dict[str, Any]] = []
+    reply = response([message("Playing.")], rid="r")
+    llm = provider(tmp_path, [httpx2.Response(200, json=reply)], sent).open_session(
+        system="s", tools=TOOLS
+    )
+    llm.add_tool_outcomes([ToolOutcome("c1", "Clicked.", image=ImageInput("image/jpeg", "AAAA"))])
+
+    # Act
+    await llm.complete()
+
+    # Assert
+    assert sent[0]["input"] == [
+        {
+            "type": "function_call_output",
+            "call_id": "c1",
+            "output": [
+                {
+                    "type": "input_image",
+                    "image_url": "data:image/jpeg;base64,AAAA",
+                    "detail": "auto",
+                },
+                {"type": "input_text", "text": "Clicked."},
+            ],
+        }
+    ]

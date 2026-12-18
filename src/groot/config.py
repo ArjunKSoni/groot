@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     compat_api_key: SecretStr = SecretStr("")
     effort: Effort = "medium"
     max_tool_rounds: int = 8
+    # Rounds a task on the Mac may take (one step each), once it has started.
+    control_max_steps: int = Field(default=40, ge=1)
     # A question within this many minutes of the last answer follows up on it.
     # 0 makes every question start fresh.
     conversation_minutes: int = Field(default=5, ge=0)
@@ -164,6 +166,11 @@ class Settings(BaseSettings):
     @property
     def mail_labels_path(self) -> Path:
         return self.data_dir / "mail-labels.jsonl"
+
+    @property
+    def helper_link_path(self) -> Path:
+        """Where the macOS helper writes the port and token for doing steps on the Mac."""
+        return self.data_dir / "helper.json"
 
     @property
     def base_url(self) -> str:

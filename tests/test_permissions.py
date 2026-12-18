@@ -10,6 +10,8 @@ from groot.domain.permissions import Decision, PermissionLevel, RunState, decide
         (PermissionLevel.READ, True, Decision.ALLOW),
         (PermissionLevel.PRIVATE_WRITE, False, Decision.ALLOW),
         (PermissionLevel.PRIVATE_WRITE, True, Decision.ALLOW),
+        (PermissionLevel.LOCAL_CONTROL, False, Decision.ALLOW),
+        (PermissionLevel.LOCAL_CONTROL, True, Decision.ALLOW),
         (PermissionLevel.REVERSIBLE_WRITE, False, Decision.CONFIRM),
         (PermissionLevel.REVERSIBLE_WRITE, True, Decision.CONFIRM),
         (PermissionLevel.IRREVERSIBLE_WRITE, False, Decision.CONFIRM),

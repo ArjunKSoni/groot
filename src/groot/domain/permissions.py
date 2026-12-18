@@ -18,6 +18,13 @@ class PermissionLevel(StrEnum):
     # Never submits, never presses a key, so the user sees it before sending.
     # Runs without asking, even after untrusted content (the user's decision).
     LOCAL_INPUT = "local_input"
+    # Clicks, keys and typing on the user's Mac, done by the helper while they
+    # watch a task they asked for, and only when the client says it can act.
+    # Runs without asking, even after untrusted content: every screen is other
+    # people's text. The helper is the guard: it refuses terminals, password
+    # managers and password fields, asks before Send/Buy/Delete-style clicks,
+    # and Esc stops the task.
+    LOCAL_CONTROL = "local_control"
     REVERSIBLE_WRITE = "reversible_write"
     IRREVERSIBLE_WRITE = "irreversible_write"
     PHYSICAL = "physical"
@@ -27,6 +34,16 @@ class Decision(StrEnum):
     ALLOW = "allow"
     CONFIRM = "confirm"
     DENY = "deny"
+
+
+_NO_CONFIRMATION = frozenset(
+    {
+        PermissionLevel.READ,
+        PermissionLevel.PRIVATE_WRITE,
+        PermissionLevel.LOCAL_INPUT,
+        PermissionLevel.LOCAL_CONTROL,
+    }
+)
 
 
 @dataclass
@@ -44,7 +61,7 @@ def decide(level: PermissionLevel, run: RunState, *, clean_run_only: bool = Fals
     """
     if run.read_untrusted and (clean_run_only or level is PermissionLevel.PHYSICAL):
         return Decision.DENY
-    if level in (PermissionLevel.READ, PermissionLevel.PRIVATE_WRITE, PermissionLevel.LOCAL_INPUT):
+    if level in _NO_CONFIRMATION:
         return Decision.ALLOW
     # Writes others can see or that change what Groot knows, and every
     # physical action, need the user's confirmation.
