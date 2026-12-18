@@ -1,6 +1,6 @@
 """The computer server: doing what the user asked on their Mac, step by step.
 
-Each tool is one step (a click, some typing, a key, opening an app or a site)
+Each tool is one step (a click, a drag, some typing, a key, opening an app or a site)
 that the macOS helper performs while the user watches; every step answers with
 a fresh screenshot of the main display. The helper is the guard, in code the
 model cannot talk past: it acts only during a question it sent, refuses
@@ -24,6 +24,8 @@ from pydantic import Field
 from groot.servers.computer.helper import Helper, HelperReply
 
 TYPE_LIMIT = 2000
+# A drag is one stroke: enough points for a detailed curve, held to one step.
+DRAG_POINTS = 500
 KEY_NAMES = (
     "return",
     "tab",
@@ -45,6 +47,7 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 type Step = list[TextContent | ImageContent]
 Coordinate = Annotated[int, Field(ge=0, le=20_000)]
+Point = Annotated[list[Coordinate], Field(min_length=2, max_length=2)]
 Modifier = Literal["command", "shift", "option", "control"]
 
 
@@ -109,6 +112,32 @@ def build_server(helper: Helper) -> MCPServer:
         """Scroll the content under (x, y) by `amount` lines."""
         return await step(
             {"action": "scroll", "x": x, "y": y, "direction": direction, "amount": amount}
+        )
+
+    @server.tool()
+    async def drag(
+        points: Annotated[list[Point], Field(min_length=2, max_length=DRAG_POINTS)],
+        button: Literal["left", "right"] = "left",
+        duration: Annotated[float, Field(ge=0.1, le=10)] = 0.5,
+        modifiers: Annotated[list[Modifier], Field(max_length=4)] | None = None,
+    ) -> Step:
+        """Press at the first point, move through the others, release at the last:
+        one stroke of a pen or pencil, moving or resizing an object, or selecting
+        an area. `points` are [x, y] pixels in the latest screenshot; for a curve,
+        give a point every few pixels along it. Hold "shift" for straight lines or
+        to keep proportions. The button is always released by the end of the step.
+
+        A drag that starts or ends on a button such as Delete or Trash first asks
+        the user.
+        """
+        return await step(
+            {
+                "action": "drag",
+                "points": points,
+                "button": button,
+                "duration": duration,
+                "modifiers": sorted(set(modifiers or [])),
+            }
         )
 
     @server.tool()

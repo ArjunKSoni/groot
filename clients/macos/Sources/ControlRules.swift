@@ -13,6 +13,13 @@ enum ControlDecision: Equatable {
     case refuse(String)
 }
 
+/// What is under one end of a click or drag: the button's label and its app.
+struct Spot {
+    let label: String?
+    let app: String
+    let bundleID: String
+}
+
 enum ControlRules {
     static let passwordManagers: Set<String> = [
         "com.apple.keychainaccess", "com.apple.Passwords", "com.1password.1password",
@@ -54,13 +61,23 @@ enum ControlRules {
         return .allow
     }
 
-    static func click(label: String?, app: String, bundleID: String) -> ControlDecision {
-        if case .refuse = self.app(bundleID) { return self.app(bundleID) }
-        guard let label = label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty,
+    static func click(_ spot: Spot) -> ControlDecision { press(spot, doing: "Click") }
+
+    /// A drag can press a button where it starts and drop onto one where it
+    /// ends (a file onto Trash), so both ends are checked like a click.
+    static func drag(from start: Spot, to end: Spot) -> ControlDecision {
+        let ends = [press(start, doing: "Drag from"), press(end, doing: "Drag onto")]
+        for decision in ends { if case .refuse = decision { return decision } }
+        return ends.first { $0 != .allow } ?? .allow
+    }
+
+    private static func press(_ spot: Spot, doing action: String) -> ControlDecision {
+        if case .refuse = app(spot.bundleID) { return app(spot.bundleID) }
+        guard let label = spot.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty,
             label.split(whereSeparator: \.isWhitespace).count <= buttonWords,
             label.range(of: committing, options: [.regularExpression, .caseInsensitive]) != nil
         else { return .allow }
-        return .confirm("Click “\(label)” in \(app)")
+        return .confirm("\(action) “\(label)” in \(spot.app)")
     }
 
     static func type(role: String, subrole: String?, bundleID: String) -> ControlDecision {
@@ -84,18 +101,19 @@ enum ControlRules {
 
     /// Part of `Groot --self-test`: the rules above, checked without any app.
     static func selfTest() -> Bool {
+        let canvas = Spot(label: "Excalidraw canvas", app: "Chrome", bundleID: "com.google.Chrome")
         let cases: [(String, ControlDecision, ControlDecision)] = [
             ("terminal app", app("com.apple.Terminal"), .refuse("Groot doesn't control terminals.")),
             ("1Password", app("com.1password.1password"), .refuse("Groot doesn't control password managers.")),
             ("Chrome", app("com.google.Chrome"), .allow),
-            ("Send button", click(label: "Send", app: "Mail", bundleID: "com.apple.mail"),
+            ("Send button", click(Spot(label: "Send", app: "Mail", bundleID: "com.apple.mail")),
              .confirm("Click “Send” in Mail")),
-            ("Place order", click(label: "Place order", app: "Safari", bundleID: "com.apple.Safari"),
+            ("Place order", click(Spot(label: "Place order", app: "Safari", bundleID: "com.apple.Safari")),
              .confirm("Click “Place order” in Safari")),
-            ("video title", click(label: "Send Me On My Way (Official Video) - Rusted Root",
-                                   app: "Chrome", bundleID: "com.google.Chrome"), .allow),
-            ("play button", click(label: "Play", app: "Chrome", bundleID: "com.google.Chrome"), .allow),
-            ("resend is not send", click(label: "Sender", app: "Mail", bundleID: "com.apple.mail"), .allow),
+            ("video title", click(Spot(label: "Send Me On My Way (Official Video) - Rusted Root",
+                                        app: "Chrome", bundleID: "com.google.Chrome")), .allow),
+            ("play button", click(Spot(label: "Play", app: "Chrome", bundleID: "com.google.Chrome")), .allow),
+            ("resend is not send", click(Spot(label: "Sender", app: "Mail", bundleID: "com.apple.mail")), .allow),
             ("password field", type(role: "AXTextField", subrole: "AXSecureTextField", bundleID: "com.apple.Safari"),
              .refuse("Groot doesn't type into password fields.")),
             ("search field", type(role: "AXTextField", subrole: nil, bundleID: "com.google.Chrome"), .allow),
@@ -107,6 +125,14 @@ enum ControlRules {
              .confirm("Press Return in Messages, which may send a message")),
             ("return in Chrome", key("return", modifiers: [], app: "Chrome", bundleID: "com.google.Chrome"), .allow),
             ("command+l", key("l", modifiers: ["command"], app: "Chrome", bundleID: "com.google.Chrome"), .allow),
+            ("stroke on a canvas", drag(from: canvas, to: canvas), .allow),
+            ("file onto Trash", drag(from: Spot(label: "Notes.txt", app: "Finder", bundleID: "com.apple.finder"),
+                                     to: Spot(label: "Trash", app: "Dock", bundleID: "com.apple.dock")),
+             .confirm("Drag onto “Trash” in Dock")),
+            ("from a Delete button", drag(from: Spot(label: "Delete", app: "Chrome", bundleID: "com.google.Chrome"),
+                                          to: canvas), .confirm("Drag from “Delete” in Chrome")),
+            ("into a terminal", drag(from: canvas, to: Spot(label: nil, app: "Terminal", bundleID: "com.apple.Terminal")),
+             .refuse("Groot doesn't control terminals.")),
         ]
         var passed = true
         for (name, got, expected) in cases {

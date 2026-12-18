@@ -115,7 +115,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func pressed(_ key: Hotkeys.Key) {
         // Keys Groot itself just pressed during a task are not the user's hotkeys.
-        guard Date().timeIntervalSince(control.lastPosted) > 0.3 else { return }
+        guard Date().timeIntervalSince(control.lastKeyPosted) > 0.3 else { return }
         switch key {
         case .talk, .talkScreen: startListening(key)
         case .type: askTyped()

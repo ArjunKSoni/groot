@@ -78,7 +78,7 @@ loop never imports a server or an integration.
 1. The helper sends every question with `--control` (`can_control`), and from
    then until the answer arrives its control endpoint (`Control.swift`, loopback
    only, token in `helper.json`) accepts steps.
-2. The model calls `computer__open_url`, `computer__click` and the rest. They
+2. The model calls `computer__open_url`, `computer__click`, `computer__drag` and the rest. They
    are `local_control`: the loop runs them without asking, but only when the
    event says `can_control`, and once one has run the run may take up to
    `GROOT_CONTROL_MAX_STEPS` rounds instead of `GROOT_MAX_TOOL_ROUNDS`.

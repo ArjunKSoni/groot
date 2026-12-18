@@ -14,6 +14,7 @@ from groot.agent.prompt import build_user_turn
 from groot.config import Settings
 from groot.llm.base import ImageInput, ModelTurn
 from groot.servers.computer.helper import NOT_RUNNING, HelperReply, HttpHelper, Screenshot
+from groot.servers.computer.server import DRAG_POINTS
 from groot.servers.computer.server import build_server as build_computer_server
 from groot.servers.memory.server import build_server as build_memory_server
 from groot.storage.actions import ActionStore
@@ -125,6 +126,51 @@ async def test_a_shortcut_sends_its_modifiers_once_each() -> None:
 
     # Assert
     assert helper.commands == [{"action": "key", "key": "l", "modifiers": ["command"]}]
+
+
+async def test_a_drag_sends_its_whole_path() -> None:
+    # Arrange
+    helper = FakeHelper()
+    stroke = [[100, 100], [104, 98], [110, 97], [118, 99]]
+
+    # Act
+    result = await call(
+        helper, "drag", {"points": stroke, "duration": 0.8, "modifiers": ["shift", "shift"]}
+    )
+
+    # Assert
+    assert helper.commands == [
+        {
+            "action": "drag",
+            "points": stroke,
+            "button": "left",
+            "duration": 0.8,
+            "modifiers": ["shift"],
+        }
+    ]
+    assert result.image == ImageInput("image/jpeg", "AAAA")
+
+
+@pytest.mark.parametrize(
+    "points",
+    [
+        [[100, 100]],
+        [[100, 100], [110, 110, 5]],
+        [[100, 100], [-1, 110]],
+        [[i, i] for i in range(DRAG_POINTS + 1)],
+    ],
+    ids=["one point", "three coordinates", "negative", "too many points"],
+)
+async def test_a_malformed_drag_is_refused(points: list[list[int]]) -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    result = await call(helper, "drag", {"points": points})
+
+    # Assert
+    assert result.is_error
+    assert helper.commands == []
 
 
 async def test_confirm_returns_the_users_answer_without_a_screen() -> None:

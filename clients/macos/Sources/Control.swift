@@ -4,7 +4,9 @@
 // open an app or a site) to a small endpoint here: loopback only, with a fresh
 // token written to helper.json, readable only by the user. Steps run only while
 // the helper is waiting for an answer to a question it sent, Esc stops them for
-// good, and ControlRules decides what is refused or needs the user's yes. Every
+// good, and ControlRules decides what is refused or needs the user's yes. A drag
+// presses, moves and releases within one step, so the button is never left held.
+// Every
 // step answers with a screenshot of the main display, without Groot's own
 // windows or any off-limits app.
 
@@ -26,8 +28,8 @@ final class Controller {
     private var asking = false
     /// Lets Esc through to an app while Groot presses it (Esc is Groot's stop key).
     var escapeHotkey: ((Bool) -> Void)?
-    /// When Groot last posted input, so its own keys aren't taken for hotkeys.
-    private(set) var lastPosted = Date.distantPast
+    /// When Groot last pressed a key, so its own keys aren't taken for hotkeys.
+    private(set) var lastKeyPosted = Date.distantPast
 
     /// A question was sent: steps may run until it is answered or stopped.
     func begin() {
@@ -81,6 +83,8 @@ final class Controller {
             return "Waited."
         case "click":
             return try await click(command)
+        case "drag":
+            return try await drag(command)
         case "type":
             return try await type(try Self.string(command, "text"))
         case "key":
@@ -103,7 +107,7 @@ final class Controller {
         let point = try self.point(command)
         let target = Target.at(point)
         if target.pid == getpid() { throw HelperError("That is Groot's own window.") }
-        try await check(ControlRules.click(label: target.label, app: target.app, bundleID: target.bundleID))
+        try await check(ControlRules.click(target.spot))
         let right = command["button"] as? String == "right"
         let clicks = min(3, max(1, Int(try Self.number(command, "clicks"))))
         let (down, up, button): (CGEventType, CGEventType, CGMouseButton) =
@@ -119,6 +123,63 @@ final class Controller {
         }
         try await settle()
         return clicks == 2 ? "Double-clicked." : "Clicked."
+    }
+
+    private func drag(_ command: JSON) async throws -> String {
+        guard let pairs = command["points"] as? [[NSNumber]], pairs.count >= 2, pairs.allSatisfy({ $0.count == 2 })
+        else { throw HelperError("A drag needs at least two [x, y] points.") }
+        let path = try pairs.map { try point(x: $0[0].intValue, y: $0[1].intValue) }
+        let (start, end) = (Target.at(path[0]), Target.at(path[path.count - 1]))
+        if start.pid == getpid() || end.pid == getpid() { throw HelperError("That is Groot's own window.") }
+        try await check(ControlRules.drag(from: start.spot, to: end.spot))
+        let right = command["button"] as? String == "right"
+        let (down, dragged, up, button): (CGEventType, CGEventType, CGEventType, CGMouseButton) =
+            right
+            ? (.rightMouseDown, .rightMouseDragged, .rightMouseUp, .right)
+            : (.leftMouseDown, .leftMouseDragged, .leftMouseUp, .left)
+        let flags = KeyCodes.flags(Set((command["modifiers"] as? [String]) ?? []))
+        let strokes = Self.interpolated(path)
+        let duration = min(10, max(0.1, (command["duration"] as? NSNumber)?.doubleValue ?? 0.5))
+        let pause = max(0.001, duration / Double(strokes.count))
+
+        post(mouse(.mouseMoved, at: path[0], button, flags: []))
+        try await Task.sleep(for: .milliseconds(40))
+        post(mouse(down, at: path[0], button, flags: flags))
+        var reached = path[0]
+        for point in strokes.dropFirst() {
+            if state != .active { break }  // Esc: let go where the pointer is
+            post(mouse(dragged, at: point, button, flags: flags))
+            reached = point
+            // Never thrown out of: whatever happens, the button is released below.
+            try? await Task.sleep(for: .seconds(pause))
+        }
+        post(mouse(up, at: reached, button, flags: flags))
+        try await settle()
+        return state == .active ? "Dragged." : "Let go: the user stopped the task."
+    }
+
+    /// The path with a point at least every few screen points, so a stroke is
+    /// continuous however far apart the model's points are.
+    private static func interpolated(_ path: [CGPoint]) -> [CGPoint] {
+        let spacing = 3.0
+        var points = [path[0]]
+        for (from, to) in zip(path, path.dropFirst()) {
+            let steps = max(1, Int((hypot(to.x - from.x, to.y - from.y) / spacing).rounded(.up)))
+            for step in 1...steps {
+                let t = Double(step) / Double(steps)
+                points.append(CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t))
+            }
+        }
+        return points
+    }
+
+    private func mouse(_ type: CGEventType, at point: CGPoint, _ button: CGMouseButton, flags: CGEventFlags)
+        -> CGEvent?
+    {
+        let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button)
+        event?.flags = flags
+        event?.setIntegerValueField(.mouseEventClickState, value: 1)
+        return event
     }
 
     private func type(_ text: String) async throws -> String {
@@ -145,7 +206,7 @@ final class Controller {
         for keyDown in [true, false] {
             let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: keyDown)
             event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-            post(event)
+            post(event, key: true)
         }
         try await Task.sleep(for: .milliseconds(15))
     }
@@ -157,14 +218,13 @@ final class Controller {
             ControlRules.key(
                 key, modifiers: modifiers, app: front.localizedName ?? "that app",
                 bundleID: front.bundleIdentifier ?? ""))
-        var flags = CGEventFlags()
-        for (name, flag) in KeyCodes.modifiers where modifiers.contains(name) { flags.insert(flag) }
+        let flags = KeyCodes.flags(modifiers)
         let escape = key == "escape"
         if escape { escapeHotkey?(false) }
         for keyDown in [true, false] {
             let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: keyDown)
             event?.flags = flags
-            post(event)
+            post(event, key: true)
         }
         try await settle()
         if escape { escapeHotkey?(true) }
@@ -293,15 +353,21 @@ final class Controller {
     }
 
     private func point(_ command: JSON) throws -> CGPoint {
+        try point(x: Int(try Self.number(command, "x")), y: Int(try Self.number(command, "y")))
+    }
+
+    private func point(x: Int, y: Int) throws -> CGPoint {
         guard let geometry else {
             throw HelperError("Take a screenshot first: coordinates are pixels in the latest screenshot.")
         }
-        return try geometry.point(x: Int(try Self.number(command, "x")), y: Int(try Self.number(command, "y")))
+        return try geometry.point(x: x, y: y)
     }
 
-    private func post(_ event: CGEvent?) {
+    /// Posts input as if from the keyboard or mouse. Keys are noted, so the
+    /// hotkeys they might match aren't taken for the user's.
+    private func post(_ event: CGEvent?, key: Bool = false) {
         event?.post(tap: .cghidEventTap)
-        lastPosted = Date()
+        if key { lastKeyPosted = Date() }
     }
 
     private func settle() async throws {
@@ -341,6 +407,8 @@ private struct Target {
     let bundleID: String
     let app: String
     let label: String?
+
+    var spot: Spot { Spot(label: label, app: app, bundleID: bundleID) }
 
     private static let pressable: Set<String> = [
         "AXButton", "AXLink", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXCheckBox", "AXRadioButton",
@@ -420,9 +488,15 @@ private enum Apps {
 }
 
 private enum KeyCodes {
-    static let modifiers: [(String, CGEventFlags)] = [
+    private static let modifiers: [(String, CGEventFlags)] = [
         ("command", .maskCommand), ("shift", .maskShift), ("option", .maskAlternate), ("control", .maskControl),
     ]
+
+    static func flags(_ names: Set<String>) -> CGEventFlags {
+        var flags = CGEventFlags()
+        for (name, flag) in modifiers where names.contains(name) { flags.insert(flag) }
+        return flags
+    }
 
     static let code: [String: Int] = {
         var codes: [String: Int] = [

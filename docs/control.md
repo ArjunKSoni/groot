@@ -4,10 +4,11 @@ Ask Groot to do something on your Mac and it does it while you watch:
 
 - "Open Chrome, go to YouTube and play the new Veritasium video"
 - "Open Notes and start a note called Groceries"
+- "Draw a cat in Excalidraw" (freehand strokes with the pen tool)
 - "Scroll down" or "Pause it", as a follow-up
 
 Hold ⌥/ and say it, or type it in the ⌥⇧Space box. Groot works step by step:
-it opens an app or a web address, clicks, types, presses keys and scrolls,
+it opens an app or a web address, clicks, drags, types, presses keys and scrolls,
 looking at the screen after every step. When it's done it says what it did in
 one line ("Playing it in Chrome").
 
@@ -29,7 +30,8 @@ box: the steps go to the helper over loopback only.
   sending your question and getting the answer. Typed `groot ask` in a terminal
   can't act on the Mac.
 - **It asks before anything that counts.** Before clicking a button such as
-  Send, Post, Pay, Buy, Place order, Delete or Confirm, or pressing Return in
+  Send, Post, Pay, Buy, Place order, Delete or Confirm (or dragging from or onto
+  one, such as a file onto Trash), or pressing Return in
   Messages, Mail, Slack, WhatsApp, Telegram, Discord, Teams or Signal, Groot
   says what it's about to do and shows **Do It** / **Stop**. This rule lives in
   the helper's code (`ControlRules.swift`), so nothing on a web page can talk
@@ -41,6 +43,16 @@ box: the steps go to the helper over loopback only.
   Groot itself are never controlled. They're also left out of screenshots, so
   the model never sees them. Password fields are never typed into. Shortcuts
   that log out, lock the screen or force-quit are refused.
+
+## Drawing and dragging
+
+A drag is one stroke: Groot presses at the first point, moves through the rest
+and lets go at the last, all within one step. That's how it draws with a pen or
+pencil tool, moves or resizes an object, and selects an area. The helper fills
+in points every few pixels so a stroke is continuous, and the button is always
+released by the end of the step, even if you press Esc halfway (it lets go
+right where it is). There's no separate "hold the button down" step, so the
+mouse can never be left pressed between steps.
 
 ## What the model sees
 
