@@ -120,7 +120,7 @@ The helper runs `groot` commands from this repo.
 | **How the model judges** | Unmatched mail is mentioned only if it needs your action, a decision or a reply, changes your plans, or comes from someone named in your profile. Automated notices, receipts, marketing and FYI threads usually aren't. |
 | **Only safe fields** | Sender, subject, time and a 280-character snippet, with links removed. Never bodies, attachments, links or labels. |
 | **Hidden counts** | Answers can say how many messages each rule hid. |
-| **On/off** | `GROOT_MAIL_ENABLED` (on by default). |
+| **On/off** | The `gmail` server in Settings → MCP Servers, or `groot mcp off gmail` (on by default). |
 
 ## 5. Reminders and to-dos
 
@@ -168,7 +168,7 @@ The helper runs `groot` commands from this repo.
 
 | Feature | Description |
 | --- | --- |
-| **Confirmed writes** | Anything that changes things other people can see (holds) becomes a proposal. Nothing runs until you say so. |
+| **Confirmed writes** | Anything that changes things other people can see (holds, and every tool of a server you added that you haven't marked read) becomes a proposal. Nothing runs until you say so. |
 | **Shown in full** | Every proposal lists the tool, its permission level and every argument. |
 | **Run exactly as shown** | Confirming runs the stored call exactly; the model is not asked again. |
 | **Where to confirm** | The helper's panel (**Run** / **Reject**, from the menu or the answer), or `groot actions`, `groot confirm <id>` (`--yes` skips the prompt), `groot reject <id>`. |
@@ -178,6 +178,18 @@ The helper runs `groot` commands from this repo.
 | **Steps aren't history** | Clicks and keys during a task change nothing Groot keeps, so `groot history` doesn't list them; the usage log counts them by tool name. |
 | **History keeps no text** | For writes that ran without asking, Groot logs only the kind of change, when, and the id of what changed. The text is looked up live, so a reminder you cancelled, a to-do you finished or a fact you made Groot forget shows as "(no longer listed)": forgetting really forgets. Fills show only "Typed into a field". Confirmed holds show what ran, from the proposal you confirmed. Entries are deleted after `GROOT_RETENTION_DAYS`. |
 | **Permission levels** | `read`, `private_write` (Groot's own local data: reminders, to-dos, memory), `local_input` (text the helper types into your focused field, never submitted) and `local_control` (steps on your Mac during a task you asked for, guarded by the helper) run straight away. `reversible_write` and `irreversible_write` need confirmation. `physical` (devices) needs confirmation and is refused after reading other people's text. Memory and to-dos are also refused after reading other people's text. |
+
+## 8b. MCP servers (Jira, Slack, GitHub, anything)
+
+| Feature | Description |
+| --- | --- |
+| **One list** | Settings → **MCP Servers** shows every server Groot uses: its own (rules, memory, reminders, to-dos, desk, computer) and the ones you added. Turn any of them off. |
+| **Add any MCP server** | **Add Server** → a preset (Jira and Confluence, Slack, GitHub) or **Custom**: a command on this Mac or an https web address, with tokens as environment values or headers. |
+| **Asks first by default** | Every tool of a server you add is a proposal until you mark it. **Test** starts the server and lists its tools; choose **Runs at once (only reads)** for the ones that only read. |
+| **Always untrusted** | Results from servers you add count as other people's text: memory and to-dos are refused after reading them. Long results are cut at 20,000 characters. |
+| **Kept apart** | A server you add gets only its own environment, has 30 seconds to answer, and if it fails to start it is skipped and logged: Groot keeps running. |
+| **Secrets** | Kept only in `~/.groot/servers.toml` (owner-only). Shown as names, never values. Leave a value blank when editing to keep it. |
+| **Takes effect** | The helper restarts the service after a change. Otherwise restart `groot serve`. Guide: [mcp-servers.md](mcp-servers.md). |
 
 ## 9. Briefings, alerts and other scheduled jobs
 
@@ -226,7 +238,7 @@ test.
 | **Assistant account** | Groot signs in as a separate Google account that you share your calendar with and forward mail to ([docs/google-setup.md](google-setup.md)). |
 | **`groot google-login`** | A one-time sign-in in your browser, with only the access your settings need. |
 | **Read-only by default** | Calendar and Gmail read-only. Calendar write access only when holds are on. Never permission to modify, draft or send mail. |
-| **Google's official servers** | Talks to Google's own Calendar and Gmail MCP endpoints. |
+| **Google's official servers** | Talks to Google's own Calendar and Gmail MCP endpoints, which are entries in the registry (`google_calendar`, `gmail`) behind the rules server: shown in Settings → MCP Servers with their sign-in, never offered to the model. |
 | **Token kept apart** | Only the rules server process holds the Google token. It is refreshed automatically and stored readable only by you. |
 | **Kill switch** | The README lists how to cut Groot off in a minute: remove the share and filters, revoke the app, delete the token. |
 
@@ -243,6 +255,7 @@ test.
 | Command | What it does |
 | --- | --- |
 | `settings` | Lists settings and engine choices. Use `--json`, `set NAME VALUE` or `unset NAME`. |
+| `mcp` | MCP servers, Groot's own and yours: `list`, `add NAME -- CMD…` or `--url URL` (with `--env`/`--header KEY`, asked without echo), `tools NAME` to start it and list its tools, `level NAME TOOL read`, `on`/`off`, `remove`, `presets`. |
 | `voice` | Runs voice locally. `voice-devices` lists audio devices, `voice-setup` downloads selected models and `voice-ctl` handles arm, disarm, toggle, stop and status. |
 | `init` | Creates the data folder, API token, `profile.md` and an example `rulebook.toml`. |
 | `serve` | Runs the service on `127.0.0.1:8765`. |
@@ -358,7 +371,6 @@ All in `.env` (see `.env.example`).
 | `GROOT_GOOGLE_CLIENT_ID` / `_SECRET` | empty | Google sign-in app. |
 | `GROOT_GOOGLE_CALENDAR_ID` | `primary` | Calendar to read. |
 | `GROOT_GOOGLE_REDIRECT_PORT` | `8766` | Sign-in callback port. |
-| `GROOT_MAIL_ENABLED` | `true` | Mail on or off. |
 | `GROOT_HOLDS_ENABLED` | `false` | Calendar holds on or off. |
 | `GROOT_HOLDS_CALENDAR_ID` | `primary` | Calendar for holds. |
 | `GROOT_ACTION_TTL_MINUTES` | `30` | How long proposals wait. |
@@ -377,7 +389,8 @@ All in `.env` (see `.env.example`).
 
 | Feature | Description |
 | --- | --- |
-| **New capability = new MCP server** | Add an entry to `config/servers.toml` with its permission level. The agent loop never changes. |
+| **New capability = add an MCP server** | Settings → **MCP Servers** → **Add Server** (a preset or Custom), or `groot mcp add`. Any server that runs as a command or answers at a web address. No code; the agent loop never changes. See [mcp-servers.md](mcp-servers.md). |
+| **New preset** | One entry in `config/mcp_presets.toml`: it then appears under **Add Server**. |
 | **Permission set by you** | A tool's level comes from the registry, never from the tool, so a new tool can't quietly gain power. Override per tool with `tool_permissions`. |
 | **Hidden helper tools** | `internal_tools` are for Groot's own jobs and are never offered to the model. |
 | **New model provider** | One adapter file plus one line in `llm/registry.py`. |
@@ -385,6 +398,7 @@ All in `.env` (see `.env.example`).
 
 ## 21. Not built (on purpose, or yet)
 
+- Signing in to an MCP server through the browser (OAuth). Servers you add take a token as an env value or header for now.
 - Drafting or sending mail (Groot never gets permission to send).
 - Devices (lights, locks): later, as a separate server marked `physical`.
 - Steps on a Mac other than the one running the helper, or on a second display (the main display only).

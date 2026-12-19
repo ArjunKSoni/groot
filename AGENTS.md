@@ -14,21 +14,35 @@ Python 3.13, uv, FastAPI, the MCP Python SDK (2.x), the Anthropic SDK.
 
 ### Every Capability Is An MCP Server
 
-The agent loop (`agent/loop.py`) speaks only MCP, through `tools/hub.py`. A new
-system is a new MCP server plus an entry in `config/servers.toml`, never an
-edit to the loop. First-party servers live in `servers/<name>/`.
+The agent loop (`agent/loop.py`) speaks only MCP, through `tools/hub.py`, and
+there is one way in: an entry in the registry (`tools/registry.py`). Groot's
+own servers are entries in `config/servers.toml`, with their code in
+`servers/<name>/`. Anything else (Jira, Slack, GitHub, a future Outlook) is an
+existing MCP server the user adds in Settings → MCP Servers or `groot mcp`,
+stored in `~/.groot/servers.toml` with the same schema: never new code, a
+per-service setting or an edit to the loop. Ready-made ones are data in
+`config/mcp_presets.toml`. Write a first-party server only for what must stay
+under Groot's own rules (the rules layer, the Mac helper's tools, Groot's own data).
+Google Calendar and Gmail are registry entries too (`google_calendar`, `gmail`),
+marked `behind = "rules"`: the hub never connects to them and the model never
+sees their tools; only the rules server does, through the same connection
+code (`tools/connect.py`). They are listed, signed in to and turned on or off
+on the same page.
 
 ### Permission Levels Belong To The Registry
 
 A tool's level (`read`, `private_write`, `local_input`, `local_control`, `reversible_write`, `irreversible_write`, `physical`)
-is set in `config/servers.toml`, never by the server or its annotations. The
-loop enforces it through `domain/permissions.py`. Never add a path that runs a
-tool without that check.
+is set in the registry, never by the server or its annotations. The loop
+enforces it through `domain/permissions.py`. Never add a path that runs a tool
+without that check. A server the user adds can only be `read`,
+`reversible_write` or `irreversible_write`; a tool they have not marked starts
+as `irreversible_write`, and its results always count as untrusted. A server's
+`readOnlyHint` is shown to the user when they choose, never used as a level.
 
 ### The Rules Layer Is The Only Route To Personal Data
 
 The model never calls Google's tools. It calls the rules server, which queries
-the source, applies `servers/rules/rulebook/` (calendar rules in code, mail
+the source (the registry entries behind it), applies `servers/rules/rulebook/` (calendar rules in code, mail
 rules from the user's `rulebook.toml`) and returns only what passes. Tools for
 Groot's own jobs are listed as `internal_tools` and never offered to the model.
 Data models in `domain/` carry only fields the model may see: no descriptions,
@@ -74,9 +88,15 @@ stored.
 ### Security Invariants
 
 - The service binds to loopback only (enforced in `config.py`) and requires the bearer token.
-- No outbound tool: nothing that fetches URLs, sends messages or calls webhooks.
-  Only jobs use `notify/`, sending link-free text to one fixed recipient, and a
-  briefing is written by a model session with no tools.
+- No first-party outbound tool: nothing of Groot's own fetches URLs, sends
+  messages or calls webhooks. Only jobs use `notify/`, sending link-free text to
+  one fixed recipient, and a briefing is written by a model session with no tools.
+  A server the user adds may reach other systems, but only a tool they marked
+  `read` runs without a confirmation; everything else is a proposal.
+- A server the user adds gets only its own env (never `GROOT_*`), runs from the
+  home directory, has 30 s to answer and is skipped, not fatal, if it fails. Its
+  secrets live only in owner-only `~/.groot/servers.toml`, travel to the CLI on
+  stdin and are never listed or logged: only their names.
 - Google scopes stay read-only (`integrations/google/oauth.py`), except
   `calendar.events` when holds are on, for the assistant-owned calendar.
 - Never `gmail.modify`, `gmail.compose` or `gmail.send`.
@@ -101,10 +121,10 @@ fix the cause. Remove unused code instead of commenting it out.
 ## Repository Structure
 
 - `src/groot/` — the package. Layers and dependency rules: `docs/architecture.md`.
-- `config/` — the server registry, the example rulebook and the offline fixtures.
+- `config/` — the server registry, MCP presets, the example rulebook and the offline fixtures.
 - `clients/` — thin clients: the macOS hold-to-talk helper (`clients/macos`).
 - `deploy/` — the launchd user service (laptop) and Docker compose (always-on box).
-- `docs/` — architecture, features, Google setup and one guide per area (mail, voice, always-on, holds, control).
+- `docs/` — architecture, features, Google setup and one guide per area (mail, voice, always-on, holds, control, MCP servers).
 - `tests/` — pytest, async tests via the anyio plugin.
 
 ---

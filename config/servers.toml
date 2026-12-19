@@ -1,5 +1,7 @@
-# The server registry. Every capability the agent can use is an MCP server
-# listed here, with the permission level the agent loop enforces.
+# The server registry: Groot's own servers. Every capability the agent can use
+# is an MCP server in the registry, with the permission level the agent loop
+# enforces. Servers you add (Settings → MCP Servers, or `groot mcp`) go in
+# ~/.groot/servers.toml with this same schema; see docs/mcp-servers.md.
 #
 # Reach a server with exactly one of:
 #   module = "pkg.module"          first-party server, run as `python -m pkg.module`
@@ -19,6 +21,12 @@
 # clean_run_only: tools refused outright once a run has read untrusted content.
 #   Physical tools always behave this way.
 # internal_tools: callable by Groot's own jobs, never offered to the model.
+# approval_tools: tools that ask you for a yes; a voice reply after one is
+#   always read aloud, never kept quiet.
+# behind: reached only by that Groot server, never by the agent or the model.
+#   Its tools are not offered; the server in front decides what it calls.
+# auth = "google": the token comes from Sign in with Google (`groot google-login`).
+# required: cannot be turned off, because the server in front needs it.
 
 [servers.rules]
 module = "groot.servers.rules"
@@ -27,6 +35,22 @@ permission = "read"
 untrusted_content = true
 internal_tools = ["mail_scan", "mail_lookup"]
 tool_permissions = { create_hold = "reversible_write", remove_hold = "reversible_write" }
+
+[servers.google_calendar]
+# Google's official Calendar MCP server. Only the rules server talks to it and
+# returns what passes your rules: never descriptions, links or attachments.
+url = "https://calendarmcp.googleapis.com/mcp/v1"
+behind = "rules"
+auth = "google"
+required = true
+untrusted_content = true
+
+[servers.gmail]
+# Google's official Gmail MCP server, read-only. Mail is on while this is on.
+url = "https://gmailmcp.googleapis.com/mcp/v1"
+behind = "rules"
+auth = "google"
+untrusted_content = true
 
 [servers.memory]
 module = "groot.servers.memory"
@@ -68,3 +92,4 @@ module = "groot.servers.computer"
 permission = "local_control"
 # Every screenshot shows text other people wrote.
 untrusted_content = true
+approval_tools = ["confirm"]

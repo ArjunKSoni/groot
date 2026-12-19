@@ -102,6 +102,7 @@ class Device:
         self.delay = threading.Event()
         self.delay.set()
         self.sent = threading.Event()
+        self.reply: dict[str, Any] = {"answer": "Done", "proposals": [{"id": "p"}]}
         self.runtime = VoiceRuntime(
             settings,
             Engines(
@@ -116,7 +117,7 @@ class Device:
         self.requests.append(event)
         self.sent.set()
         self.delay.wait(3)
-        return {"answer": "Done", "proposals": [{"id": "p"}]}
+        return self.reply
 
     def reset(self) -> None:
         self.resets += 1
@@ -236,6 +237,43 @@ def test_screen_hold_waits_for_the_helper_and_drops_the_capture(settings: Settin
         "image_base64": None,
         "image_media_type": "image/jpeg",
     }
+
+
+def hold_and_ask(device: Device, question: str) -> list[dict[str, Any]]:
+    """Asks one held question and returns every event until the runtime is idle again."""
+    device.mic.say(question)
+    device.command("hold_start")
+    device.wait("level")
+    device.command("hold_end")
+    events: list[dict[str, Any]] = []
+    while not events or events[-1].get("state") != "idle":
+        events.append(device.events.get(timeout=3))
+    return events
+
+
+def test_a_quiet_reply_is_shown_but_never_starts_speaking(device: Device) -> None:
+    # Arrange
+    device.reply = {"answer": "Opened Spotify.", "proposals": [], "speak": False}
+
+    # Act
+    events = hold_and_ask(device, "open spotify")
+
+    # Assert
+    assert {"event": "reply", "reply": device.reply} in events
+    assert "speaking" not in [e.get("state") for e in events]
+    assert device.speaker.speech == []
+
+
+def test_a_reply_meant_to_be_heard_is_spoken(device: Device) -> None:
+    # Arrange
+    device.reply = {"answer": "No, design review 3 to 4.", "proposals": [], "speak": True}
+
+    # Act
+    events = hold_and_ask(device, "am I free at 3?")
+
+    # Assert
+    assert "speaking" in [e.get("state") for e in events]
+    assert device.speaker.speech == [("No, design review 3 to 4.", False)]
 
 
 def test_stop_suppresses_a_late_reply(device: Device) -> None:

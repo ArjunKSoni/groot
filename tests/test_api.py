@@ -147,7 +147,7 @@ def test_event_is_answered_and_logged(client: TestClient, settings: Settings) ->
     # Assert
     assert response.status_code == 200
     body = response.json()
-    assert (body["answer"], body["outcome"]) == ("pong!", "ok")
+    assert (body["answer"], body["outcome"], body["speak"]) == ("pong!", "ok", True)
     conn = connect(settings.db_path)
     row = conn.execute("SELECT * FROM request_log").fetchone()
     assert row["client"] == "helper"

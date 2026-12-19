@@ -77,8 +77,13 @@ def ask(settings: Settings, event: dict[str, object]) -> dict[str, Any]:
     return body
 
 
-def spoken_reply(body: dict[str, Any]) -> str:
-    """What a voice client says for a result: the answer, and a word on any proposal."""
+def spoken_reply(body: dict[str, Any]) -> str | None:
+    """What a voice client says for a result: the answer, and a word on any proposal.
+
+    None when the service kept it quiet: a task on the Mac that plainly worked.
+    """
+    if body.get("speak") is False:
+        return None
     spoken: str = body["answer"]
     if body.get("proposals"):
         spoken += "\nNothing has run yet: it waits for your OK."

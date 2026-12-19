@@ -14,6 +14,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var armed = false
     private var voiceAnswering = false
     private var voiceScreen: URL?
+    /// What was heard for the voice question in flight, to show beside a quiet reply.
+    private var voiceQuestion = ""
     private var settingsWindow: SettingsWindow?
     private var typedBusy = false
     private var tmpDir: URL?
@@ -241,6 +243,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return
             }
             if armed { focus = FocusTarget.current() }
+            voiceQuestion = event.text ?? ""
             control.begin()
             voice.send("proceed", ["turn": turn, "can_fill": focus != nil])
         case "reply":
@@ -252,7 +255,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     if result != "Filled." { panel.show(.problem(result)) }
                 }
             }
-            if let proposal = reply.proposals.first { panel.show(.review(proposal)) }
+            if let proposal = reply.proposals.first {
+                panel.show(.review(proposal))
+            } else if !reply.speak {
+                // Nothing is read aloud: the result stays in the panel, without
+                // taking the keyboard from the app the task just used.
+                let answer = Answer(question: voiceQuestion, text: reply.answer, note: nil, waiting: [])
+                panel.show(.answer(answer), focus: false)
+            }
             Task { await refreshProposals() }
         case "error":
             if !control.isAsking { panel.show(.problem(event.message ?? "Voice failed.")) }

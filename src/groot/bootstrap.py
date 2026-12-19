@@ -1,5 +1,6 @@
 """Composition root: the one place that wires settings, storage, tools, model and jobs."""
 
+import logging
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -25,7 +26,9 @@ from groot.storage.proactive import ProactiveLog
 from groot.storage.request_log import RequestLog
 from groot.storage.writes import WriteLog
 from groot.tools.hub import ToolHub
-from groot.tools.registry import load_servers
+from groot.tools.registry import load_registry
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -39,7 +42,11 @@ class Services:
 
 @asynccontextmanager
 async def open_hub(settings: Settings) -> AsyncIterator[ToolHub]:
-    async with ToolHub.from_specs(load_servers(settings.servers_file)) as hub:
+    registry = load_registry(settings.servers_file, settings.added_servers_path)
+    async with ToolHub.from_specs(registry.active()) as hub:
+        for name, reason in hub.problems.items():
+            # Names and reasons only: never a server's env or headers.
+            log.warning("skipped MCP server or tool %s: %s", name, reason)
         yield hub
 
 

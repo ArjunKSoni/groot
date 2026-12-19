@@ -23,8 +23,24 @@ def test_shipped_registry_loads() -> None:
     specs = {s.name: s for s in load_servers(path)}
 
     # Assert
-    assert set(specs) == {"rules", "memory", "reminders", "todos", "desk", "computer"}
+    assert set(specs) == {
+        "rules",
+        "google_calendar",
+        "gmail",
+        "memory",
+        "reminders",
+        "todos",
+        "desk",
+        "computer",
+    }
     rules, memory, reminders = specs["rules"], specs["memory"], specs["reminders"]
+    # Google is reached only by the rules server, with the Google sign-in.
+    for name in ("google_calendar", "gmail"):
+        assert specs[name].behind == "rules"
+        assert specs[name].auth == "google"
+        assert (specs[name].url or "").startswith("https://")
+    assert specs["google_calendar"].required
+    assert not specs["gmail"].required
     assert rules.permission is PermissionLevel.READ
     assert rules.untrusted_content
     assert rules.stdio_command() == (sys.executable, ["-m", "groot.servers.rules"])

@@ -1,10 +1,13 @@
 """The tool hub: connects to every registered MCP server and routes tool calls.
 
 The agent loop sees tools only through this hub, named `<server>__<tool>`.
+Groot's own servers must start, or the service doesn't. A server you added is
+kept apart: it gets only its own environment, a time limit to answer, and if
+it fails to start or offers a tool name model APIs refuse, that server or tool
+is skipped and reported in `problems` instead of stopping Groot.
 """
 
 import json
-import os
 import re
 from collections.abc import Sequence
 from contextlib import AsyncExitStack
@@ -12,21 +15,23 @@ from dataclasses import dataclass
 from types import TracebackType
 from typing import Any, Self
 
-from mcp import Client, MCPError, StdioServerParameters
-from mcp.server.mcpserver import MCPServer
+from mcp import Client, MCPError
 from mcp.types import ImageContent, TextContent
 
-from groot.config import REPO_ROOT
 from groot.domain.permissions import PermissionLevel
 from groot.errors import ConfigError, ToolError
 from groot.llm.base import ImageInput, ToolSpec
+from groot.tools.connect import ClientTarget, client_target, open_client
 from groot.tools.registry import ServerSpec
-
-type ClientTarget = MCPServer | StdioServerParameters | str
 
 # Tool names the model APIs accept.
 TOOL_NAME = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 SEPARATOR = "__"
+# A server you added: seconds it may take to answer, and how much of its tool
+# descriptions and results reach the model.
+ADDED_TIMEOUT = 30.0
+ADDED_DESCRIPTION_LIMIT = 1000
+ADDED_RESULT_LIMIT = 20_000
 
 
 @dataclass(frozen=True)
@@ -36,6 +41,9 @@ class RegisteredTool:
     tool_name: str  # the name on the server
     permission: PermissionLevel
     internal: bool  # callable by Groot's jobs only, never offered to the model
+    # What the server claims (readOnlyHint): shown to you when you choose a
+    # level, never used as one.
+    says_read_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -44,18 +52,6 @@ class CallResult:
     is_error: bool
     # The last JPEG or PNG the tool returned, such as the screen after a step.
     image: ImageInput | None = None
-
-
-def client_target(spec: ServerSpec) -> ClientTarget:
-    stdio = spec.stdio_command()
-    if stdio is None:
-        assert spec.url is not None  # ServerSpec guarantees exactly one target
-        return spec.url
-    command, args = stdio
-    # Child servers inherit only a safe default environment, so forward Groot's
-    # own settings explicitly, then the entry's env on top.
-    env = {k: v for k, v in os.environ.items() if k.startswith("GROOT_")} | spec.env
-    return StdioServerParameters(command=command, args=args, env=env, cwd=REPO_ROOT)
 
 
 _RUNS_UNASKED = frozenset({PermissionLevel.READ, PermissionLevel.PRIVATE_WRITE})
@@ -67,6 +63,8 @@ class ToolHub:
         self._clients: dict[str, Client] = {}
         self._tools: dict[str, RegisteredTool] = {}
         self._stack = AsyncExitStack()
+        # Server or tool name to why it was skipped: only servers you added.
+        self.problems: dict[str, str] = {}
 
     @classmethod
     def from_specs(cls, specs: Sequence[ServerSpec]) -> Self:
@@ -75,13 +73,33 @@ class ToolHub:
     async def __aenter__(self) -> Self:
         try:
             for spec, target in self._servers:
-                client = await self._stack.enter_async_context(Client(target))
+                if spec.behind is not None:
+                    raise ConfigError(f"{spec.name!r} is reached only by {spec.behind!r}")
+                if spec.added:
+                    await self._connect_added(spec, target)
+                    continue
+                client = await self._stack.enter_async_context(open_client(target))
                 self._clients[spec.name] = client
                 await self._register_tools(spec, client)
         except BaseException:
             await self._stack.aclose()
             raise
         return self
+
+    async def _connect_added(self, spec: ServerSpec, target: ClientTarget) -> None:
+        """Connects a server you added on its own stack, so a failure skips only it."""
+        stack = AsyncExitStack()
+        try:
+            client = await stack.enter_async_context(
+                open_client(target, headers=spec.headers, answer_seconds=ADDED_TIMEOUT)
+            )
+            await self._register_tools(spec, client)
+        except Exception as exc:
+            await stack.aclose()
+            self.problems[spec.name] = _reason(exc)
+            return
+        self._clients[spec.name] = client
+        self._stack.push_async_callback(stack.aclose)
 
     async def __aexit__(
         self,
@@ -98,12 +116,18 @@ class ToolHub:
             for tool in page.tools:
                 qualified = f"{spec.name}{SEPARATOR}{tool.name}"
                 if not TOOL_NAME.match(qualified):
+                    if spec.added:
+                        self.problems[qualified] = "name not accepted by model APIs"
+                        continue
                     raise ConfigError(f"tool name {qualified!r} is not accepted by model APIs")
                 permission = spec.permission_for(tool.name)
+                description = tool.description or ""
+                if spec.added:
+                    description = description[:ADDED_DESCRIPTION_LIMIT]
                 self._tools[qualified] = RegisteredTool(
                     spec=ToolSpec(
                         name=qualified,
-                        description=tool.description or "",
+                        description=description,
                         input_schema=dict(tool.input_schema),
                         mac_step=permission is PermissionLevel.LOCAL_CONTROL,
                     ),
@@ -111,6 +135,7 @@ class ToolHub:
                     tool_name=tool.name,
                     permission=permission,
                     internal=tool.name in spec.internal_tools,
+                    says_read_only=bool(tool.annotations and tool.annotations.read_only_hint),
                 )
             cursor = page.next_cursor
             if cursor is None:
@@ -124,6 +149,10 @@ class ToolHub:
         """A tool the model may call. Internal tools are invisible here."""
         tool = self._tools.get(qualified_name)
         return None if tool is None or tool.internal else tool
+
+    def registered(self) -> list[RegisteredTool]:
+        """Every registered tool, internal ones included. For Groot's own code."""
+        return list(self._tools.values())
 
     def lookup(self, qualified_name: str) -> RegisteredTool | None:
         """Any registered tool, internal ones included. For Groot's own code."""
@@ -198,4 +227,15 @@ class ToolHub:
                 )
             else:
                 parts.append(f"[{block.type} content omitted]")
-        return CallResult(content="\n".join(parts), is_error=result.is_error, image=image)
+        content = "\n".join(parts)
+        if tool.server.added and len(content) > ADDED_RESULT_LIMIT:
+            content = content[:ADDED_RESULT_LIMIT] + "\n[result cut short]"
+        return CallResult(content=content, is_error=result.is_error, image=image)
+
+
+def _reason(exc: BaseException) -> str:
+    """Why a server you added was skipped, in one line, without tracebacks."""
+    while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+        exc = exc.exceptions[0]
+    text = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
+    return text[:200]

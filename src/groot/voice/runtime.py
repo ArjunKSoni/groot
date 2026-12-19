@@ -449,8 +449,12 @@ class VoiceRuntime:
             return
         self._needs_reset = False
         self._emit({"event": "reply", "reply": reply})
+        # Decided with the whole reply in hand, so a quiet one never starts speaking.
+        spoken = client.spoken_reply(reply)
+        if spoken is None:
+            return
         self._set("speaking")
-        self._speak(client.spoken_reply(reply))
+        self._speak(spoken)
 
     def _until_stopped(self, work: Callable[[], dict[str, Any]]) -> dict[str, Any] | None:
         """Runs `work`, giving up on it (None) when the answer is stopped."""

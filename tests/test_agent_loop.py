@@ -4,7 +4,7 @@ import pytest
 from mcp.server.mcpserver import MCPServer
 
 from groot.agent.loop import AgentLoop, AgentRun, Outcome
-from groot.agent.prompt import REPLY_STYLE
+from groot.agent.prompt import QUIET_MARK, REPLY_STYLE
 from groot.config import Settings
 from groot.domain.permissions import PermissionLevel
 from groot.llm.base import ModelTurn, StopReason, Usage
@@ -80,6 +80,17 @@ async def test_the_model_is_told_to_answer_in_one_short_line(settings: Settings)
 
     # Assert
     assert REPLY_STYLE in provider.systems[0]
+
+
+async def test_the_model_is_told_when_a_reply_may_stay_quiet(settings: Settings) -> None:
+    # Arrange
+    turns = [text_turn("Free after 3 today.")]
+
+    # Act
+    provider, _ = await run(settings, turns)
+
+    # Assert
+    assert f"start that line with {QUIET_MARK}" in provider.systems[0]
 
 
 async def test_answers_after_tool_use_and_sums_usage(settings: Settings) -> None:

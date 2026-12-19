@@ -1,23 +1,20 @@
-"""Connecting to Google's official MCP servers with the assistant account's token."""
+"""Google's official MCP servers, reached with the assistant account's token.
+
+Where they are comes from the registry (`google_calendar` and `gmail` in
+config/servers.toml); the connection is the same one the hub uses.
+"""
 
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-import httpx2
 from mcp import Client
-from mcp.client.streamable_http import streamable_http_client
 from mcp.types import CallToolResult, TextContent
 
 from groot.errors import ToolError
 from groot.integrations.google.oauth import GoogleTokenStore
-
-CALENDAR_MCP_URL = "https://calendarmcp.googleapis.com/mcp/v1"
-GMAIL_MCP_URL = "https://gmailmcp.googleapis.com/mcp/v1"
-
-# Matches the MCP SDK's defaults: the server may hold a response stream open.
-HTTP_TIMEOUT = httpx2.Timeout(30.0, read=300.0)
+from groot.tools.connect import open_client
 
 
 class GoogleMCP:
@@ -31,10 +28,7 @@ class GoogleMCP:
     @asynccontextmanager
     async def session(self) -> AsyncIterator["GoogleSession"]:
         headers = {"Authorization": f"Bearer {await self._tokens.access_token()}"}
-        async with (
-            httpx2.AsyncClient(headers=headers, timeout=HTTP_TIMEOUT) as http,
-            Client(streamable_http_client(self._url, http_client=http)) as client,
-        ):
+        async with open_client(self._url, headers=headers) as client:
             yield GoogleSession(client, self._service)
 
 

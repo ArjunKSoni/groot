@@ -45,13 +45,20 @@ Checked against Google's guide on 9 Dec 2026:
 uv run groot google-login
 ```
 
-Sign in as the **assistant account**. Groot asks only for the scopes your
-settings need (`GROOT_MAIL_ENABLED`, `GROOT_HOLDS_ENABLED`) and prints them. The
+Or use **Sign in with Google** on either Google entry in Settings → MCP Servers.
+
+Sign in as the **assistant account**. Groot asks only for the scopes it needs
+(mail while the `gmail` server is on, holds with `GROOT_HOLDS_ENABLED`) and prints them. The
 refresh token is stored in `~/.groot/google-token.json` (mode 600). Then set
 `GROOT_GOOGLE_SOURCE=google` and restart the service.
 
-Changing `GROOT_MAIL_ENABLED` or `GROOT_HOLDS_ENABLED` changes the scopes, so
-run `groot google-login` again afterwards.
+Turning `gmail` on or changing `GROOT_HOLDS_ENABLED` changes the scopes, so
+sign in again afterwards.
+
+Google Calendar and Gmail are the `google_calendar` and `gmail` entries in
+`config/servers.toml`, marked `behind = "rules"`: only the rules server talks to
+them, and the model sees only what your rules pass. `google_calendar` stays on;
+turn `gmail` off to stop reading mail.
 
 ## If it doesn't work
 

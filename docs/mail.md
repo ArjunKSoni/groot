@@ -5,7 +5,7 @@ your rulebook decides what reaches the model, and the model judges the rest.
 
 ## Turn it on
 
-1. Add the Gmail scope and APIs (docs/google-setup.md), keep `GROOT_MAIL_ENABLED=true`, and run `groot google-login` again.
+1. Add the Gmail scope and APIs (docs/google-setup.md), keep the `gmail` server on (Settings → MCP Servers), and sign in again.
 2. Edit `~/.groot/rulebook.toml`. Rules run in order and the first match wins:
 
    ```toml

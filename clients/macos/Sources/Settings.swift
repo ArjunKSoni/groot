@@ -113,20 +113,26 @@ private struct SettingRow: View {
 
 private struct SettingsView: View {
     @ObservedObject var preferences: Preferences
+    @ObservedObject var servers: MCPModel
     @State private var group: String? = "General"
+    private static let serversGroup = "MCP Servers"
 
     var body: some View {
         VStack(spacing: 0) {
             if let catalog = preferences.catalog {
                 let groups = catalog.settings.map(\.group).reduce(into: [String]()) {
                     if !$0.contains($1) { $0.append($1) }
-                }
+                } + [Self.serversGroup]
                 HStack(spacing: 0) {
                     List(groups, id: \.self, selection: $group) { title in
                         Text(title).font(Typeface.body).tag(title)
                     }.listStyle(.sidebar).frame(width: 155)
                     Divider()
                     ScrollView {
+                        if group == Self.serversGroup {
+                            MCPPane(model: servers).padding(22)
+                                .disabled(!catalog.service_here)
+                        } else {
                         VStack(alignment: .leading, spacing: 12) {
                             Text(group ?? "Settings").font(Typeface.field)
                             if !catalog.service_here {
@@ -139,6 +145,7 @@ private struct SettingsView: View {
                                 Divider()
                             }
                         }.padding(22).id(preferences.revision)
+                        }
                     }.id(group)
                 }.disabled(preferences.busy)
             } else if preferences.failed {
@@ -161,10 +168,14 @@ private struct SettingsView: View {
 final class SettingsWindow {
     private let window: NSWindow
     private let preferences: Preferences
+    private let servers: MCPModel
 
     init(apply: @escaping (String, String) async -> Void) {
         preferences = Preferences(apply: apply)
-        window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(preferences: preferences)))
+        // A server change is a service change: the same restart as a service setting.
+        servers = MCPModel { await apply("service", "mcp_servers") }
+        window = NSWindow(contentViewController: NSHostingController(
+            rootView: SettingsView(preferences: preferences, servers: servers)))
         window.title = "Groot Settings"
         window.setContentSize(NSSize(width: 760, height: 580))
         window.isReleasedWhenClosed = false

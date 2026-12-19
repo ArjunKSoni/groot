@@ -149,7 +149,6 @@ class Settings(BaseSettings):
     fixtures_dir: Path = setting(
         REPO_ROOT / "config" / "fixtures", group="Advanced", help="Sample calendar and mail."
     )
-    mail_enabled: bool = setting(True, group="Google", help="Read Gmail through your rulebook.")
 
     # Holds on the assistant's own calendar. Needs the calendar.events
     # scope, so turning it on means signing in again.
@@ -382,6 +381,11 @@ class Settings(BaseSettings):
     def chatgpt_auth_path(self) -> Path:
         """The ChatGPT sign-in: tokens read by the ChatGPT adapter alone."""
         return self.data_dir / "chatgpt-auth.json"
+
+    @property
+    def added_servers_path(self) -> Path:
+        """The MCP servers you added, and which servers you turned off (owner-only)."""
+        return self.data_dir / "servers.toml"
 
     @property
     def rulebook_path(self) -> Path:

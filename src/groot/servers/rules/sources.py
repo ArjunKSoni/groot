@@ -1,5 +1,9 @@
 """The data sources the rules server can be pointed at: Google, or local fixtures.
 
+Google Calendar and Gmail are entries in the registry that sit behind this
+server (`google_calendar`, `gmail`): it reads where they are from there, and
+mail is on while `gmail` is on (Settings → MCP Servers, or `groot mcp`).
+
 Fixture files are in Google's own shapes and name an `anchor_date`; every item
 moves by the days between it and today, so "tomorrow" is always tomorrow.
 """
@@ -19,15 +23,20 @@ from groot.domain.calendar import (
     HoldCalendar,
 )
 from groot.domain.mail import MailMessage, MailSource
-from groot.errors import ToolError
+from groot.errors import ConfigError, ToolError
 from groot.integrations.google.calendar import (
     GoogleCalendarSource,
     GoogleHoldCalendar,
     parse_event,
 )
 from groot.integrations.google.gmail import GmailSource, parse_message
-from groot.integrations.google.mcp import CALENDAR_MCP_URL, GMAIL_MCP_URL, GoogleMCP
+from groot.integrations.google.mcp import GoogleMCP
 from groot.integrations.google.oauth import GoogleTokenStore, OAuthClient
+from groot.tools.registry import ServerSpec, load_registry
+
+# The registry entries this server reads through.
+CALENDAR_SERVER = "google_calendar"
+MAIL_SERVER = "gmail"
 
 
 def _shift_days(anchor: date, tz: ZoneInfo) -> timedelta:
@@ -129,11 +138,15 @@ class Sources:
 
 def build_sources(settings: Settings) -> Sources:
     tz = settings.tz
+    upstream = load_registry(settings.servers_file, settings.added_servers_path).behind_server(
+        "rules"
+    )
+    mail_on = MAIL_SERVER in upstream
     if settings.google_source == "fixture":
         fixtures = settings.fixtures_dir
         return Sources(
             calendar=FixtureCalendarSource(fixtures / "calendar.json", tz),
-            mail=FixtureMailSource(fixtures / "mail.json", tz) if settings.mail_enabled else None,
+            mail=FixtureMailSource(fixtures / "mail.json", tz) if mail_on else None,
             holds=InMemoryHoldCalendar(tz) if settings.holds_enabled else None,
         )
 
@@ -145,12 +158,12 @@ def build_sources(settings: Settings) -> Sources:
         ),
         settings.google_token_path,
     )
-    calendar_mcp = GoogleMCP(CALENDAR_MCP_URL, tokens, "Google Calendar")
+    calendar_mcp = GoogleMCP(_url(upstream, CALENDAR_SERVER), tokens, "Google Calendar")
     return Sources(
         calendar=GoogleCalendarSource(calendar_mcp, settings.google_calendar_id, tz),
         mail=(
-            GmailSource(GoogleMCP(GMAIL_MCP_URL, tokens, "Gmail"), tz)
-            if settings.mail_enabled
+            GmailSource(GoogleMCP(_url(upstream, MAIL_SERVER), tokens, "Gmail"), tz)
+            if mail_on
             else None
         ),
         holds=(
@@ -159,3 +172,10 @@ def build_sources(settings: Settings) -> Sources:
             else None
         ),
     )
+
+
+def _url(upstream: dict[str, ServerSpec], name: str) -> str:
+    spec = upstream.get(name)
+    if spec is None or spec.url is None:
+        raise ConfigError(f"{name} must be a web address entry in the registry, behind rules")
+    return spec.url

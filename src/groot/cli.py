@@ -13,7 +13,7 @@ import sys
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, get_args
+from typing import TYPE_CHECKING, Any, get_args
 from urllib.parse import urlsplit
 
 from pydantic import ValidationError
@@ -24,6 +24,10 @@ from groot.config import LOOPBACK_HOSTS, REPO_ROOT, Settings
 from groot.core.events import JobName
 from groot.errors import ConfigError, GrootError
 from groot.memory.profile import PROFILE_TEMPLATE
+
+if TYPE_CHECKING:
+    # Imported lazily at run time: it loads the MCP SDK, which most commands never need.
+    from groot.tools.manage import Draft
 
 RULEBOOK_EXAMPLE = REPO_ROOT / "config" / "rulebook.example.toml"
 JOBS = get_args(JobName)
@@ -57,13 +61,17 @@ def cmd_serve(settings: Settings, _: argparse.Namespace) -> None:
 
 def cmd_google_login(settings: Settings, _: argparse.Namespace) -> None:
     from groot.integrations.google.oauth import OAuthClient, login, required_scopes
+    from groot.servers.rules.sources import MAIL_SERVER
+    from groot.tools.registry import load_registry
 
     client = OAuthClient(
         client_id=settings.google_client_id,
         client_secret=settings.google_client_secret.get_secret_value(),
         redirect_port=settings.google_redirect_port,
     )
-    scopes = required_scopes(mail=settings.mail_enabled, holds=settings.holds_enabled)
+    registry = load_registry(settings.servers_file, settings.added_servers_path)
+    mail = MAIL_SERVER in registry.behind_server("rules")
+    scopes = required_scopes(mail=mail, holds=settings.holds_enabled)
     login(client, scopes, settings.google_token_path)
     print(f"Signed in with {', '.join(scopes)}.\nToken stored at {settings.google_token_path}")
 
@@ -132,12 +140,13 @@ def cmd_ask(settings: Settings, args: argparse.Namespace) -> None:
     if args.screen:
         event["screen"] = client.take_screen(args.screen)
     body = _ask(settings, event, as_json=args.json)
-    if args.speak:
+    spoken = client.spoken_reply(body)
+    if args.speak and spoken is not None:
         from groot.voice.registry import build_synthesizer
 
         synthesizer = build_synthesizer(settings)
         synthesizer.prepare()
-        synthesizer.speak(client.spoken_reply(body))
+        synthesizer.speak(spoken)
 
 
 def cmd_client_settings(settings: Settings, _: argparse.Namespace) -> None:
@@ -356,6 +365,98 @@ def cmd_settings(settings: Settings, args: argparse.Namespace) -> None:
     print(f"\nChange one with `groot settings set NAME VALUE` (written to {path}).")
 
 
+def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
+    """Your MCP servers: the same registry Settings → MCP Servers edits."""
+    from groot.tools import manage
+    from groot.tools.registry import load_registry, save_registry
+
+    registry = load_registry(settings.servers_file, settings.added_servers_path)
+    action = args.action or "list"
+    if action == "list":
+        signed_in = settings.google_token_path.exists()
+        servers = manage.listing(registry, google_signed_in=signed_in)
+        if getattr(args, "json", False):
+            print(json.dumps(servers))
+            return
+        for server in servers:
+            notes = ["yours" if server["added"] else "Groot's own"]
+            notes.append("on" if server["enabled"] else "off")
+            if server["behind"]:
+                notes.append(f"used only by {server['behind']}")
+            if server["signed_in"] is not None:
+                notes.append("signed in" if server["signed_in"] else "run `groot google-login`")
+            print(f"{server['name']}  ({', '.join(notes)})  {server['target']}")
+            secrets = server["env"] + server["headers"]
+            if secrets:
+                print(f"    secrets: {', '.join(secrets)}")
+            for tool, level in server["tool_permissions"].items():
+                print(f"    {tool}: {level}")
+        print("\nAdd one with `groot mcp add NAME -- COMMAND ARGS...` or `--url URL`.")
+        return
+    if action == "presets":
+        print(json.dumps([p.model_dump() for p in manage.load_presets()]))
+        return
+    if action == "tools":
+        spec = registry.find(args.name)
+        if spec is None:
+            raise ConfigError(f"no server named {args.name!r}")
+        report = asyncio.run(manage.inspect(spec))
+        if args.json:
+            print(json.dumps(report))
+            return
+        if report["problem"]:
+            raise GrootError(f"{args.name} did not start: {report['problem']}")
+        for tool in report["tools"]:
+            hint = "  (says read-only)" if tool["says_read_only"] else ""
+            print(f"{tool['name']}: {tool['level']}{hint}\n    {tool['description']}")
+        return
+    if action == "save":
+        registry = manage.save(registry, _draft(sys.stdin.read()))
+    elif action == "add":
+        registry = manage.save(registry, _draft_from_args(args))
+    elif action == "remove":
+        registry = registry.without(args.name)
+    elif action in ("on", "off"):
+        registry = registry.turned(args.name, on=action == "on")
+    elif action == "level":
+        registry = manage.set_level(registry, args.name, args.tool, args.level)
+    save_registry(registry, settings.added_servers_path)
+    print(f"Saved to {settings.added_servers_path}. Restart Groot for it to take effect.")
+
+
+def _draft(text: str) -> "Draft":
+    from groot.tools.manage import Draft
+
+    try:
+        return Draft.model_validate_json(text)
+    except ValidationError as exc:
+        raise ConfigError(f"invalid server: {exc.error_count()} error(s)") from None
+
+
+def _draft_from_args(args: argparse.Namespace) -> "Draft":
+    """`--env KEY=VALUE` or just `--env KEY`, asked for without echo."""
+    import getpass
+
+    from groot.tools.manage import Draft
+
+    def secrets(pairs: list[str]) -> dict[str, str | None]:
+        found: dict[str, str | None] = {}
+        for pair in pairs:
+            key, sep, value = pair.partition("=")
+            found[key] = value if sep else getpass.getpass(f"{key}: ")
+        return found
+
+    command = args.command_line
+    return Draft(
+        name=args.name,
+        command=command[0] if command else None,
+        args=command[1:],
+        url=args.url,
+        env=secrets(args.env),
+        headers=secrets(args.header),
+    )
+
+
 # Measurement: these run in-process
 
 
@@ -548,6 +649,38 @@ def _parser() -> argparse.ArgumentParser:
     unsetter = settings_sub.add_parser("unset", help="back to the default")
     unsetter.add_argument("name")
 
+    mcp = sub.add_parser("mcp", help="MCP servers: Groot's own and the ones you add")
+    mcp_sub = mcp.add_subparsers(dest="action")
+    mcp_list = mcp_sub.add_parser("list", help="every server, with secret names only")
+    mcp_list.add_argument("--json", action="store_true", help="machine-readable")
+    mcp_sub.add_parser("presets", help="ready-made servers, as JSON")
+    mcp_add = mcp_sub.add_parser("add", help="add or replace your server")
+    mcp_add.add_argument("name")
+    mcp_add.add_argument("--url", help="a web address server instead of a command")
+    mcp_add.add_argument(
+        "--env", action="append", default=[], metavar="KEY[=VALUE]", help="asked if no value"
+    )
+    mcp_add.add_argument(
+        "--header", action="append", default=[], metavar="KEY[=VALUE]", help="asked if no value"
+    )
+    mcp_add.add_argument("command_line", nargs="*", help="-- COMMAND ARGS... (after --)")
+    mcp_sub.add_parser("save", help="add or edit from JSON on stdin (the helper)")
+    for name, text in (
+        ("remove", "remove your server"),
+        ("on", "turn a server on"),
+        ("off", "turn a server off"),
+    ):
+        mcp_sub.add_parser(name, help=text).add_argument("name")
+    mcp_tools = mcp_sub.add_parser("tools", help="start a server and list its tools and levels")
+    mcp_tools.add_argument("name")
+    mcp_tools.add_argument("--json", action="store_true", help="machine-readable")
+    mcp_level = mcp_sub.add_parser("level", help="set one tool's level on your server")
+    mcp_level.add_argument("name")
+    mcp_level.add_argument("tool")
+    mcp_level.add_argument(
+        "level", choices=["read", "reversible_write", "irreversible_write", "default"]
+    )
+
     stats = sub.add_parser("stats", help="weekly usage: questions, voice, tokens, speed")
     stats.add_argument("--weeks", type=int, default=4, help="how many weeks to show")
     label = sub.add_parser("label-mail", help="label recent mail surface or ignore")
@@ -582,6 +715,7 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "voice-setup": cmd_voice_setup,
     "voice-devices": cmd_voice_devices,
     "settings": cmd_settings,
+    "mcp": cmd_mcp,
     "stats": cmd_stats,
     "label-mail": cmd_label_mail,
     "eval-mail": cmd_eval_mail,
