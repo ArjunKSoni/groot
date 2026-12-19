@@ -72,6 +72,25 @@ def cmd_google_login(settings: Settings, _: argparse.Namespace) -> None:
     print(f"Signed in with {', '.join(scopes)}.\nToken stored at {settings.google_token_path}")
 
 
+def cmd_chatgpt_login(settings: Settings, _: argparse.Namespace) -> None:
+    from groot.llm.chatgpt_auth import login
+
+    signed_in = login(settings.chatgpt_auth_path)
+    print(f"Signed in with ChatGPT as {signed_in.email or 'your account'}.")
+    print(f"Token stored at {settings.chatgpt_auth_path}")
+    if settings.llm_provider != "chatgpt":
+        print("To use it, set GROOT_LLM_PROVIDER=chatgpt in .env and restart the service.")
+
+
+def cmd_chatgpt_logout(settings: Settings, _: argparse.Namespace) -> None:
+    from groot.llm.chatgpt_auth import logout
+
+    if logout(settings.chatgpt_auth_path):
+        print("Signed out of ChatGPT: the sign-in is revoked and its tokens deleted.")
+    else:
+        print("Not signed in with ChatGPT.")
+
+
 def cmd_rules_check(settings: Settings, _: argparse.Namespace) -> None:
     from groot.servers.rules.rulebook.mail import load_mail_rulebook
 
@@ -421,6 +440,8 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("init", help="create the data directory, API token, profile and rulebook")
     sub.add_parser("serve", help="run the local service")
     sub.add_parser("google-login", help="sign in to the assistant's Google account")
+    sub.add_parser("chatgpt-login", help="use your ChatGPT plan for the model, no API key")
+    sub.add_parser("chatgpt-logout", help="revoke the ChatGPT sign-in and delete its tokens")
     sub.add_parser("rules-check", help="validate your mail rulebook and list its rules")
     sub.add_parser("notify-test", help="send a test message to your briefing channel")
 
@@ -476,6 +497,8 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "init": cmd_init,
     "serve": cmd_serve,
     "google-login": cmd_google_login,
+    "chatgpt-login": cmd_chatgpt_login,
+    "chatgpt-logout": cmd_chatgpt_logout,
     "rules-check": cmd_rules_check,
     "notify-test": cmd_notify_test,
     "ask": cmd_ask,

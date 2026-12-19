@@ -30,7 +30,7 @@ those.
 | --- | --- | --- |
 | `config.py`, `errors.py` | Settings and the error hierarchy | nothing |
 | `domain/` | Shared concepts: `CalendarEvent`, `MailMessage`, verdicts, permission levels and the policy, text hygiene | config, errors |
-| `llm/` | The neutral model interface, the Anthropic, OpenAI and OpenAI-compatible (OCP) adapters, the registry | config, errors, domain |
+| `llm/` | The neutral model interface, the Anthropic, ChatGPT-plan, OpenAI and OpenAI-compatible (OCP) adapters, the ChatGPT sign-in, the registry | config, errors, domain |
 | `notify/` | The one outbound path (a macOS banner, or one fixed Telegram or Discord chat), used only by jobs | config, errors, domain |
 | `tools/` | The server registry (`servers.toml`) and the MCP hub | domain, llm |
 | `storage/` | SQLite schema and repositories: request log, pending actions, the write log, alerts, briefings | domain, llm |
@@ -95,7 +95,7 @@ loop never imports a server or an integration.
    thinking block). Old screenshots therefore go in batches: once
    `SCREENSHOT_LIMIT` (12) are in the transcript, all but the latest
    `SCREENSHOTS_KEPT` (3) are dropped at once. The OpenAI-compatible adapter
-   (OCP) does this itself; the Anthropic adapter never edits its transcript
+   (OCP) and the ChatGPT-plan adapter do this themselves; the Anthropic adapter never edits its transcript
    and has the API clear old Mac steps (`context_management`, only tools the
    hub marks `mac_step`); the OpenAI Responses transcript is held by OpenAI,
    so it keeps them all.
@@ -181,6 +181,7 @@ Never edit one that has shipped.
 | Holds touch only events Groot created | `integrations/google/calendar.py` (`HOLD_MARKER` checked before delete) |
 | Google token held only by the rules server | the rules server runs as a child process |
 | Child servers get only `GROOT_*` env vars | `tools/hub.py` (`client_target`) |
+| The ChatGPT plan's tokens are read by the model adapter alone, never from the environment | `llm/chatgpt_auth.py` (`ChatGPTTokens`), owner-only `chatgpt-auth.json` |
 | No outbound tool for the model; briefings written without tools | `core/jobs/briefing.py`, `notify/` |
 | No questions, answers or bodies in logs; mail-derived rows purged | `storage/database.py`, `core/jobs/purge.py` |
 | History keeps kinds and ids, never text, so forgetting really forgets | `storage/writes.py` (`ref_of`), `core/history.py` |

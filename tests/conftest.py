@@ -62,6 +62,40 @@ def settings(tmp_path: Path) -> Settings:
     )
 
 
+def openai_response(
+    output: list[dict[str, Any]], *, rid: str, status: str = "completed"
+) -> dict[str, Any]:
+    return {
+        "id": rid,
+        "object": "response",
+        "created_at": 0,
+        "model": "gpt-test",
+        "status": status,
+        "output": output,
+        "parallel_tool_calls": True,
+        "tool_choice": "auto",
+        "tools": [],
+        "incomplete_details": {"reason": "max_output_tokens"} if status == "incomplete" else None,
+        "usage": {
+            "input_tokens": 100,
+            "input_tokens_details": {"cached_tokens": 60},
+            "output_tokens": 20,
+            "output_tokens_details": {"reasoning_tokens": 0},
+            "total_tokens": 120,
+        },
+    }
+
+
+def openai_message(text: str) -> dict[str, Any]:
+    return {
+        "type": "message",
+        "id": "msg_1",
+        "role": "assistant",
+        "status": "completed",
+        "content": [{"type": "output_text", "text": text, "annotations": []}],
+    }
+
+
 def text_turn(text: str) -> ModelTurn:
     return ModelTurn(text=text, stop=StopReason.END, usage=Usage(input_tokens=10, output_tokens=5))
 

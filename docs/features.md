@@ -212,6 +212,7 @@ test.
 | --- | --- |
 | **Claude on your subscription (OCP)** | Uses your Claude Pro/Max plan through OCP, set up inside this repo (`deploy/ocp/`, [docs/ocp.md](ocp.md)). It runs on this Mac only, with all of Claude Code's own tools turned off and no conversation history saved. |
 | **Anthropic API** | `GROOT_LLM_PROVIDER=anthropic`, default model `claude-opus-5-5`, with prompt caching and server-side fallback. Key from `ANTHROPIC_API_KEY` or `ant auth login`. |
+| **ChatGPT on your subscription** | `GROOT_LLM_PROVIDER=chatgpt`: OpenAI models on your ChatGPT Plus or Pro plan, no API key. Sign in once with `groot chatgpt-login`; Groot renews the sign-in by itself. Default model `gpt-6.2-sol` (`GROOT_CHATGPT_MODEL`). Plus usage is shared with ChatGPT and Codex in a five-hour window; when it runs out, Groot says so. Uses OpenAI's [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) for open-source apps. |
 | **OpenAI API** | `GROOT_LLM_PROVIDER=openai` with `GROOT_OPENAI_MODEL`. |
 | **Any compatible server** | `openai_compatible` works with OCP, LM Studio, Ollama, vLLM or llama.cpp: plain http to this Mac, or https elsewhere. |
 | **Effort** | `GROOT_EFFORT`: `low`, `medium` (default), `high`, `xhigh`, `max`. |
@@ -243,6 +244,7 @@ test.
 | `init` | Creates the data folder, API token, `profile.md` and an example `rulebook.toml`. |
 | `serve` | Runs the service on `127.0.0.1:8765`. |
 | `google-login` | Signs in to the assistant's Google account. |
+| `chatgpt-login` / `chatgpt-logout` | Signs in with ChatGPT to use your plan for the model, or revokes that sign-in and deletes its tokens. |
 | `rules-check` | Validates and lists your mail rules. |
 | `notify-test` | Sends a test notification. |
 | `ask "…"` | Asks a question (`--speak` to hear it, `--client` to label it, `--new` to start fresh instead of following up, `--session` to follow up however long the pause; `--screen <file>`, `--fill`, `--control` and `--json` are for the helper). |
@@ -297,7 +299,7 @@ readable only by you.
 | `todos.db` | Your to-dos. |
 | `profile.md` | Your memory: what you wrote, then what Groot learned. |
 | `rulebook.toml` | Your mail rules. |
-| `api-token`, `google-token.json` | Secrets. |
+| `api-token`, `google-token.json`, `chatgpt-auth.json` | Secrets. |
 | `mail-labels.jsonl`, `bakeoff-*.md` | Eval labels and bakeoff reports. |
 | `logs/serve.log` | Service output when the helper runs it. |
 | `tmp/` | A screen capture, for the moment between the helper writing it and `groot ask` reading it; deleted at once. |
@@ -323,6 +325,7 @@ Mail-derived records, proposals and history entries are deleted after
 - **OCP locked down**: local only, Claude Code's own tools off, no cache, token kept out of process listings.
 - **Secrets never echoed**: errors from Telegram, Discord or Google never include tokens.
 - **Small tool processes**: tool servers get only Groot's own settings, nothing else from your environment.
+- **ChatGPT sign-in kept apart**: the plan's tokens live in a file only you can read, are used by the model adapter alone and never go into the environment, so no tool server receives them. Nothing is stored on OpenAI's side (`store: false`).
 
 ## 19. Every setting
 
@@ -335,8 +338,9 @@ All in `.env` (see `.env.example`).
 | `GROOT_SERVICE_URL` | empty | Use a Groot on another machine (https). The helper then doesn't start a local one. |
 | `GROOT_DATA_DIR` | `~/.groot` | Where your data lives. |
 | `GROOT_SERVERS_FILE` | `config/servers.toml` | The tool server registry. |
-| `GROOT_LLM_PROVIDER` | `anthropic` | `anthropic`, `openai` or `openai_compatible`. |
+| `GROOT_LLM_PROVIDER` | `anthropic` | `anthropic`, `chatgpt`, `openai` or `openai_compatible`. |
 | `GROOT_ANTHROPIC_MODEL` | `claude-opus-5-5` | Anthropic model. |
+| `GROOT_CHATGPT_MODEL` | `gpt-6.2-sol` | Model on your ChatGPT plan (`chatgpt`). |
 | `GROOT_OPENAI_MODEL` | empty | OpenAI model (required for `openai`). |
 | `GROOT_COMPAT_BASE_URL` | `http://127.0.0.1:3456/v1` | Compatible server (OCP by default). |
 | `GROOT_COMPAT_MODEL` | `claude-opus-5-5` | Model on that server. |

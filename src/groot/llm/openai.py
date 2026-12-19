@@ -60,7 +60,7 @@ class OpenAIProvider(BaseLLMProvider):
         return self._client
 
     def open_session(self, *, system: str, tools: Sequence[ToolSpec]) -> LLMSession:
-        return OpenAISession(self, system=system, tools=[_to_tool_param(t) for t in tools])
+        return OpenAISession(self, system=system, tools=[to_tool_param(t) for t in tools])
 
     async def complete_structured(
         self, *, system: str, prompt: str, schema: dict[str, Any]
@@ -79,7 +79,7 @@ class OpenAIProvider(BaseLLMProvider):
             data: dict[str, Any] = json.loads(response.output_text)
         except json.JSONDecodeError as exc:
             raise LLMError("The model's structured reply was not valid JSON.") from exc
-        return StructuredResult(data=data, usage=_usage(response))
+        return StructuredResult(data=data, usage=response_usage(response))
 
     async def create(
         self,
@@ -186,12 +186,12 @@ def to_model_turn(response: Response) -> ModelTurn:
     return ModelTurn(
         text=response.output_text.strip(),
         stop=stop,
-        usage=_usage(response),
+        usage=response_usage(response),
         tool_calls=tuple(calls),
     )
 
 
-def _usage(response: Response) -> Usage:
+def response_usage(response: Response) -> Usage:
     if response.usage is None:
         return Usage()
     cached = response.usage.input_tokens_details.cached_tokens
@@ -202,7 +202,7 @@ def _usage(response: Response) -> Usage:
     )
 
 
-def _to_tool_param(spec: ToolSpec) -> FunctionToolParam:
+def to_tool_param(spec: ToolSpec) -> FunctionToolParam:
     return {
         "type": "function",
         "name": spec.name,
