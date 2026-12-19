@@ -166,7 +166,6 @@ final class Panel: NSObject, NSWindowDelegate {
     }
 
     var isVisible: Bool { window.isVisible }
-    var isKey: Bool { window.isKeyWindow }
 
     /// Shows `mode`, dropping the panel in if it was away. `focus` gives it the
     /// keyboard (still without bringing the helper to the front).

@@ -7,7 +7,9 @@ Ask Groot to do something on your Mac and it does it while you watch:
 - "Draw a cat in Excalidraw" (freehand strokes with the pen tool)
 - "Scroll down" or "Pause it", as a follow-up
 
-Hold ⌥/ and say it, or type it in the ⌥⇧Space box. Groot works step by step:
+Hold ⌥/ and say it, or type it in the Groot panel (⌥⇧Space). The panel steps
+aside while Groot works, so its clicks land on your apps, and comes back with
+the answer. Groot works step by step:
 it opens an app or a web address, clicks, drags, types, presses keys and scrolls,
 looking at the screen after every step. When it's done it says what it did in
 one line ("Playing it in Chrome").
@@ -33,7 +35,8 @@ box: the steps go to the helper over loopback only.
   Send, Post, Pay, Buy, Place order, Delete or Confirm (or dragging from or onto
   one, such as a file onto Trash), or pressing Return in
   Messages, Mail, Slack, WhatsApp, Telegram, Discord, Teams or Signal, Groot
-  says what it's about to do and shows **Do It** / **Stop**. This rule lives in
+  says what it's about to do and shows it in the Groot panel with **Do it** /
+  **Stop**. This rule lives in
   the helper's code (`ControlRules.swift`), so nothing on a web page can talk
   the model out of it. The model is also told to ask before anything that
   sends, buys, books, deletes or shares, which covers web apps the rule can't

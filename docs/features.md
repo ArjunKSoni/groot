@@ -37,9 +37,9 @@ Contents:
 | Feature | Description |
 | --- | --- |
 | **Voice questions** | Hold ⌥/ in the macOS helper, speak, let go. The answer is spoken back. |
-| **Typed questions** | ⌥⇧Space opens a box. The answer appears in a window. Or run `groot ask "..."` in a terminal. |
+| **Typed questions** | ⌥⇧Space opens the Groot panel; the answer appears under your question, and you can type a follow-up. Or run `groot ask "..."` in a terminal. |
 | **Conversation mode** | Press ⌥⇧/ and just talk: Groot keeps listening, answers each thing you say when you pause, and carries one conversation through all of it, however long the pauses. Press ⌥⇧/ again to end it. See [Voice](voice.md#conversation-mode). |
-| **Questions about your screen** | Hold ⌥⇧S instead of ⌥/, or tick "Include the front window" in the typed box: the front window's text and a screenshot go with the question. Only when you ask. |
+| **Questions about your screen** | Hold ⌥⇧S instead of ⌥/, or tick "Include the … window" in the panel: the front window's text and a screenshot go with the question. Only when you ask. |
 | **Filling a field** | "Fill this with my free slots on Thursday" types the answer into the field you had focused. Never submitted. |
 | **Doing things on your Mac** | "Open Chrome, go to YouTube and play the new Veritasium video": Groot does it step by step while you watch, by voice or typed from the helper. Esc stops it at once. See [Controlling your Mac](control.md). |
 | **Spoken answers from the terminal** | `groot ask --speak "..."` prints the answer and also says it aloud. |
@@ -53,8 +53,8 @@ Contents:
 ## 2. The macOS helper
 
 A small menu bar app in `clients/macos` (macOS 26, Apple silicon). It has no
-window and no Dock icon, and it holds none of Groot's logic: every action is a
-`groot` command run from this repo.
+Dock icon and one window, the Groot panel, and it holds none of Groot's logic:
+every action is a `groot` command run from this repo.
 
 | Feature | Description |
 | --- | --- |
@@ -65,26 +65,27 @@ window and no Dock icon, and it holds none of Groot's logic: every action is a
 | **On-device speech recognition** | Apple's speech recognizer runs on your Mac. Your voice never leaves it; only the recognized text goes to Groot. It takes well under a second and a few MB of memory. |
 | **English and Hindi** | `GROOT_VOICE_LOCALE`: `en-IN` by default, `hi-IN` for Hindi (add Hindi under System Settings → Keyboard → Dictation → Languages first). The speech model downloads the first time it is used. |
 | **Sounds** | "Tink" when it starts listening, "Pop" when you let go (or pause, in a conversation), "Glass" and "Bottle" when a conversation starts and ends, "Basso" on an error. |
-| **Status icon** | A waveform when idle, filled while listening, dots while working, a speaker while speaking, an exclamation mark on an error, a stop sign when stopped. |
-| **The buddy (⌥⇧B)** | A small seedling (round body, two leaves, dot eyes) by your cursor, shown only while Groot is working: it lifts its leaves and pulses with your voice while listening, spins its leaves while thinking, talks while speaking, droops on an error and shrugs when stopped, then hides when Groot is idle. Clicks pass through it and it never takes focus. On by default; ⌥⇧B (or **Show Buddy While Working** in the menu) turns it off or on, and the choice is remembered. |
+| **The seedling** | Groot's one character (round body, two leaves, dot eyes), and its leaves say what Groot is doing wherever it appears: raised and pulsing with your voice while listening, turning while thinking, bobbing with a talking mouth while speaking, wilted and brown on an error, a shrug when stopped. The menu bar icon, the buddy, the panel's header and the app icon are all the same drawing (`clients/macos/Sources/Seedling.swift`). |
+| **Status icon** | The seedling in the menu bar, holding the pose for Groot's state, with the number of writes waiting beside it. |
+| **The buddy (⌥⇧B)** | The seedling by your cursor, shown only while Groot is working, then hidden when Groot is idle. Clicks pass through it and it never takes focus. On by default; ⌥⇧B (or **Show Buddy While Working** in the menu) turns it off or on, and the choice is remembered. |
+| **The Groot panel** | Everything the helper shows appears in one panel at the top of the screen your pointer is on: a typed question and its answer, a write to review, a step to confirm, the to-dos and the last day's changes. It never brings the helper to the front, so the app you were in keeps your cursor, and a fill or a step still lands there. Esc or a click elsewhere closes it, except while it waits for an answer to a question or a step. Its colours, type and buttons come from `clients/macos/Sources/Theme.swift`. |
 | **Ignores accidental taps** | A hold shorter than 0.3 seconds is dropped silently. |
 | **"I didn't catch that"** | Said out loud when it heard nothing it could recognize. |
 | **Stop an answer (Esc)** | Esc stops the answer while it is being worked out or spoken, and skips any fill. Esc is claimed only while Groot is answering, so other apps keep it the rest of the time. Holding the talk keys again also stops it and starts a new question. |
-| **Spoken errors** | Problems are said out loud ("Groot could not answer…"), not hidden. |
-| **Typed question box (⌥⇧Space)** | For when you can't talk. "Include the front window" sends the window that was in front when you pressed the keys; it is read only if you tick it. |
-| **Steps on your Mac** | When you ask Groot to do something on your Mac, the helper does each step (open an app or a web address, click, drag along a path, type, press a key, scroll) and sends back a screenshot of the main display. Only while it is answering you; Esc stops the task for good. It refuses terminals, password managers, System Settings and password fields, hides those apps from its screenshots, and asks you (out loud and in a box: **Do It** / **Stop**, answered by a click or by saying "yes" or "no") before clicking a Send/Buy/Pay/Delete-style button (or dragging from or onto one, like Trash) or pressing Return in a messaging or mail app. Needs Accessibility and Screen Recording. |
+| **Errors where you asked** | A spoken question's problems are said out loud ("Groot could not answer…"); a typed one's appear in the panel under your question, ready to ask again. Never hidden. |
+| **Typed questions (⌥⇧Space)** | For when you can't talk. "Include the … window" (named for the app that was in front when you pressed the keys) sends that window; it is read only if you tick it. Press ⌥⇧Space again to close the panel. |
+| **Steps on your Mac** | When you ask Groot to do something on your Mac, the helper does each step (open an app or a web address, click, drag along a path, type, press a key, scroll) and sends back a screenshot of the main display. Only while it is answering you; Esc stops the task for good. It refuses terminals, password managers, System Settings and password fields, hides those apps from its screenshots, and asks you (out loud and in the panel: **Do it** / **Stop**, answered by a click or by saying "yes" or "no"; Return never says yes) before clicking a Send/Buy/Pay/Delete-style button (or dragging from or onto one, like Trash) or pressing Return in a messaging or mail app. Needs Accessibility and Screen Recording. |
 | **Fill the focused field** | When an answer comes with text to fill, the helper types it into the field you had focused when you pressed the hotkey: at the cursor, replacing any selection. It never presses Enter, Tab or any key, so you see it before anything is sent, and ⌘Z undoes it. |
 | **Fill safety** | Refused in terminals (Terminal, iTerm2, Ghostty, Warp, kitty, Alacritty, WezTerm) and password fields. Line breaks are kept only in multi-line fields, and never in code editors with built-in terminals (VS Code, Cursor, Zed, Xcode, JetBrains). If the field lost focus, the text is copied instead. Apps that refuse typed text get it through their own Edit > Paste item, and your clipboard is put back. |
-| **History…** | A menu item: what Groot changed in the last 24 hours, in a window. |
-| **To-do list (⌥⇧T)** | A small panel with your open to-dos, overdue in red, each with a box to tick it off. Esc closes it. |
-| **Permissions** | The menu shows Accessibility (fill, window text) and Screen Recording (screenshot) as granted, or **Grant…**. Without them everything else still works. |
+| **Changes in the Last Day** | A menu item: what Groot changed in the last 24 hours, with times, in the panel. |
+| **To-do list (⌥⇧T)** | Your open to-dos in the panel, overdue in red, each with a circle to tick it off. ⌥⇧T or Esc closes it. |
+| **Permissions** | While Accessibility (fill, window text) or Screen Recording (screenshot) is missing, the menu offers **Allow Accessibility…** or **Allow Screen Recording…**. Without them everything else still works. |
 | **Stable signing** | `clients/macos/make-cert.sh` creates a "Groot Local" signing certificate once, in your login keychain; builds signed with it keep their permissions. Without it the build is signed ad hoc and macOS asks again after each build. |
-| **Icon** | The app icon is the buddy's own seedling, rendered by `clients/macos/make-icon.sh` into `clients/macos/AppIcon.icns`, plus `docs/assets/groot-icon.png` (1024 × 1024) and `docs/assets/groot-social.png` (1280 × 640, GitHub's social preview). |
+| **Icon** | The app icon is the seedling on a deep moss tile, each size drawn at its own size, rendered by `clients/macos/make-icon.sh` into `clients/macos/AppIcon.icns`, plus `docs/assets/groot-icon.png` (1024 × 1024) and `docs/assets/groot-social.png` (1280 × 640, GitHub's social preview). |
 | **Self-test** | `Groot.app/Contents/MacOS/Groot --self-test` checks the fill and control rules and when a conversation turn ends, without any app. |
 | **New Conversation** | A menu item: the next question starts fresh instead of following up on the last answer. |
-| **Pending writes in the menu** | The menu bar shows how many writes are waiting. Each one is shown in full (tool, permission, every argument) with **Run**, **Reject** or **Later**. |
-| **"Only Groot could answer that"** | A menu item that flags the last answer as one your other assistants couldn't have given (counted in `groot stats`). |
-| **Starts everything** | At launch it starts the Groot service, and OCP when Groot uses it, unless they already run. Their status shows in the menu. |
+| **Pending writes** | The menu bar shows how many writes are waiting, and the menu lists them under **Waiting for Your OK**. Choosing one shows it in full in the panel (what it does, whether it can be undone, every argument) with **Run**, **Reject** or **Later**. Run needs a click: Return never runs a write. An answer that proposed a write says so, with **Review**. |
+| **Starts everything** | At launch it starts the Groot service, and OCP when Groot uses it, unless they already run. The menu's first line says "Groot is ready", or which one is starting or failing. |
 | **Keeps them running** | Restarts the service or OCP if it stops. After three quick failures it stops trying and says so in the menu, with the log file to check. |
 | **Clean quit** | **Quit Groot** stops what the helper started. |
 | **Open at Login** | A menu toggle. With it on, logging in to your Mac starts the helper, the service and OCP. |
@@ -169,10 +170,10 @@ window and no Dock icon, and it holds none of Groot's logic: every action is a
 | **Confirmed writes** | Anything that changes things other people can see (holds) becomes a proposal. Nothing runs until you say so. |
 | **Shown in full** | Every proposal lists the tool, its permission level and every argument. |
 | **Run exactly as shown** | Confirming runs the stored call exactly; the model is not asked again. |
-| **Where to confirm** | The helper's menu (**Run** / **Reject**), or `groot actions`, `groot confirm <id>` (`--yes` skips the prompt), `groot reject <id>`. |
+| **Where to confirm** | The helper's panel (**Run** / **Reject**, from the menu or the answer), or `groot actions`, `groot confirm <id>` (`--yes` skips the prompt), `groot reject <id>`. |
 | **Expiry** | Unconfirmed proposals expire after `GROOT_ACTION_TTL_MINUTES` (30). |
 | **Re-checked when you confirm** | It refuses if the tool has gone, its permission level has changed, or the proposal expired. Two confirmations at once can't both run. |
-| **History** | `groot history` (or **History…** in the helper's menu) lists everything Groot changed, oldest first: reminders set or cancelled, to-dos added, ticked off or removed, facts remembered or forgotten, fields typed into, and holds you confirmed. `--days N` looks back up to `GROOT_RETENTION_DAYS`; the menu shows the last 24 hours. |
+| **History** | `groot history` (or **Changes in the Last Day** in the helper's menu) lists everything Groot changed, oldest first: reminders set or cancelled, to-dos added, ticked off or removed, facts remembered or forgotten, fields typed into, and holds you confirmed. `--days N` looks back up to `GROOT_RETENTION_DAYS`; the menu shows the last 24 hours. |
 | **Steps aren't history** | Clicks and keys during a task change nothing Groot keeps, so `groot history` doesn't list them; the usage log counts them by tool name. |
 | **History keeps no text** | For writes that ran without asking, Groot logs only the kind of change, when, and the id of what changed. The text is looked up live, so a reminder you cancelled, a to-do you finished or a fact you made Groot forget shows as "(no longer listed)": forgetting really forgets. Fills show only "Typed into a field". Confirmed holds show what ran, from the proposal you confirmed. Entries are deleted after `GROOT_RETENTION_DAYS`. |
 | **Permission levels** | `read`, `private_write` (Groot's own local data: reminders, to-dos, memory), `local_input` (text the helper types into your focused field, never submitted) and `local_control` (steps on your Mac during a task you asked for, guarded by the helper) run straight away. `reversible_write` and `irreversible_write` need confirmation. `physical` (devices) needs confirmation and is refused after reading other people's text. Memory and to-dos are also refused after reading other people's text. |

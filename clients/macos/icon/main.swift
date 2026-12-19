@@ -87,13 +87,14 @@ try? FileManager.default.createDirectory(at: iconset, withIntermediateDirectorie
 try? FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
 
 MainActor.assumeIsolated {
-    let icon = IconTile(side: 1024)
+    // Each size is laid out at its own size: shrinking the 1024 drawing instead
+    // rounds its layout to whole pixels of the small image and scrambles the seedling.
     for points in [16, 32, 128, 256, 512] {
         for factor in [1, 2] {
             let name = factor == 1 ? "icon_\(points)x\(points).png" : "icon_\(points)x\(points)@2x.png"
-            write(icon, scale: CGFloat(points * factor) / 1024, to: iconset.appendingPathComponent(name))
+            write(IconTile(side: CGFloat(points * factor)), scale: 1, to: iconset.appendingPathComponent(name))
         }
     }
-    write(icon, scale: 1, to: assets.appendingPathComponent("groot-icon.png"))
+    write(IconTile(side: 1024), scale: 1, to: assets.appendingPathComponent("groot-icon.png"))
     write(SocialCard(), scale: 1, to: assets.appendingPathComponent("groot-social.png"))
 }

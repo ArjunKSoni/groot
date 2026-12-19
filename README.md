@@ -52,7 +52,8 @@ own**, with **every outside write confirmed by you**.
 | **Block time** | "Hold Friday 2 to 4 for the budget" proposes a calendar hold for you to confirm. |
 
 A small seedling, the **buddy**, sits by your cursor while Groot listens,
-thinks and speaks. Every feature, in full: [docs/features.md](docs/features.md).
+thinks and speaks. Everything Groot shows you appears in one panel at the top
+of your screen. Every feature, in full: [docs/features.md](docs/features.md).
 
 ## How it works
 
@@ -123,15 +124,15 @@ open clients/macos/build/Groot.app
 | Hold **⌥/** | Speak, let go: the answer is spoken. Speech is recognized on your Mac. |
 | Hold **⌥⇧S** | The same, with your front window's text and a screenshot. |
 | Press **⌥⇧/** | Start a conversation: keep talking, no keys; Groot answers each time you pause. Press again to end it. |
-| **⌥⇧Space** | Type a question; tick "Include the front window" to send it. |
-| **⌥⇧T** | Your to-do list; tick one off to finish it. |
+| **⌥⇧Space** | Type a question in the Groot panel; tick "Include the … window" to send the window you were in. |
+| **⌥⇧T** | Your to-do list, in the panel; tick one off to finish it. |
 | **⌥⇧B** | Turn the buddy off or on. |
 | **Esc** | Stop an answer. Only taken while Groot is answering. |
 
 Any shortcut another app already owns gets ⌃ added; the menu shows the real
-keys. The menu also lists writes waiting for you, each shown in full with
-**Run** and **Reject**, and the two permissions the screen and fill features
-need (Accessibility, Screen Recording). Fills never press Enter, and are
+keys. The menu also lists writes waiting for you, each shown in full in the
+panel with **Run** and **Reject**, and offers the two permissions the screen
+and fill features need (Accessibility, Screen Recording) until you allow them. Fills never press Enter, and are
 refused in terminals and password fields.
 
 More: [docs/voice.md](docs/voice.md).

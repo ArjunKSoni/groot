@@ -328,7 +328,7 @@ final class Controller {
 
     // MARK: Asking the user
 
-    /// Says and shows what Groot is about to do, and waits for Do It or Stop,
+    /// Says and shows what Groot is about to do, and waits for Do it or Stop,
     /// clicked or said (Confirm.swift).
     private func ask(_ what: String) async -> Bool {
         let previous = NSWorkspace.shared.frontmostApplication

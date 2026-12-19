@@ -64,9 +64,6 @@ enum Typeface {
     static let detail = Font.system(size: 12)
     static let button = Font.system(size: 13, weight: .semibold, design: .rounded)
     static let key = Font.system(size: 11, weight: .medium, design: .rounded)
-
-    /// The answer face as AppKit sees it, for measuring.
-    static let bodyMetrics = NSFont.systemFont(ofSize: 14)
 }
 
 enum Metrics {

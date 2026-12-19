@@ -40,7 +40,9 @@ struct SeedlingView: View {
     }
 }
 
-/// The seedling at one moment, drawn in a 48-point square.
+/// The seedling at one moment, drawn in a 48-point square. Its parts have
+/// whole-point sizes: SwiftUI rounds frames to pixels, which would make two
+/// 4.5-point eyes come out different sizes.
 struct Seedling: View {
     enum Style {
         /// In colour, with a face.
@@ -60,9 +62,9 @@ struct Seedling: View {
     var body: some View {
         ZStack {
             leaves
-                .offset(y: -14)
+                .offset(y: -13)
             bulb
-                .offset(y: 6)
+                .offset(y: 7)
         }
         .scaleEffect(style == .glyph ? 1 : breathing)
         .frame(width: Self.size, height: Self.size)
@@ -83,7 +85,7 @@ struct Seedling: View {
         let moving = style == .color
         return switch state {
         case .idle: 32 + (moving ? 5 * sin(t * 1.5) : 0)
-        case .listening: 58
+        case .listening: 52
         case .thinking: 30
         case .speaking: 42 + (moving ? 6 * sin(t * 6) : 0)
         case .error: -28
@@ -154,7 +156,7 @@ struct Seedling: View {
             // The eyes are holes, so the glyph reads in a light or a dark menu bar.
             ZStack {
                 Circle().fill(bodyFill).frame(width: 30, height: 30)
-                eyes(size: 5.5, blinking: false).blendMode(.destinationOut)
+                eyes(size: 6, blinking: false).blendMode(.destinationOut)
             }
             .compositingGroup()
         }
@@ -164,8 +166,8 @@ struct Seedling: View {
         // A blink every four seconds.
         let blinking = t.truncatingRemainder(dividingBy: 4) < 0.12
         return ZStack {
-            eyes(size: 4.5, blinking: blinking)
-            mouth.offset(y: 6.5)
+            eyes(size: 5, blinking: blinking)
+            mouth.offset(y: 7)
         }
     }
 
@@ -174,7 +176,7 @@ struct Seedling: View {
             eye(size: size, blinking: blinking)
             eye(size: size, blinking: blinking)
         }
-        .offset(y: -1.5)
+        .offset(y: -2)
     }
 
     private func eye(size: CGFloat, blinking: Bool) -> some View {
@@ -189,11 +191,11 @@ struct Seedling: View {
         if state == .speaking {
             Capsule()
                 .fill(Palette.Seedling.ink)
-                .frame(width: 5.5, height: 1.5 + 3 * abs(sin(t * 11)))
+                .frame(width: 6, height: 2 + 3 * abs(sin(t * 11)))
         } else {
             Smile(frown: wilted)
                 .stroke(Palette.Seedling.ink, style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
-                .frame(width: 6.5, height: 2.5)
+                .frame(width: 7, height: 3)
         }
     }
 
@@ -204,8 +206,9 @@ struct Seedling: View {
         if let made = glyphs[state] { return made }
         let side: CGFloat = 20
         let renderer = ImageRenderer(
+            // A little headroom, so raised leaves aren't cut off.
             content: Seedling(state: state, t: 0, style: .glyph)
-                .scaleEffect(side / size)
+                .scaleEffect(side / size * 0.92)
                 .frame(width: side, height: side))
         renderer.scale = 2
         let image =

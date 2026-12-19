@@ -42,7 +42,7 @@ Apps opened at login get a bare `PATH`, so `build.sh` records where `node` and
 `claude` are. Rebuild after they move (a new nvm Node version, for example).
 
 If another app already owns ⌥/, the helper uses ⌃⌥/; its menu shows
-which. ⌥⇧Space opens a box for a typed question.
+which. ⌥⇧Space opens the Groot panel for a typed question.
 
 ## Conversation mode
 
