@@ -71,15 +71,18 @@ enum Groot {
     }
 }
 
-/// Speaks the helper's own short messages (errors, "didn't catch that").
-func say(_ text: String) {
+/// Speaks the helper's own short messages (errors, "didn't catch that"). The
+/// process is returned so a conversation session can wait until it is quiet.
+@discardableResult
+func say(_ text: String) -> Process? {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
     let input = Pipe()
     process.standardInput = input
-    guard (try? process.run()) != nil else { return }
+    guard (try? process.run()) != nil else { return nil }
     input.fileHandleForWriting.write(Data(text.utf8))
     try? input.fileHandleForWriting.close()
+    return process
 }
 
 func chime(_ name: String) {

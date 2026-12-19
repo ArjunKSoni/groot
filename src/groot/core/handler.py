@@ -75,7 +75,7 @@ class EventHandler:
             self._conversations.forget()
         if not question.strip():
             return EventResult(request_id=trace.id, answer="Okay, new question.", outcome="ok")
-        conversation = self._conversations.take(trace.now)
+        conversation = self._conversations.take(trace.now, in_session=event.in_session)
         trace.followup = conversation is not None
         if conversation is None:
             # Read for every new conversation, so edits to profile.md apply at once.
@@ -97,7 +97,9 @@ class EventHandler:
             raise
         self._record(trace, run.usage, run.tools_called, run.outcome)
         if run.outcome is Outcome.OK:
-            self._conversations.keep(conversation, datetime.now(self._settings.tz))
+            self._conversations.keep(
+                conversation, datetime.now(self._settings.tz), in_session=event.in_session
+            )
         return EventResult(
             request_id=trace.id,
             answer=run.answer,

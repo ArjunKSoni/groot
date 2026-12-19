@@ -3,9 +3,11 @@
 // Hold ⌥/, speak, let go. Apple's on-device recognizer turns the speech into
 // text on this Mac, then the question goes to Groot exactly like a typed one
 // (`groot ask --client voice --speak`), and the answer is spoken with `say`.
-// Hold ⌥⇧/ instead to send the front window along (its text and a
-// screenshot). ⌥⇧Space opens a box for a typed question, ⌥⇧T the to-do list,
-// ⌥⇧B shows or hides the buddy, and Esc stops an answer. When Groot answers with
+// Hold ⌥⇧S instead to send the front window along (its text and a
+// screenshot). ⌥⇧/ starts a conversation session: Groot keeps listening,
+// answers each thing said when the user pauses, all in one conversation, and
+// stops at ⌥⇧/ again. ⌥⇧Space opens a box for a typed question, ⌥⇧T the to-do
+// list, ⌥⇧B shows or hides the buddy, and Esc stops an answer. When Groot answers with
 // text to fill, it is typed into the field you had focused, never submitted.
 // Asked to do something on the Mac ("open YouTube in Chrome and play..."),
 // Groot does it step by step while you watch (Control.swift); Esc stops it.
@@ -31,11 +33,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var starting: Task<Void, Never>?
     private var holding: Hotkeys.Key?
     private var pressedAt = Date.distantPast
-    /// Captured at the press of ⌥⇧/, while the user speaks.
+    /// Captured at the press of ⌥⇧S, while the user speaks.
     private var screenCapture: Task<URL?, Never>?
     /// The field focused at the press: where a fill goes.
     private var focus: FocusTarget?
     private var answering: Process?
+    /// The conversation session (⌥⇧/): listening and answering in turn until ⌥⇧/ again.
+    private var session: Task<Void, Never>?
+    /// Whether ⌥⇧/ is still down, so a held key toggles the session only once.
+    private var sessionKeyDown = false
+    /// The helper's own last spoken message, which a session must not hear.
+    private var helperSpeech: Process?
     /// Bumped by every question, so a stopped one can't touch the newer one's state.
     private var currentAsk = 0
     private var stopped = false
@@ -117,7 +125,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Keys Groot itself just pressed during a task are not the user's hotkeys.
         guard Date().timeIntervalSince(control.lastKeyPosted) > 0.3 else { return }
         switch key {
-        case .talk, .talkScreen: startListening(key)
+        case .talk, .talkScreen: if session == nil { startListening(key) }
+        case .session:
+            guard !sessionKeyDown else { return }
+            sessionKeyDown = true
+            toggleSession()
         case .type: askTyped()
         case .todos: todoPanel.toggle()
         case .buddy: buddy?.toggle()
@@ -150,6 +162,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func released(_ key: Hotkeys.Key) {
+        if key == .session { sessionKeyDown = false }
         guard key == holding else { return }
         holding = nil
         let withScreen = key == .talkScreen
@@ -176,7 +189,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if question.isEmpty {
                     Self.discard(screen)
                     setStatus(.idle)
-                    say("I didn't catch that.")
+                    speak("I didn't catch that.")
                     return
                 }
                 if withScreen && screen == nil {
@@ -191,6 +204,77 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    // MARK: Conversation session
+
+    private func toggleSession() {
+        if session != nil {
+            endSession()
+            return
+        }
+        guard holding == nil, listening == nil, starting == nil else { return }
+        stopAnswer()
+        session = Task { await converse() }
+    }
+
+    /// Listen, answer, listen again: every turn follows up on the one before,
+    /// however long the pause. The microphone is closed while Groot answers,
+    /// so it never hears itself.
+    private func converse() async {
+        chime("Glass")
+        // A session is a conversation of its own, not a follow-up to an earlier question.
+        let reset = await Groot.run(["new-conversation"])
+        guard !Task.isCancelled else { return }
+        if reset.status != 0 {
+            session = nil
+            fail("Groot can't start a conversation. \(reset.error)")
+            return
+        }
+        while !Task.isCancelled {
+            await untilHelperQuiet()
+            guard !Task.isCancelled else { return }
+            chime("Tink")
+            setStatus(.listening)
+            let question: String
+            do {
+                question = try await Listening.hearOne(locale: locale) { [weak self] level in
+                    MainActor.assumeIsolated { self?.buddy?.setLevel(level) }
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                session = nil
+                fail("Groot cannot listen: \(error)")
+                return
+            }
+            guard !Task.isCancelled else { return }
+            guard !question.isEmpty else { continue }
+            chime("Pop")
+            await ask(
+                question, client: "voice", speak: true, screen: nil, target: FocusTarget.current(),
+                inSession: true)
+        }
+    }
+
+    private func endSession() {
+        session?.cancel()
+        session = nil
+        stopAnswer()
+        chime("Bottle")
+        setStatus(.idle)
+        // The next ⌥/ question starts fresh instead of following up on the session.
+        Task {
+            let output = await Groot.run(["new-conversation"])
+            if output.status != 0 { fail(output.error) }
+        }
+    }
+
+    private func untilHelperQuiet() async {
+        while helperSpeech?.isRunning == true, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    @objc private func toggleSessionItem() { toggleSession() }
+
     /// Esc, or a new question: stop speaking, stop waiting, skip any fill.
     private func stopAnswer() {
         guard let answering else { return }
@@ -203,13 +287,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Asking
 
-    private func ask(_ question: String, client: String, speak: Bool, screen: URL?, target: FocusTarget?) async {
+    private func ask(
+        _ question: String, client: String, speak: Bool, screen: URL?, target: FocusTarget?,
+        inSession: Bool = false
+    ) async {
         currentAsk += 1
         let ask = currentAsk
         stopped = false
         setStatus(.thinking)
         var args = ["ask", "--client", client, "--json", "--control"]
         if speak { args.append("--speak") }
+        if inSession { args.append("--session") }
         if target != nil { args.append("--fill") }
         if let screen { args += ["--screen", screen.path] }
         hotkeys?.setEscape(true)
@@ -242,7 +330,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             setStatus(.idle)
             let note = filled.flatMap { $0 == "Filled." ? nil : $0 }
             if speak {
-                if let note { say(note) }
+                if let note { self.speak(note) }
             } else {
                 show(title: question, text: Self.text(of: reply, note: note))
             }
@@ -312,6 +400,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let keys = hotkeys.map { k in
             [
                 "Hold \(k.label(.talk)) to talk, \(k.label(.talkScreen)) to include your screen",
+                "\(k.label(.session)) starts or ends a conversation: just talk, Groot keeps listening",
                 "\(k.label(.type)) type · \(k.label(.todos)) to-dos · \(k.label(.buddy)) buddy · Esc stops",
             ]
         } ?? []
@@ -335,6 +424,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
         menu.addItem(item("Ask by typing…", #selector(typeQuestion)))
+        let sessionItem = item(session == nil ? "Start Conversation" : "End Conversation", #selector(toggleSessionItem))
+        sessionItem.state = session == nil ? .off : .on
+        menu.addItem(sessionItem)
         menu.addItem(item("New Conversation", #selector(newConversation)))
         menu.addItem(item("To-dos…", #selector(showTodos)))
         menu.addItem(item("History…", #selector(showHistory)))
@@ -475,7 +567,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func fail(_ message: String) {
         setStatus(.error)
         chime("Basso")
-        say(message)
+        speak(message)
+    }
+
+    private func speak(_ text: String) {
+        helperSpeech = say(text)
     }
 }
 
@@ -488,7 +584,8 @@ enum Main {
         if arguments.count >= 2, arguments[1] == "--self-test" {
             let fill = FillRules.selfTest()
             let control = ControlRules.selfTest()
-            exit(fill && control ? 0 : 1)
+            let session = Endpointer.selfTest()
+            exit(fill && control && session ? 0 : 1)
         }
         if arguments.count >= 3, arguments[1] == "--transcribe" {
             let locale = Locale(identifier: arguments.count > 3 ? arguments[3] : "en-IN")

@@ -112,6 +112,7 @@ def cmd_ask(settings: Settings, args: argparse.Namespace) -> None:
         "can_fill": args.fill,
         "can_control": args.control,
         "new_conversation": args.new,
+        "in_session": args.session,
     }
     if args.screen:
         event["screen"] = _take_screen(args.screen)
@@ -436,6 +437,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     ask.add_argument("--json", action="store_true", help="print the full result as one JSON line")
     ask.add_argument("--new", action="store_true", help="start fresh, not a follow-up")
+    ask.add_argument(
+        "--session",
+        action="store_true",
+        help="said in a conversation session: follow up however long the pause (the helper)",
+    )
     sub.add_parser("new-conversation", help="make the next question start fresh")
     history = sub.add_parser("history", help="what Groot changed: reminders, to-dos, memory, holds")
     history.add_argument("--days", type=int, default=7, help="how far back (up to retention)")

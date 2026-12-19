@@ -3,29 +3,40 @@
 import AVFoundation
 import Speech
 
-/// Collects the finalized text of one recognizer's results.
+/// Collects the finalized text of one recognizer's results. `heard`, when
+/// given, is called (off the main thread) whenever words come in, final or not.
 func finalText<Results: AsyncSequence & Sendable>(
-    _ results: Results, _ text: @escaping @Sendable (Results.Element) -> AttributedString
+    _ results: Results, heard: (@Sendable () -> Void)?,
+    _ text: @escaping @Sendable (Results.Element) -> AttributedString
 ) -> Task<String, Error> where Results.Element: SpeechModuleResult {
     Task {
         var parts: [String] = []
-        for try await result in results where result.isFinal {
-            parts.append(String(text(result).characters))
+        for try await result in results {
+            let words = String(text(result).characters)
+            if let heard, !words.trimmingCharacters(in: .whitespaces).isEmpty { heard() }
+            if result.isFinal { parts.append(words) }
         }
         return parts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
 /// English (India) and most languages use SpeechTranscriber; languages it does
-/// not cover, such as Hindi, fall back to DictationTranscriber.
-func recognizer(for locale: Locale) async throws -> (any SpeechModule, (Task<String, Error>)) {
+/// not cover, such as Hindi, fall back to DictationTranscriber. With `heard`,
+/// the recognizer also reports words as they are spoken (a conversation
+/// session needs them to notice a pause); a hold of the hotkey doesn't.
+func recognizer(
+    for locale: Locale, heard: (@Sendable () -> Void)? = nil
+) async throws -> (any SpeechModule, (Task<String, Error>)) {
+    let progressive = heard != nil
     if let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) {
-        let module = SpeechTranscriber(locale: supported, preset: .transcription)
-        return (module, finalText(module.results) { $0.text })
+        let module = SpeechTranscriber(
+            locale: supported, preset: progressive ? .progressiveTranscription : .transcription)
+        return (module, finalText(module.results, heard: heard) { $0.text })
     }
     if let supported = await DictationTranscriber.supportedLocale(equivalentTo: locale) {
-        let module = DictationTranscriber(locale: supported, preset: .shortDictation)
-        return (module, finalText(module.results) { $0.text })
+        let module = DictationTranscriber(
+            locale: supported, preset: progressive ? .progressiveShortDictation : .shortDictation)
+        return (module, finalText(module.results, heard: heard) { $0.text })
     }
     throw HelperError("speech recognition does not support \(locale.identifier) on this Mac")
 }
@@ -43,7 +54,7 @@ func installAssets(for module: any SpeechModule) async throws {
     }
 }
 
-/// One hold of the hotkey: microphone in, text out.
+/// One hold of the hotkey, or one thing said in a session: microphone in, text out.
 final class Listening {
     private let engine = AVAudioEngine()
     private let analyzer: SpeechAnalyzer
@@ -59,9 +70,11 @@ final class Listening {
     }
 
     /// `level` gets the microphone's loudness (0 to 1) on the main thread, about
-    /// ten times a second, for the buddy.
-    static func start(locale: Locale, level: @escaping (Float) -> Void) async throws -> Listening {
-        let (module, text) = try await recognizer(for: locale)
+    /// ten times a second, for the buddy. `heard` is called whenever words come in.
+    static func start(
+        locale: Locale, level: @escaping (Float) -> Void, heard: (@Sendable () -> Void)? = nil
+    ) async throws -> Listening {
+        let (module, text) = try await recognizer(for: locale, heard: heard)
         try await installAssets(for: module)
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else {
             throw HelperError("no audio format for speech recognition")

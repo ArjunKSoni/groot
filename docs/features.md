@@ -38,12 +38,13 @@ Contents:
 | --- | --- |
 | **Voice questions** | Hold ⌥/ in the macOS helper, speak, let go. The answer is spoken back. |
 | **Typed questions** | ⌥⇧Space opens a box. The answer appears in a window. Or run `groot ask "..."` in a terminal. |
-| **Questions about your screen** | Hold ⌥⇧/ instead of ⌥/, or tick "Include the front window" in the typed box: the front window's text and a screenshot go with the question. Only when you ask. |
+| **Conversation mode** | Press ⌥⇧/ and just talk: Groot keeps listening, answers each thing you say when you pause, and carries one conversation through all of it, however long the pauses. Press ⌥⇧/ again to end it. See [Voice](voice.md#conversation-mode). |
+| **Questions about your screen** | Hold ⌥⇧S instead of ⌥/, or tick "Include the front window" in the typed box: the front window's text and a screenshot go with the question. Only when you ask. |
 | **Filling a field** | "Fill this with my free slots on Thursday" types the answer into the field you had focused. Never submitted. |
 | **Doing things on your Mac** | "Open Chrome, go to YouTube and play the new Veritasium video": Groot does it step by step while you watch, by voice or typed from the helper. Esc stops it at once. See [Controlling your Mac](control.md). |
 | **Spoken answers from the terminal** | `groot ask --speak "..."` prints the answer and also says it aloud. |
 | **Plain-language dates** | "Tomorrow", "Thursday", "since this morning" are worked out from the current date, time and your time zone, which are sent with every question. |
-| **Follow-up questions** | Ask again within 5 minutes of an answer and Groot carries on the same conversation, by voice, typed or from the terminal: "What's on Friday?" then "And the second one?" Start with "new question" (or "new topic") to start fresh; saying only that just clears the conversation. **New Conversation** in the helper's menu, `groot new-conversation` and `groot ask --new` do the same. A conversation also starts fresh after 10 questions, after an answer that didn't finish, and when the service restarts. `GROOT_CONVERSATION_MINUTES` sets the window; 0 turns follow-ups off. |
+| **Follow-up questions** | Ask again within 5 minutes of an answer and Groot carries on the same conversation, by voice, typed or from the terminal: "What's on Friday?" then "And the second one?" Start with "new question" (or "new topic") to start fresh; saying only that just clears the conversation. **New Conversation** in the helper's menu, `groot new-conversation` and `groot ask --new` do the same. A conversation also starts fresh after 10 questions (30 in conversation mode), after an answer that didn't finish, and when the service restarts. `GROOT_CONVERSATION_MINUTES` sets the window; 0 turns follow-ups off. |
 | **Never guesses** | The model must look things up with its tools. If the tools can't answer, it says so plainly. |
 | **Short, plain answers** | Plain text, no markdown, in as few lines as the question needs. |
 | **Clear fallbacks** | If the model refuses, runs too long or can't finish within its tool-call limit (`GROOT_MAX_TOOL_ROUNDS`, default 8), you get a plain sentence saying so instead of nothing. |
@@ -58,11 +59,12 @@ window and no Dock icon, and it holds none of Groot's logic: every action is a
 | Feature | Description |
 | --- | --- |
 | **Hold to talk (⌥/)** | Listens only while you hold the keys. If another app owns ⌥/, it uses ⌃⌥/. The menu shows which one it got. |
-| **Talk about your screen (⌥⇧/)** | The same, and the front window is captured the moment you press: its text (password fields skipped) and a screenshot. |
+| **Conversation mode (⌥⇧/)** | Press once and Groot stays on: it listens, notices when you pause (1.2 seconds with no new words), answers aloud, then listens again, all in one conversation. The microphone is off while it answers, so it never hears itself, and on again with a "Tink" when it is your turn. Esc stops an answer and it listens again; ⌥⇧/ (or **End Conversation** in the menu) ends the session with a "Bottle" and clears the conversation. The hold keys wait while a session is on. |
+| **Talk about your screen (⌥⇧S)** | The same, and the front window is captured the moment you press: its text (password fields skipped) and a screenshot. |
 | **Shortcuts** | ⌥⇧T to-do list, ⌥⇧B buddy, Esc stops an answer. Any that another app owns gets ⌃ added; the menu shows the real keys. Hotkeys go through Carbon, so no other key you press is ever seen. |
 | **On-device speech recognition** | Apple's speech recognizer runs on your Mac. Your voice never leaves it; only the recognized text goes to Groot. It takes well under a second and a few MB of memory. |
 | **English and Hindi** | `GROOT_VOICE_LOCALE`: `en-IN` by default, `hi-IN` for Hindi (add Hindi under System Settings → Keyboard → Dictation → Languages first). The speech model downloads the first time it is used. |
-| **Sounds** | "Tink" when it starts listening, "Pop" when you let go, "Basso" on an error. |
+| **Sounds** | "Tink" when it starts listening, "Pop" when you let go (or pause, in a conversation), "Glass" and "Bottle" when a conversation starts and ends, "Basso" on an error. |
 | **Status icon** | A waveform when idle, filled while listening, dots while working, a speaker while speaking, an exclamation mark on an error, a stop sign when stopped. |
 | **The buddy (⌥⇧B)** | A small seedling (round body, two leaves, dot eyes) by your cursor, shown only while Groot is working: it lifts its leaves and pulses with your voice while listening, spins its leaves while thinking, talks while speaking, droops on an error and shrugs when stopped, then hides when Groot is idle. Clicks pass through it and it never takes focus. On by default; ⌥⇧B (or **Show Buddy While Working** in the menu) turns it off or on, and the choice is remembered. |
 | **Ignores accidental taps** | A hold shorter than 0.3 seconds is dropped silently. |
@@ -78,7 +80,7 @@ window and no Dock icon, and it holds none of Groot's logic: every action is a
 | **Permissions** | The menu shows Accessibility (fill, window text) and Screen Recording (screenshot) as granted, or **Grant…**. Without them everything else still works. |
 | **Stable signing** | `clients/macos/make-cert.sh` creates a "Groot Local" signing certificate once, in your login keychain; builds signed with it keep their permissions. Without it the build is signed ad hoc and macOS asks again after each build. |
 | **Icon** | The app icon is the buddy's own seedling, rendered by `clients/macos/make-icon.sh` into `clients/macos/AppIcon.icns`, plus `docs/assets/groot-icon.png` (1024 × 1024) and `docs/assets/groot-social.png` (1280 × 640, GitHub's social preview). |
-| **Fill self-test** | `Groot.app/Contents/MacOS/Groot --self-test` checks the fill rules above without any app. |
+| **Self-test** | `Groot.app/Contents/MacOS/Groot --self-test` checks the fill and control rules and when a conversation turn ends, without any app. |
 | **New Conversation** | A menu item: the next question starts fresh instead of following up on the last answer. |
 | **Pending writes in the menu** | The menu bar shows how many writes are waiting. Each one is shown in full (tool, permission, every argument) with **Run**, **Reject** or **Later**. |
 | **"Only Groot could answer that"** | A menu item that flags the last answer as one your other assistants couldn't have given (counted in `groot stats`). |
@@ -242,7 +244,7 @@ test.
 | `google-login` | Signs in to the assistant's Google account. |
 | `rules-check` | Validates and lists your mail rules. |
 | `notify-test` | Sends a test notification. |
-| `ask "…"` | Asks a question (`--speak` to hear it, `--client` to label it, `--new` to start fresh instead of following up; `--screen <file>`, `--fill`, `--control` and `--json` are for the helper). |
+| `ask "…"` | Asks a question (`--speak` to hear it, `--client` to label it, `--new` to start fresh instead of following up, `--session` to follow up however long the pause; `--screen <file>`, `--fill`, `--control` and `--json` are for the helper). |
 | `new-conversation` | Makes the next question start fresh. |
 | `actions` | Lists pending writes (`--json` for the helper). |
 | `confirm <id>` / `reject <id>` | Runs or drops a pending write. |
@@ -313,7 +315,7 @@ Mail-derived records, proposals and history entries are deleted after
 - **Other people's text is data**: invite titles and mail are never treated as instructions. Links are stripped everywhere.
 - **Tainted conversations**: once a conversation reads mail, calendar or your screen, memory, to-dos and device actions are refused, for every follow-up too, until you say "new question".
 - **Conversations stay in memory**: a conversation you can follow up on is held by the service for a few minutes and never written to disk; the usage log records only whether a question was a follow-up.
-- **The screen only when you ask**: the front window is captured only when you press ⌥⇧/ or tick the box, and the whole display only after each step of a task you asked for, never on its own. Password fields are skipped, and the capture file is deleted as soon as it is read.
+- **The screen only when you ask**: the front window is captured only when you press ⌥⇧S or tick the box, and the whole display only after each step of a task you asked for, never on its own. Password fields are skipped, and the capture file is deleted as soon as it is read.
 - **Fills never submit**: typed at the cursor, no key pressed, terminals and password fields refused.
 - **Steps on your Mac only while you watch**: only during a question you asked from the helper, Esc stops them for good, and the helper's own rules (not the model) refuse terminals, password managers, System Settings and password fields, and ask you before Send/Buy/Delete-style clicks and Return in messaging apps. A task's screenshots are other people's text: memory and to-dos are refused after one, and they are never saved.
 - **Your voice stays on your Mac**: speech is recognized on the device.

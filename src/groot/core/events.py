@@ -24,6 +24,8 @@ class UserMessage(BaseModel):
     can_control: bool = False
     # Start fresh instead of following up on the last conversation.
     new_conversation: bool = False
+    # Said in a conversation session: follows up however long the pause was.
+    in_session: bool = False
 
 
 JobName = Literal["morning_briefing", "mail_alerts", "purge", "reminders"]

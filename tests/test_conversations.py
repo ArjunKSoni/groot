@@ -1,4 +1,7 @@
-"""Follow-up questions: a conversation continues for a few minutes, taint and all."""
+"""Follow-up questions: a conversation continues for a few minutes, taint and all.
+
+In a conversation session (the helper's ⌥⇧/) it continues however long the pause.
+"""
 
 from collections.abc import Iterator
 from datetime import datetime, timedelta
@@ -8,9 +11,15 @@ import pytest
 from fastapi.testclient import TestClient
 from mcp.server.mcpserver import MCPServer
 
+from groot import cli
 from groot.agent.loop import AgentLoop, Conversation
 from groot.config import Settings
-from groot.core.conversations import MAX_QUESTIONS, Conversations, fresh_start
+from groot.core.conversations import (
+    MAX_QUESTIONS,
+    MAX_SESSION_QUESTIONS,
+    Conversations,
+    fresh_start,
+)
 from groot.domain.permissions import PermissionLevel
 from groot.domain.screen import ScreenCapture
 from groot.llm.base import ModelTurn
@@ -183,6 +192,64 @@ def test_taking_a_conversation_empties_the_slot(settings: Settings) -> None:
     assert second is None
 
 
+def test_a_session_continues_after_a_long_pause(settings: Settings) -> None:
+    # Arrange
+    talks = Conversations(timedelta(minutes=5))
+    talk = conversation(ScriptedProvider(settings, []))
+    talks.keep(talk, NOW, in_session=True)
+
+    # Act
+    taken = talks.take(NOW + timedelta(hours=2), in_session=True)
+
+    # Assert
+    assert taken is talk
+
+
+def test_a_session_keeps_its_conversation_with_follow_ups_off(settings: Settings) -> None:
+    # Arrange
+    talks = Conversations(timedelta(0))
+    talk = conversation(ScriptedProvider(settings, []))
+    talks.keep(talk, NOW, in_session=True)
+
+    # Act
+    taken = talks.take(NOW + timedelta(minutes=1), in_session=True)
+
+    # Assert
+    assert taken is talk
+
+
+@pytest.mark.parametrize(
+    ("questions", "continues"),
+    [(MAX_QUESTIONS, True), (MAX_SESSION_QUESTIONS, False)],
+)
+def test_a_session_carries_on_past_the_follow_up_limit(
+    settings: Settings, questions: int, continues: bool
+) -> None:
+    # Arrange
+    talks = Conversations(timedelta(minutes=5))
+    talk = conversation(ScriptedProvider(settings, []))
+    talk.questions = questions
+    talks.keep(talk, NOW, in_session=True)
+
+    # Act
+    taken = talks.take(NOW, in_session=True)
+
+    # Assert
+    assert (taken is talk) is continues
+
+
+def test_a_question_outside_the_session_keeps_the_window(settings: Settings) -> None:
+    # Arrange
+    talks = Conversations(timedelta(minutes=5))
+    talks.keep(conversation(ScriptedProvider(settings, [])), NOW, in_session=True)
+
+    # Act
+    taken = talks.take(NOW + timedelta(minutes=6))
+
+    # Assert
+    assert taken is None
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -258,6 +325,46 @@ def test_service_starts_fresh_when_asked(
     # Assert
     assert len(provider.systems) == 2
     assert provider.user_texts[1].endswith("\n\nand then?")
+
+
+@pytest.mark.parametrize(("in_session", "systems"), [(True, 1), (False, 2)])
+def test_service_continues_a_session_with_follow_ups_off(
+    settings: Settings, in_session: bool, systems: int
+) -> None:
+    # Arrange
+    quiet = settings.model_copy(update={"conversation_minutes": 0})
+    provider = ScriptedProvider(quiet, [text_turn("One."), text_turn("Two.")])
+    with build_client(quiet, provider) as client:
+        ask(client, quiet, "first?", in_session=in_session)
+
+        # Act
+        ask(client, quiet, "and then?", in_session=in_session)
+
+    # Assert
+    assert len(provider.systems) == systems
+
+
+def test_ask_session_flag_reaches_the_service(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    sent: list[dict[str, Any]] = []
+
+    def fake_request(
+        _: Settings, method: str, path: str, body: Any = None, *, timeout: float
+    ) -> Any:
+        sent.append(body)
+        return {"request_id": "r1", "answer": "Yes.", "outcome": "ok"}
+
+    monkeypatch.setattr(cli, "_request", fake_request)
+    args = cli._parser().parse_args(["ask", "and Friday?", "--client", "voice", "--session"])
+
+    # Act
+    cli.cmd_ask(settings, args)
+
+    # Assert
+    (body,) = sent
+    assert (body["in_session"], body["new_conversation"]) == (True, False)
 
 
 def test_saying_only_new_question_needs_no_model(

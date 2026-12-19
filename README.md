@@ -42,7 +42,8 @@ own**, with **every outside write confirmed by you**.
 | | |
 | --- | --- |
 | **Ask** | "What's on tomorrow?", "Anything from Ariel since this morning?" By voice (hold ⌥/) or by typing (⌥⇧Space). |
-| **See your screen** | Hold ⌥⇧/ and Groot gets your front window's text and a screenshot: "what does this error mean?" Only when you ask. |
+| **Talk it through** | Press ⌥⇧/ and just talk: Groot keeps listening and answers each thing you say, in one conversation, until you press ⌥⇧/ again. |
+| **See your screen** | Hold ⌥⇧S and Groot gets your front window's text and a screenshot: "what does this error mean?" Only when you ask. |
 | **Fill a field** | "Fill this with my free slots on Thursday" types the answer where your cursor is. Never submits. |
 | **Remind** | One-off or repeating: "every weekday at 9", "every 2 hours from 9 to 6". A chime and the reminder read aloud. |
 | **Keep your to-dos** | "I'll send Ariel the deck Friday" goes on your list, with a nudge when it's due. ⌥⇧T shows the list. |
@@ -120,7 +121,8 @@ open clients/macos/build/Groot.app
 | Shortcut | What it does |
 | --- | --- |
 | Hold **⌥/** | Speak, let go: the answer is spoken. Speech is recognized on your Mac. |
-| Hold **⌥⇧/** | The same, with your front window's text and a screenshot. |
+| Hold **⌥⇧S** | The same, with your front window's text and a screenshot. |
+| Press **⌥⇧/** | Start a conversation: keep talking, no keys; Groot answers each time you pause. Press again to end it. |
 | **⌥⇧Space** | Type a question; tick "Include the front window" to send it. |
 | **⌥⇧T** | Your to-do list; tick one off to finish it. |
 | **⌥⇧B** | Turn the buddy off or on. |
