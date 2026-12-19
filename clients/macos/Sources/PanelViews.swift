@@ -1,0 +1,338 @@
+// How the Groot panel (Panel.swift) looks in each mode. Every mode has the same
+// header (the live seedling, then the question field or a title) and, below a
+// hairline, the same gutter; buttons sit at the bottom right, the one to do
+// next filled in Groot's green.
+
+import SwiftUI
+
+struct PanelView: View {
+    @ObservedObject var model: PanelModel
+    @FocusState private var fieldFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            content
+        }
+        .frame(width: Metrics.panelWidth, alignment: .topLeading)
+        .fixedSize(horizontal: false, vertical: true)
+        .overlay(
+            RoundedRectangle(cornerRadius: Metrics.panelRadius, style: .continuous)
+                .strokeBorder(Palette.edge, lineWidth: 1)
+        )
+        .tint(Palette.accent)
+        .onExitCommand { model.cancel() }
+        .onChange(of: model.focusRequest) { fieldFocused = true }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            SeedlingView(model: model.seedling, size: Metrics.seedlingInHeader)
+            if model.mode.hasField {
+                field
+            } else {
+                Text(title)
+                    .font(Typeface.title)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            trailing
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, Metrics.gutter)
+        .frame(height: Metrics.headerHeight)
+    }
+
+    private var field: some View {
+        TextField(placeholder, text: $model.draft)
+            .textFieldStyle(.plain)
+            .font(Typeface.field)
+            .focused($fieldFocused)
+            .disabled(model.mode.isThinking)
+            .onSubmit(submit)
+    }
+
+    private var placeholder: String {
+        if case .answer = model.mode { return "Ask a follow-up" }
+        return "Ask Groot"
+    }
+
+    private func submit() {
+        let question = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !question.isEmpty, !model.mode.isThinking else { return }
+        model.actions.ask(question, model.includeWindow && model.frontApp != nil)
+    }
+
+    private var title: String {
+        switch model.mode {
+        case .review: "Review before it runs"
+        case .result(let title, _, _): title
+        case .confirm: "Should Groot do this?"
+        case .todos: "To-dos"
+        case .history: "Changes in the last day"
+        default: ""
+        }
+    }
+
+    @ViewBuilder
+    private var trailing: some View {
+        switch model.mode {
+        case .ask: EmptyView()
+        case .thinking: KeyHint(key: "esc", does: "stop")
+        case .confirm: EmptyView()
+        default: CloseButton { model.actions.close() }
+        }
+    }
+
+    // MARK: Body
+
+    @ViewBuilder
+    private var content: some View {
+        switch model.mode {
+        case .ask:
+            AskFooter(model: model)
+        case .thinking:
+            EmptyView()
+        case .answer(let answer):
+            Gutter { AnswerBody(answer: answer, review: model.actions.review) }
+        case .problem(let message):
+            Gutter { ProblemLine(message: message) }
+        case .review(let proposal):
+            Gutter { ReviewBody(proposal: proposal, busy: model.busy, actions: model.actions) }
+        case .result(_, let text, let failed):
+            Gutter {
+                if failed {
+                    ProblemLine(message: text)
+                } else {
+                    Text(text).font(Typeface.body).textSelection(.enabled)
+                }
+            }
+        case .confirm(let what):
+            Gutter { ConfirmBody(what: what, answer: model.confirm) }
+        case .todos:
+            Gutter { TodoList(model: model.todos) }
+        case .history(let entries):
+            Gutter { HistoryList(entries: entries) }
+        }
+    }
+}
+
+/// Below the header: a hairline, then the gutter.
+private struct Gutter<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        Divider().opacity(0.6)
+        VStack(alignment: .leading, spacing: 14) { content }
+            .padding(Metrics.gutter)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A body that grows with what it holds, then scrolls past `Metrics.bodyMaxHeight`.
+struct FittedScroll<Content: View>: View {
+    @ViewBuilder let content: Content
+    @State private var height: CGFloat = 1
+
+    var body: some View {
+        ScrollView {
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: min(max(height, 1), Metrics.bodyMaxHeight))
+    }
+}
+
+/// A row of buttons at the bottom right.
+private struct Buttons<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Spacer()
+            content
+        }
+        .padding(.top, 4)
+    }
+}
+
+// MARK: - Asking
+
+private struct AskFooter: View {
+    @ObservedObject var model: PanelModel
+
+    var body: some View {
+        HStack(spacing: 14) {
+            if let app = model.frontApp {
+                Toggle(isOn: $model.includeWindow) {
+                    Text("Include the \(app) window").font(Typeface.detail)
+                }
+                .toggleStyle(.checkbox)
+                .help("Groot reads that window only if you tick this.")
+            }
+            Spacer()
+            KeyHint(key: "return", does: "ask")
+            KeyHint(key: "esc", does: "close")
+        }
+        .padding(.horizontal, Metrics.gutter)
+        .padding(.bottom, 14)
+    }
+}
+
+private struct AnswerBody: View {
+    let answer: Answer
+    let review: (Proposal) -> Void
+
+    var body: some View {
+        Text(answer.question)
+            .font(Typeface.detail)
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
+        FittedScroll {
+            Text(answer.text)
+                .font(Typeface.body)
+                .lineSpacing(3)
+                .textSelection(.enabled)
+        }
+        if let note = answer.note {
+            Text(note).font(Typeface.detail).foregroundStyle(.secondary)
+        }
+        if let first = answer.waiting.first {
+            WaitingRow(count: answer.waiting.count) { review(first) }
+        }
+    }
+}
+
+/// Writes the answer proposed: nothing has run until the user reviews them.
+private struct WaitingRow: View {
+    let count: Int
+    let review: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Circle().fill(Palette.waiting).frame(width: 8, height: 8)
+            Text(count == 1 ? "1 change is waiting for your OK. Nothing has run." :
+                    "\(count) changes are waiting for your OK. Nothing has run.")
+                .font(Typeface.detail)
+            Spacer()
+            Button("Review", action: review).buttonStyle(.secondary)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.waiting.opacity(0.12)))
+    }
+}
+
+struct ProblemLine: View {
+    let message: String
+
+    var body: some View {
+        Label {
+            Text(message).font(Typeface.body).textSelection(.enabled)
+        } icon: {
+            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Palette.problem)
+        }
+    }
+}
+
+// MARK: - Reviewing and confirming
+
+private struct ReviewBody: View {
+    let proposal: Proposal
+    let busy: Bool
+    let actions: PanelActions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(proposal.title).font(Typeface.lead)
+            Text(proposal.consequence).font(Typeface.detail).foregroundStyle(.secondary)
+        }
+        // Every argument, in full: what runs is exactly what is shown.
+        FittedScroll {
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 16, verticalSpacing: 8) {
+                ForEach(proposal.rows, id: \.name) { row in
+                    GridRow {
+                        Text(row.name)
+                            .font(Typeface.detail)
+                            .foregroundStyle(.secondary)
+                            .gridColumnAlignment(.trailing)
+                        Text(row.value)
+                            .font(Typeface.body)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.wash))
+        Buttons {
+            if busy { ProgressView().controlSize(.small).padding(.trailing, 6) }
+            Button("Later") { actions.close() }.buttonStyle(.secondary)
+            Button("Reject") { actions.decide(proposal, false) }.buttonStyle(.secondary)
+            // No keyboard shortcut: a write runs only on a deliberate click.
+            Button("Run") { actions.decide(proposal, true) }.buttonStyle(.primary)
+        }
+        .disabled(busy)
+    }
+}
+
+private struct ConfirmBody: View {
+    let what: String
+    let answer: (Bool) -> Void
+
+    var body: some View {
+        Text(what.prefix(1).uppercased() + what.dropFirst())
+            .font(Typeface.lead)
+            .fixedSize(horizontal: false, vertical: true)
+        Text("Say yes or no, or click.").font(Typeface.detail).foregroundStyle(.secondary)
+        Buttons {
+            Button("Stop") { answer(false) }.buttonStyle(.secondary)
+            // No keyboard shortcut: a stray Return must never say yes.
+            Button("Do it") { answer(true) }.buttonStyle(.primary)
+        }
+    }
+}
+
+// MARK: - History
+
+private struct HistoryList: View {
+    let entries: [HistoryEntry]?
+
+    var body: some View {
+        if let entries {
+            if entries.isEmpty {
+                Text("Groot changed nothing in the last day.").font(Typeface.body).foregroundStyle(.secondary)
+            } else {
+                FittedScroll {
+                    Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 16, verticalSpacing: 10) {
+                        ForEach(entries) { entry in
+                            GridRow {
+                                Text(entry.time)
+                                    .font(Typeface.detail.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .gridColumnAlignment(.trailing)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(entry.what + (entry.confirmed ? ", you confirmed" : ""))
+                                        .font(Typeface.body)
+                                    if !entry.detail.isEmpty {
+                                        Text(entry.detail)
+                                            .font(Typeface.detail)
+                                            .foregroundStyle(.secondary)
+                                            .textSelection(.enabled)
+                                    }
+                                }
+                                .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            ProgressView().controlSize(.small)
+        }
+    }
+}

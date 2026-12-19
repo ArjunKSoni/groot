@@ -1,4 +1,4 @@
-// Renders Groot's icon from the buddy's own drawing (Sources/Buddy.swift), so
+// Renders Groot's icon from the seedling's own drawing (Sources/Seedling.swift), so
 // the app icon, the repo images and the buddy are the same seedling. Run it
 // through make-icon.sh: main.swift <iconset dir> <assets dir>.
 
@@ -7,24 +7,31 @@ import SwiftUI
 
 /// Seconds into the idle animation: eyes open, leaves at rest.
 let still = 1.0
-let cream = Color(red: 0.97, green: 0.96, blue: 0.90)
-let mint = Color(red: 0.84, green: 0.92, blue: 0.80)
-let ink = Color(red: 0.18, green: 0.30, blue: 0.20)
 
-/// The macOS icon: the seedling on a rounded tile, on Apple's 1024-point grid
-/// (an 824-point tile with a soft shadow).
+/// The macOS icon: the seedling on a deep moss tile, on Apple's 1024-point
+/// grid (an 824-point tile with a soft shadow). A faint glow behind the
+/// seedling lifts it off the tile; nothing else is on it.
 struct IconTile: View {
     let side: CGFloat
 
     var body: some View {
         let tile = side * 824 / 1024
+        let shape = RoundedRectangle(cornerRadius: tile * 0.2237, style: .continuous)
         ZStack {
-            RoundedRectangle(cornerRadius: tile * 0.2237, style: .continuous)
-                .fill(LinearGradient(colors: [cream, mint], startPoint: .top, endPoint: .bottom))
+            shape
+                .fill(LinearGradient(colors: [Palette.Tile.top, Palette.Tile.bottom], startPoint: .top, endPoint: .bottom))
+                .overlay(
+                    RadialGradient(
+                        colors: [Palette.Tile.glow.opacity(0.55), .clear], center: .init(x: 0.5, y: 0.55),
+                        startRadius: 0, endRadius: tile * 0.46)
+                )
+                .overlay(shape.strokeBorder(Color.white.opacity(0.10), lineWidth: side * 0.004))
+                .clipShape(shape)
                 .frame(width: tile, height: tile)
-                .shadow(color: .black.opacity(0.22), radius: side * 0.02, y: side * 0.012)
+                .shadow(color: .black.opacity(0.28), radius: side * 0.02, y: side * 0.012)
             Seedling(state: .idle, t: still)
-                .scaleEffect(tile * 0.8 / SeedlingView.size)
+                .scaleEffect(tile * 0.74 / Seedling.size)
+                .shadow(color: .black.opacity(0.25), radius: side * 0.012, y: side * 0.008)
         }
         .frame(width: side, height: side)
     }
@@ -43,10 +50,11 @@ struct SocialCard: View {
                     .lineSpacing(6)
                     .opacity(0.8)
             }
-            .foregroundStyle(ink)
+            .foregroundStyle(Palette.Tile.dew)
         }
         .frame(width: 1280, height: 640)
-        .background(LinearGradient(colors: [cream, mint], startPoint: .topLeading, endPoint: .bottomTrailing))
+        .background(
+            LinearGradient(colors: [Palette.Tile.top, Palette.Tile.bottom], startPoint: .topLeading, endPoint: .bottomTrailing))
     }
 }
 

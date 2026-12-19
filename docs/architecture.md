@@ -83,7 +83,7 @@ loop never imports a server or an integration.
    event says `can_control`, and once one has run the run may take up to
    `GROOT_CONTROL_MAX_STEPS` rounds instead of `GROOT_MAX_TOOL_ROUNDS`.
 3. `servers/computer` passes each step to the helper. `ControlRules` refuses
-   off-limits apps and password fields, or asks the user (**Do It** / **Stop**)
+   off-limits apps and password fields, or asks the user (**Do It** / **Stop**, clicked or said: `Confirm.swift`)
    before a Send/Buy/Delete-style click or a Return in a messaging app. Then the
    helper posts the input and answers with a screenshot of the main display,
    without Groot's own windows or any off-limits app.

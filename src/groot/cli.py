@@ -124,7 +124,7 @@ def cmd_ask(settings: Settings, args: argparse.Namespace) -> None:
 
         spoken = answer
         if proposals:
-            spoken += "\nI've proposed an action. Nothing runs until you confirm it."
+            spoken += "\nConfirm it in Groot's menu to run it."
         speak(spoken, voice=settings.voice_tts_voice)
 
 

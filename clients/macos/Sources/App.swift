@@ -1,4 +1,5 @@
-// Groot's hold-to-talk helper: a menu bar app with no window.
+// Groot's hold-to-talk helper: a menu bar app whose one window is the Groot
+// panel (Panel.swift).
 //
 // Hold ⌥/, speak, let go. Apple's on-device recognizer turns the speech into
 // text on this Mac, then the question goes to Groot exactly like a typed one
@@ -6,12 +7,13 @@
 // Hold ⌥⇧S instead to send the front window along (its text and a
 // screenshot). ⌥⇧/ starts a conversation session: Groot keeps listening,
 // answers each thing said when the user pauses, all in one conversation, and
-// stops at ⌥⇧/ again. ⌥⇧Space opens a box for a typed question, ⌥⇧T the to-do
-// list, ⌥⇧B shows or hides the buddy, and Esc stops an answer. When Groot answers with
+// stops at ⌥⇧/ again. ⌥⇧Space opens the panel for a typed question, ⌥⇧T the
+// to-do list, ⌥⇧B shows or hides the buddy, and Esc stops an answer. When Groot answers with
 // text to fill, it is typed into the field you had focused, never submitted.
 // Asked to do something on the Mac ("open YouTube in Chrome and play..."),
 // Groot does it step by step while you watch (Control.swift); Esc stops it.
-// The menu lists writes waiting for confirmation, shown in full before they run.
+// The menu lists writes waiting for confirmation; each is shown in full in the
+// panel before it runs.
 //
 // It holds no logic of Groot's: every action is a `groot` command run from the
 // repo's own virtualenv. At launch it starts the Groot service (and OCP, when
@@ -50,14 +52,31 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var status = BuddyState.idle
     private var proposals: [Proposal] = []
     private var services: [Supervised] = []
-    private var buddy: Buddy?
-    private let todoPanel = TodoPanel()
-    private let control = Controller()
+    /// Groot's state, shown by every seedling: the buddy, the panel's and the menu bar's.
+    private let seedling = SeedlingModel()
+    private let buddy: Buddy
+    private let panel: Panel
+    private let control: Controller
     private var controlServer: ControlServer?
+    /// Where a typed question came from: the app in front and the field it had
+    /// focused, noted as the panel opened.
+    private var typedFront: pid_t?
+    private var typedTarget: FocusTarget?
     private static let shortestHold: TimeInterval = 0.3
 
+    override init() {
+        buddy = Buddy(model: seedling)
+        panel = Panel(model: PanelModel(seedling: seedling))
+        control = Controller(panel: panel)
+        super.init()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        buddy = Buddy()
+        panel.model.actions = PanelActions(
+            ask: { [weak self] question, includeWindow in self?.submitTyped(question, includeWindow: includeWindow) },
+            review: { [weak self] proposal in self?.panel.show(.review(proposal)) },
+            decide: { [weak self] proposal, run in self?.decide(proposal, run: run) },
+            close: { [weak self] in self?.panel.hide() })
         setStatus(.idle)
         statusItem.menu = NSMenu()
         statusItem.menu?.delegate = self
@@ -75,6 +94,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return
             }
             locale = Locale(identifier: settings.voiceLocale)
+            control.locale = locale
             tmpDir = URL(fileURLWithPath: settings.tmpDir)
             startControl(URL(fileURLWithPath: settings.helperLinkPath))
             await startServices(settings)
@@ -125,14 +145,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Keys Groot itself just pressed during a task are not the user's hotkeys.
         guard Date().timeIntervalSince(control.lastKeyPosted) > 0.3 else { return }
         switch key {
-        case .talk, .talkScreen: if session == nil { startListening(key) }
+        // While a confirmation is on screen Groot is already listening for its
+        // answer: holding the talk keys must not stop the task instead.
+        case .talk, .talkScreen: if session == nil, !control.isAsking { startListening(key) }
         case .session:
             guard !sessionKeyDown else { return }
             sessionKeyDown = true
             toggleSession()
         case .type: askTyped()
-        case .todos: todoPanel.toggle()
-        case .buddy: buddy?.toggle()
+        case .todos: toggleTodos()
+        case .buddy: buddy.toggle()
         case .escape: stopAnswer()
         }
     }
@@ -152,7 +174,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         starting = Task {
             do {
                 listening = try await Listening.start(locale: locale) { [weak self] level in
-                    MainActor.assumeIsolated { self?.buddy?.setLevel(level) }
+                    MainActor.assumeIsolated { self?.seedling.level = level }
                 }
             } catch {
                 fail("Groot cannot listen: \(error)")
@@ -237,7 +259,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let question: String
             do {
                 question = try await Listening.hearOne(locale: locale) { [weak self] level in
-                    MainActor.assumeIsolated { self?.buddy?.setLevel(level) }
+                    MainActor.assumeIsolated { self?.seedling.level = level }
                 }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -323,68 +345,71 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         answering = nil
         hotkeys?.setEscape(false)
         if stopped {
+            if !speak { panel.hide() }
             await refreshProposals()
             return
         }
         if output.status == 0, let reply {
             setStatus(.idle)
-            let note = filled.flatMap { $0 == "Filled." ? nil : $0 }
             if speak {
-                if let note { self.speak(note) }
+                if let filled, filled != "Filled." { self.speak(filled) }
             } else {
-                show(title: question, text: Self.text(of: reply, note: note))
+                panel.model.draft = ""
+                let note = filled.map { $0 == "Filled." ? "Typed into the field you were in." : $0 }
+                let answer = Answer(question: question, text: reply.answer, note: note, waiting: reply.proposals)
+                // After a fill the keyboard stays in that field.
+                panel.show(.answer(answer), focus: filled == nil)
             }
         } else if output.status != SIGINT && output.status != 130 {
-            fail("Groot could not answer. \(output.error)")
+            if speak {
+                fail("Groot could not answer. \(output.error)")
+            } else {
+                problem("Groot couldn't answer. \(output.error)")
+            }
         } else {
             setStatus(.idle)
+            if !speak { panel.hide() }
         }
         await refreshProposals()
-    }
-
-    private static func text(of reply: Reply, note: String?) -> String {
-        var parts = [reply.answer]
-        if let note { parts.append(note) }
-        if !reply.proposals.isEmpty {
-            let tools = reply.proposals.map(\.tool).joined(separator: ", ")
-            parts.append("Waiting for your confirmation in the menu: \(tools). Nothing has run.")
-        }
-        return parts.joined(separator: "\n\n")
     }
 
     private static func discard(_ file: URL?) {
         if let file { try? FileManager.default.removeItem(at: file) }
     }
 
+    /// ⌥⇧Space: the panel, ready for a question; pressed again, it closes.
     private func askTyped() {
-        // Noted before Groot's box takes focus: which window, and which field.
-        let front = ScreenGrab.frontApp()
-        let target = FocusTarget.current()
-        NSApp.activate()
-        let alert = NSAlert()
-        alert.messageText = "Ask Groot"
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 360, height: 24))
-        field.placeholderString = "Am I free on Thursday at 3?"
-        let include = NSButton(checkboxWithTitle: "Include the front window", target: nil, action: nil)
-        include.isEnabled = front != nil
-        let stack = NSStackView(views: [field, include])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.frame = NSRect(x: 0, y: 0, width: 360, height: 52)
-        alert.accessoryView = stack
-        alert.addButton(withTitle: "Ask")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let question = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !question.isEmpty else { return }
-        let withScreen = include.state == .on
+        let model = panel.model
+        if panel.isVisible {
+            if model.mode.isThinking { return }
+            if model.mode.hasField {
+                panel.hide()
+                return
+            }
+        }
+        // Noted before the panel takes the keyboard: which window, and which field.
+        typedFront = ScreenGrab.frontApp()
+        typedTarget = FocusTarget.current()
+        model.frontApp = typedFront.flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName }
+        model.includeWindow = false
+        model.draft = ""
+        panel.show(.ask)
+    }
+
+    /// The panel's question, asked: it stays on screen while Groot thinks, but
+    /// hands the keyboard back so a fill or a step lands in the app you were in.
+    private func submitTyped(_ question: String, includeWindow: Bool) {
+        stopAnswer()
+        panel.show(.thinking(question), focus: false)
+        panel.releaseFocus()
+        let front = typedFront
+        let target = typedTarget
         Task {
             var screen: URL?
-            if withScreen {
+            if includeWindow {
                 setStatus(.thinking)
                 guard let front, let tmpDir, let captured = await ScreenGrab.capture(pid: front, into: tmpDir) else {
-                    fail("Groot couldn't see that window. Grant Accessibility or Screen Recording from its menu.")
+                    problem("Groot couldn't see that window. Allow Accessibility and Screen Recording from Groot's menu.")
                     return
                 }
                 screen = captured
@@ -393,56 +418,94 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private func toggleTodos() {
+        if panel.isVisible, case .todos = panel.model.mode {
+            panel.hide()
+            return
+        }
+        panel.show(.todos)
+        Task { await panel.model.todos.refresh() }
+    }
+
+    /// Runs or rejects a reviewed write, exactly as it was shown, and says how it went.
+    private func decide(_ proposal: Proposal, run: Bool) {
+        panel.model.busy = true
+        Task {
+            let output = await Groot.run(run ? ["confirm", proposal.id, "--yes"] : ["reject", proposal.id])
+            panel.model.busy = false
+            if output.status == 0 {
+                let outcome = output.stdout.split(separator: "\n").last.map(String.init) ?? ""
+                panel.show(.result(title: run ? "Done" : "Rejected", text: outcome, failed: false))
+            } else {
+                let title = run ? "Couldn't run it" : "Couldn't reject it"
+                panel.show(.result(title: title, text: output.error, failed: true))
+            }
+            await refreshProposals()
+        }
+    }
+
     // MARK: Menu
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let keys = hotkeys.map { k in
-            [
-                "Hold \(k.label(.talk)) to talk, \(k.label(.talkScreen)) to include your screen",
-                "\(k.label(.session)) starts or ends a conversation: just talk, Groot keeps listening",
-                "\(k.label(.type)) type · \(k.label(.todos)) to-dos · \(k.label(.buddy)) buddy · Esc stops",
-            ]
-        } ?? []
-        for line in keys { menu.addItem(note(line)) }
-        for service in services { menu.addItem(note(service.statusLine)) }
-        for (tag, kind) in [Permissions.Kind.accessibility, .screenRecording].enumerated() {
-            if Permissions.granted(kind) {
-                menu.addItem(note("\(kind.name): granted"))
-            } else {
-                let grant = item("\(kind.name): Grant…", #selector(grant(_:)))
-                grant.tag = tag
-                menu.addItem(grant)
+        menu.addItem(note(statusLine))
+        for (tag, kind) in [Permissions.Kind.accessibility, .screenRecording].enumerated()
+        where !Permissions.granted(kind) {
+            let grant = item("Allow \(kind.name)…", #selector(grant(_:)))
+            grant.tag = tag
+            menu.addItem(grant)
+        }
+        if !proposals.isEmpty {
+            menu.addItem(.separator())
+            menu.addItem(.sectionHeader(title: "Waiting for Your OK"))
+            for proposal in proposals {
+                let item = item("\(proposal.title)…", #selector(review(_:)))
+                item.representedObject = proposal.id
+                menu.addItem(item)
             }
         }
         menu.addItem(.separator())
-        if proposals.isEmpty { menu.addItem(note("No writes waiting")) }
-        for proposal in proposals {
-            let item = item("Review: \(proposal.tool)", #selector(review(_:)))
-            item.representedObject = proposal.id
-            menu.addItem(item)
+        menu.addItem(item("Ask Groot…", #selector(typeQuestion), hotkey: .type))
+        menu.addItem(
+            item(
+                session == nil ? "Start Conversation" : "End Conversation", #selector(toggleSessionItem),
+                hotkey: .session))
+        menu.addItem(item("New Conversation", #selector(newConversation)))
+        menu.addItem(item("To-dos", #selector(showTodos), hotkey: .todos))
+        menu.addItem(item("Changes in the Last Day", #selector(showHistory)))
+        if let hotkeys {
+            menu.addItem(.separator())
+            menu.addItem(note("Hold \(hotkeys.label(.talk)) to talk"))
+            menu.addItem(note("Hold \(hotkeys.label(.talkScreen)) to talk about your screen"))
+            menu.addItem(note("Esc stops Groot"))
         }
         menu.addItem(.separator())
-        menu.addItem(item("Ask by typing…", #selector(typeQuestion)))
-        let sessionItem = item(session == nil ? "Start Conversation" : "End Conversation", #selector(toggleSessionItem))
-        sessionItem.state = session == nil ? .off : .on
-        menu.addItem(sessionItem)
-        menu.addItem(item("New Conversation", #selector(newConversation)))
-        menu.addItem(item("To-dos…", #selector(showTodos)))
-        menu.addItem(item("History…", #selector(showHistory)))
-        let buddyItem = item("Show Buddy While Working", #selector(toggleBuddy))
-        buddyItem.state = buddy?.isEnabled == true ? .on : .off
+        let buddyItem = item("Show Buddy While Working", #selector(toggleBuddy), hotkey: .buddy)
+        buddyItem.state = buddy.isEnabled ? .on : .off
         menu.addItem(buddyItem)
         let login = item("Open at Login", #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
-        menu.addItem(item("Quit Groot", #selector(quit)))
+        let quit = item("Quit Groot", #selector(quit))
+        quit.keyEquivalent = "q"
+        menu.addItem(quit)
         Task { await refreshProposals() }
     }
 
-    private func item(_ title: String, _ action: Selector) -> NSMenuItem {
+    /// The menu's first line: ready, in a conversation, or what is wrong.
+    private var statusLine: String {
+        if let trouble = services.first(where: { $0.state != .running }) { return trouble.statusLine }
+        return session == nil ? "Groot is ready" : "Groot is in a conversation"
+    }
+
+    /// A menu item; with `hotkey`, it shows that hotkey's real combination.
+    private func item(_ title: String, _ action: Selector, hotkey: Hotkeys.Key? = nil) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
         item.target = self
+        if let hotkey, let shortcut = hotkeys?.shortcuts[hotkey] {
+            item.keyEquivalent = shortcut.key
+            item.keyEquivalentModifierMask = shortcut.modifiers
+        }
         return item
     }
 
@@ -453,17 +516,22 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func typeQuestion() { askTyped() }
-    @objc private func showTodos() { todoPanel.toggle() }
+    @objc private func showTodos() { toggleTodos() }
 
     /// What Groot changed in the last day: reminders, to-dos, memory, fills and holds.
     @objc private func showHistory() {
+        panel.show(.history(nil))
         Task {
-            let output = await Groot.run(["history", "--days", "1"])
-            if output.status == 0 {
-                show(title: "What Groot did in the last 24 hours", text: output.stdout)
-            } else {
-                fail(output.error)
+            let output = await Groot.run(["history", "--days", "1", "--json"])
+            guard case .history = panel.model.mode else { return }
+            guard output.status == 0, let data = output.stdout.data(using: .utf8),
+                let entries = try? JSONDecoder().decode([HistoryEntry].self, from: data)
+            else {
+                let why = "Groot couldn't load what it changed. \(output.error)"
+                panel.show(.result(title: "Changes in the last day", text: why, failed: true))
+                return
             }
+            panel.model.mode = .history(entries)
         }
     }
 
@@ -474,7 +542,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if output.status != 0 { fail(output.error) }
         }
     }
-    @objc private func toggleBuddy() { buddy?.toggle() }
+    @objc private func toggleBuddy() { buddy.toggle() }
 
     @objc private func grant(_ sender: NSMenuItem) {
         Permissions.request(sender.tag == 0 ? .accessibility : .screenRecording)
@@ -484,30 +552,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let id = sender.representedObject as? String,
             let proposal = proposals.first(where: { $0.id == id })
         else { return }
-        NSApp.activate()
-        let alert = NSAlert()
-        alert.messageText = "Run exactly this?"
-        alert.informativeText = proposal.details
-        alert.addButton(withTitle: "Run")
-        alert.addButton(withTitle: "Reject")
-        alert.addButton(withTitle: "Later")
-        let choice = alert.runModal()
-        let command: String
-        switch choice {
-        case .alertFirstButtonReturn: command = "confirm"
-        case .alertSecondButtonReturn: command = "reject"
-        default: return
-        }
-        Task {
-            let output = await Groot.run(command == "confirm" ? ["confirm", id, "--yes"] : ["reject", id])
-            if output.status == 0 {
-                let lines = output.stdout.split(separator: "\n")
-                show(title: command == "confirm" ? "Done" : "Rejected", text: lines.last.map(String.init) ?? "")
-            } else {
-                fail(output.error)
-            }
-            await refreshProposals()
-        }
+        panel.show(.review(proposal))
     }
 
     @objc private func toggleLogin() {
@@ -534,20 +579,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Feedback
 
-    /// The menu bar icon and the buddy always show the same state.
+    /// The menu bar glyph, the buddy and the panel's seedling always show the same state.
     private func setStatus(_ state: BuddyState) {
         status = state
-        buddy?.set(state)
-        let symbol =
-            switch state {
-            case .idle: "waveform"
-            case .listening: "waveform.circle.fill"
-            case .thinking: "ellipsis.circle"
-            case .speaking: "speaker.wave.2.fill"
-            case .error: "exclamationmark.circle"
-            case .stopped: "stop.circle"
-            }
-        statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Groot")
+        seedling.state = state
+        if state != .listening { seedling.level = 0 }
+        buddy.update()
+        statusItem.button?.image = Seedling.glyph(state)
         guard state == .error || state == .stopped else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             MainActor.assumeIsolated {
@@ -556,12 +594,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func show(title: String, text: String) {
-        NSApp.activate()
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        alert.runModal()
+    /// A typed question went wrong: said in the panel, under the question, which
+    /// stays in the field to ask again.
+    private func problem(_ message: String) {
+        setStatus(.error)
+        chime("Basso")
+        panel.show(.problem(message))
     }
 
     private func fail(_ message: String) {
@@ -585,7 +623,8 @@ enum Main {
             let fill = FillRules.selfTest()
             let control = ControlRules.selfTest()
             let session = Endpointer.selfTest()
-            exit(fill && control && session ? 0 : 1)
+            let confirm = SpokenAnswer.selfTest()
+            exit(fill && control && session && confirm ? 0 : 1)
         }
         if arguments.count >= 3, arguments[1] == "--transcribe" {
             let locale = Locale(identifier: arguments.count > 3 ? arguments[3] : "en-IN")

@@ -23,13 +23,22 @@ final class Controller {
     private enum State { case idle, active, stopped }
 
     private var state = State.idle
+    /// Where confirmations show, and what steps aside while a step runs.
+    private let panel: Panel
     /// How screenshot pixels map to screen points; set by the latest screenshot.
     private var geometry: Geometry?
-    private var asking = false
+    /// The confirmation on screen, if any: Esc or a click or a spoken reply answers it.
+    private var confirmation: Confirmation?
+    /// The language spoken replies to a confirmation are heard in.
+    var locale = Locale(identifier: "en-IN")
     /// Lets Esc through to an app while Groot presses it (Esc is Groot's stop key).
     var escapeHotkey: ((Bool) -> Void)?
     /// When Groot last pressed a key, so its own keys aren't taken for hotkeys.
     private(set) var lastKeyPosted = Date.distantPast
+
+    init(panel: Panel) {
+        self.panel = panel
+    }
 
     /// A question was sent: steps may run until it is answered or stopped.
     func begin() {
@@ -39,10 +48,13 @@ final class Controller {
 
     func end() { state = .idle }
 
-    /// Esc: refuse every further step of this task, and close a pending question.
+    /// Whether a confirmation is waiting for the user's answer.
+    var isAsking: Bool { confirmation != nil }
+
+    /// Esc: refuse every further step of this task, and answer a pending confirmation no.
     func stop() {
         if state == .active { state = .stopped }
-        if asking { NSApp.abortModal() }
+        confirmation?.resolve(false)
     }
 
     func handle(_ command: JSON) async -> JSON {
@@ -55,6 +67,7 @@ final class Controller {
                 let note = approved ? "The user said yes: go ahead." : "The user said no: stop and tell them."
                 return ["ok": true, "note": note]
             }
+            panel.stepAside()
             let note = try await perform(action, command)
             try checkActive()
             return ["ok": true, "note": note, "screen": try await screenshot()]
@@ -315,19 +328,14 @@ final class Controller {
 
     // MARK: Asking the user
 
-    /// Says and shows what Groot is about to do, and waits for Do It or Stop.
+    /// Says and shows what Groot is about to do, and waits for Do It or Stop,
+    /// clicked or said (Confirm.swift).
     private func ask(_ what: String) async -> Bool {
         let previous = NSWorkspace.shared.frontmostApplication
-        asking = true
-        say("Should I \(what)?")
-        NSApp.activate()
-        let alert = NSAlert()
-        alert.messageText = "Should Groot do this?"
-        alert.informativeText = what
-        alert.addButton(withTitle: "Do It")
-        alert.addButton(withTitle: "Stop")
-        let approved = alert.runModal() == .alertFirstButtonReturn
-        asking = false
+        let confirmation = Confirmation(what, panel: panel)
+        self.confirmation = confirmation
+        let approved = await confirmation.ask(locale: locale)
+        self.confirmation = nil
         previous?.activate()
         try? await Task.sleep(for: .milliseconds(300))
         return approved

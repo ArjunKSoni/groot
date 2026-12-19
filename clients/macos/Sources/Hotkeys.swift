@@ -1,6 +1,7 @@
 // Global hotkeys through Carbon: no Accessibility permission, and no key is
 // seen except the ones registered here.
 
+import AppKit
 import Carbon.HIToolbox
 
 final class Hotkeys {
@@ -13,6 +14,8 @@ final class Hotkeys {
     private let onRelease: (Key) -> Void
     /// The combination each key got, for the menu ("unavailable" if none).
     private(set) var labels: [Key: String] = [:]
+    /// The same combination as a menu item's key equivalent.
+    private(set) var shortcuts: [Key: (key: String, modifiers: NSEvent.ModifierFlags)] = [:]
 
     init(onPress: @escaping (Key) -> Void, onRelease: @escaping (Key) -> Void) {
         self.onPress = onPress
@@ -40,12 +43,12 @@ final class Hotkeys {
             }, events.count, &events, Unmanaged.passUnretained(self).toOpaque(), nil)
 
         // Each falls back to adding ⌃ when another app already owns it.
-        claim(.talk, keyCode: kVK_ANSI_Slash, modifiers: optionKey, label: "⌥/")
-        claim(.session, keyCode: kVK_ANSI_Slash, modifiers: optionKey | shiftKey, label: "⌥⇧/")
-        claim(.talkScreen, keyCode: kVK_ANSI_S, modifiers: optionKey | shiftKey, label: "⌥⇧S")
-        claim(.type, keyCode: kVK_Space, modifiers: optionKey | shiftKey, label: "⌥⇧Space")
-        claim(.todos, keyCode: kVK_ANSI_T, modifiers: optionKey | shiftKey, label: "⌥⇧T")
-        claim(.buddy, keyCode: kVK_ANSI_B, modifiers: optionKey | shiftKey, label: "⌥⇧B")
+        claim(.talk, keyCode: kVK_ANSI_Slash, character: "/", modifiers: optionKey, label: "⌥/")
+        claim(.session, keyCode: kVK_ANSI_Slash, character: "/", modifiers: optionKey | shiftKey, label: "⌥⇧/")
+        claim(.talkScreen, keyCode: kVK_ANSI_S, character: "s", modifiers: optionKey | shiftKey, label: "⌥⇧S")
+        claim(.type, keyCode: kVK_Space, character: " ", modifiers: optionKey | shiftKey, label: "⌥⇧Space")
+        claim(.todos, keyCode: kVK_ANSI_T, character: "t", modifiers: optionKey | shiftKey, label: "⌥⇧T")
+        claim(.buddy, keyCode: kVK_ANSI_B, character: "b", modifiers: optionKey | shiftKey, label: "⌥⇧B")
     }
 
     func label(_ key: Key) -> String { labels[key] ?? "unavailable" }
@@ -59,12 +62,22 @@ final class Hotkeys {
         }
     }
 
-    private func claim(_ key: Key, keyCode: Int, modifiers: Int, label: String) {
+    private func claim(_ key: Key, keyCode: Int, character: String, modifiers: Int, label: String) {
         if register(key, keyCode: keyCode, modifiers: modifiers) {
             labels[key] = label
+            shortcuts[key] = (character, Self.flags(modifiers))
         } else if register(key, keyCode: keyCode, modifiers: modifiers | controlKey) {
             labels[key] = "⌃" + label
+            shortcuts[key] = (character, Self.flags(modifiers | controlKey))
         }
+    }
+
+    private static func flags(_ modifiers: Int) -> NSEvent.ModifierFlags {
+        var flags: NSEvent.ModifierFlags = []
+        if modifiers & optionKey != 0 { flags.insert(.option) }
+        if modifiers & shiftKey != 0 { flags.insert(.shift) }
+        if modifiers & controlKey != 0 { flags.insert(.control) }
+        return flags
     }
 
     private func register(_ key: Key, keyCode: Int, modifiers: Int) -> Bool {

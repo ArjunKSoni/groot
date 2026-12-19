@@ -38,6 +38,15 @@ box: the steps go to the helper over loopback only.
   the model out of it. The model is also told to ask before anything that
   sends, buys, books, deletes or shares, which covers web apps the rule can't
   recognise.
+- **Answer by click or by voice.** Once Groot has finished asking, it listens:
+  say "yes", "yeah, do it", "go ahead", "send it" or "confirm" to go ahead, or
+  "no", "stop" or "cancel" to stop. Clicking the card, saying it, or pressing
+  Esc (a no) all work, and whichever comes first answers it and closes the card.
+  The microphone listens only while that card is open, so nothing said later
+  can answer it or a later card. A no counts however you phrase it and wins over
+  a yes in the same reply; a yes counts only in a short reply (up to eight
+  words), so someone talking nearby is unlikely to approve anything. Anything
+  else is ignored and Groot keeps listening. You don't need to hold ⌥/.
 - **Off limits.** Terminals, password managers (Passwords, Keychain Access,
   1Password, Bitwarden and others), System Settings, Activity Monitor and
   Groot itself are never controlled. They're also left out of screenshots, so

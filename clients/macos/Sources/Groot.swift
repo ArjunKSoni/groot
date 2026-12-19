@@ -140,9 +140,54 @@ struct Proposal: Decodable {
     let permission: String
     let arguments: [String: JSONValue]
 
-    var details: String {
-        let lines = arguments.keys.sorted().map { "\($0): \(arguments[$0]!.text)" }
-        return (["\(tool) (\(permission))"] + lines).joined(separator: "\n")
+    /// The tool in words: `create_hold` is "Create hold".
+    var title: String { Self.words(tool) }
+
+    /// What running it means, by its permission level.
+    var consequence: String {
+        switch permission {
+        case "reversible_write": "Changes something outside Groot. You can undo it."
+        case "irreversible_write": "Changes something outside Groot. It can't be undone."
+        case "physical": "Acts on something in the physical world."
+        default: "Permission: \(permission)."
+        }
+    }
+
+    /// Every argument, in a fixed order, shown in full.
+    var rows: [(name: String, value: String)] {
+        arguments.keys.sorted().map { (Self.words($0), arguments[$0]!.text) }
+    }
+
+    private static func words(_ name: String) -> String {
+        let spaced = name.replacingOccurrences(of: "_", with: " ")
+        return spaced.prefix(1).uppercased() + spaced.dropFirst()
+    }
+}
+
+/// One change Groot made, from `groot history --json`.
+struct HistoryEntry: Decodable, Identifiable {
+    let at: String
+    let what: String
+    let detail: String
+    let confirmed: Bool
+
+    var id: String { at + what + detail }
+
+    /// "14:05" today, "Fri 14:05" before.
+    var time: String {
+        guard let date = Self.parse(at) else { return at }
+        let format = Calendar.current.isDateInToday(date) ? "HH:mm" : "EEE HH:mm"
+        let formatter = DateFormatter()
+        formatter.dateFormat = format
+        return formatter.string(from: date)
+    }
+
+    private static func parse(_ text: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: text) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: text)
     }
 }
 
