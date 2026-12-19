@@ -67,6 +67,7 @@ default auth mode.
 
 - **Slower.** Every request starts a `claude` process: expect a few seconds more per answer.
 - **Token counts are whatever OCP reports.** The request log still records latency and tools; treat its token numbers as rough.
+- **Requests have a size limit.** OCP refuses a request body over 5,242,880 characters (`CLAUDE_MAX_BODY_SIZE`) with "Request body too large". Chat Completions resends the whole conversation every turn, and a busy screenshot is about 400,000 characters, so a task on your Mac reaches that in about 13 steps. Before each request Groot clears old screenshots (and your window captures), keeping the latest three, then old tool results, until the request fits `GROOT_COMPAT_MAX_REQUEST_CHARS` (5,000,000). The question being answered and its latest step are never cut; if even they don't fit, Groot says to start a new question. Raise both settings together if you raise OCP's.
 - **Your plan's limits apply.** Groot's requests share your Pro usage limits with your own Claude use. A morning briefing is two or more requests (mail triage, then the text).
 - **Terms.** Pro/Max are per-person plans. Keep this to yourself, on your own machine. OCP notes that Anthropic has announced, then paused, changes to how scripted `claude -p` use is billed.
 

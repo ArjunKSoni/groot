@@ -3,7 +3,9 @@
 Built for OCP, which serves a Claude Pro/Max subscription through Claude Code
 (docs/ocp.md), and works the same for other such servers. Chat Completions is
 stateless, so the session keeps the whole transcript and sends it every turn,
-replaying assistant turns (tool calls included) unchanged.
+replaying assistant turns (tool calls included) unchanged. A long conversation
+or task would outgrow the server's request limit, so old screenshots and then
+old tool results are cleared before each request to stay under it.
 """
 
 import json
@@ -19,6 +21,7 @@ from openai.types.chat import (
     ChatCompletionMessage,
     ChatCompletionMessageFunctionToolCallParam,
     ChatCompletionMessageParam,
+    ChatCompletionToolMessageParam,
 )
 from openai.types.shared_params import ResponseFormatJSONSchema
 
@@ -45,6 +48,10 @@ SERVICE = "the OpenAI-compatible server"
 CREDENTIALS_HINT = "check GROOT_COMPAT_API_KEY"
 # The SDK insists on a key; local servers such as OCP on loopback ignore it.
 NO_KEY = "not-needed"
+TOOL_RESULT_REMOVED = "[An earlier tool result, removed to save space.]"
+TOO_LONG = (
+    'This conversation has grown too long for the model server. Say "new question" to start fresh.'
+)
 
 
 class OpenAICompatibleProvider(BaseLLMProvider):
@@ -121,54 +128,90 @@ class OpenAICompatibleSession(LLMSession):
         self._provider = provider
         self._tools = tools
         self._messages: list[ChatCompletionMessageParam] = [{"role": "system", "content": system}]
-        # User messages that carry step screenshots, oldest first.
-        self._screenshots: list[list[ChatCompletionContentPartParam]] = []
+        # Every image still in the transcript (the user's window, the screen after
+        # a step), oldest first, as the content list holding it and its index there.
+        self._images: list[tuple[list[ChatCompletionContentPartParam], int]] = []
+        # Tool results, oldest first; the last `_fresh_tools` answer the latest step.
+        self._tool_messages: list[ChatCompletionToolMessageParam] = []
+        self._fresh_tools = 0
 
     def add_user_text(self, text: str, image: ImageInput | None = None) -> None:
+        self._fresh_tools = 0
         if image is None:
             self._messages.append({"role": "user", "content": text})
             return
         # OCP forwards image_url parts to Claude as image blocks.
-        self._messages.append(
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": text},
-                    {"type": "image_url", "image_url": {"url": image.data_url}},
-                ],
-            }
-        )
+        parts: list[ChatCompletionContentPartParam] = [
+            {"type": "text", "text": text},
+            {"type": "image_url", "image_url": {"url": image.data_url}},
+        ]
+        self._messages.append({"role": "user", "content": parts})
+        self._images.append((parts, 1))
+        self._drop_old_images()
 
     def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None:
         screens: list[ChatCompletionContentPartParam] = []
         for outcome in outcomes:
             content = f"Error: {outcome.content}" if outcome.is_error else outcome.content
-            self._messages.append(
-                {"role": "tool", "tool_call_id": outcome.call_id, "content": content}
-            )
+            message: ChatCompletionToolMessageParam = {
+                "role": "tool",
+                "tool_call_id": outcome.call_id,
+                "content": content,
+            }
+            self._messages.append(message)
+            self._tool_messages.append(message)
             if outcome.image is not None:
                 screens.append({"type": "text", "text": f"The screen after {outcome.call_id}:"})
                 screens.append({"type": "image_url", "image_url": {"url": outcome.image.data_url}})
+                self._images.append((screens, len(screens) - 1))
+        self._fresh_tools = len(outcomes)
         if screens:
-            # Tool messages carry text only, so a step's screenshot follows them
+            # Tool messages carry text only, so a step's screenshots follow them
             # in a user message.
             self._messages.append({"role": "user", "content": screens})
-            self._screenshots.append(screens)
-            self._drop_old_screenshots()
+            self._drop_old_images()
 
-    def _drop_old_screenshots(self) -> None:
-        """Past the limit, all but the latest few step screenshots become a short
-        note, in one go. Until then the transcript only grows, so OCP's prompt
-        cache serves each request everything the one before it sent."""
-        if len(self._screenshots) <= SCREENSHOT_LIMIT:
-            return
-        for parts in self._screenshots[:-SCREENSHOTS_KEPT]:
-            for i, part in enumerate(parts):
-                if part["type"] == "image_url":
-                    parts[i] = {"type": "text", "text": SCREENSHOT_REMOVED}
-        del self._screenshots[:-SCREENSHOTS_KEPT]
+    def _drop_old_images(self) -> None:
+        """Past the limit, all but the latest few images become a short note, in
+        one go. Until then the transcript only grows, so OCP's prompt cache
+        serves each request everything the one before it sent. Images are
+        counted one by one: a turn of several steps brings several."""
+        if len(self._images) > SCREENSHOT_LIMIT:
+            self._remove_images(len(self._images) - SCREENSHOTS_KEPT)
+
+    def _remove_images(self, count: int) -> int:
+        """Turn the oldest `count` images into a note; returns the characters saved."""
+        saved = 0
+        for parts, index in self._images[:count]:
+            note: ChatCompletionContentPartParam = {"type": "text", "text": SCREENSHOT_REMOVED}
+            saved += _chars(parts[index]) - _chars(note)
+            parts[index] = note
+        del self._images[:count]
+        return saved
+
+    def _fit(self) -> None:
+        """Bring the request under the server's limit, which a few large
+        screenshots can pass well before the image limit: old images first (in
+        one batch, then down to the newest), then old tool results, oldest first.
+        The question being answered and its latest step are never cut."""
+        limit = self._provider.settings.compat_max_request_chars
+        size = _chars(self._messages) + _chars(self._tools)
+        if size > limit and len(self._images) > SCREENSHOTS_KEPT:
+            size -= self._remove_images(len(self._images) - SCREENSHOTS_KEPT)
+        while size > limit and len(self._images) > 1:
+            size -= self._remove_images(1)
+        old = self._tool_messages[: len(self._tool_messages) - self._fresh_tools]
+        for message in old:
+            if size <= limit:
+                break
+            if message["content"] != TOOL_RESULT_REMOVED:
+                size -= _chars(message["content"]) - _chars(TOOL_RESULT_REMOVED)
+                message["content"] = TOOL_RESULT_REMOVED
+        if size > limit:
+            raise LLMError(TOO_LONG)
 
     async def complete(self) -> ModelTurn:
+        self._fit()
         completion = await self._provider.create(messages=self._messages, tools=self._tools)
         self._messages.append(_assistant_replay(completion.choices[0].message))
         return to_model_turn(completion)
@@ -217,6 +260,12 @@ def to_model_turn(completion: ChatCompletion) -> ModelTurn:
         usage=_usage(completion),
         tool_calls=tuple(calls),
     )
+
+
+def _chars(value: object) -> int:
+    """Characters `value` takes in the request body, the unit OCP's limit counts.
+    Escaped and spaced, so never less than what the SDK actually sends."""
+    return len(json.dumps(value))
 
 
 def _usage(completion: ChatCompletion) -> Usage:

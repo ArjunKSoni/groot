@@ -340,6 +340,7 @@ All in `.env` (see `.env.example`).
 | `GROOT_COMPAT_BASE_URL` | `http://127.0.0.1:3456/v1` | Compatible server (OCP by default). |
 | `GROOT_COMPAT_MODEL` | `claude-opus-5-5` | Model on that server. |
 | `GROOT_COMPAT_API_KEY` | empty | Its key, if it needs one. |
+| `GROOT_COMPAT_MAX_REQUEST_CHARS` | `5000000` | The longest request that server takes; old screenshots and tool results are cleared to stay under it. Keep it under OCP's `CLAUDE_MAX_BODY_SIZE`. |
 | `GROOT_EFFORT` | `medium` | How hard the model thinks. |
 | `GROOT_MAX_TOOL_ROUNDS` | `8` | Tool-call rounds per question. |
 | `GROOT_CONTROL_MAX_STEPS` | `40` | Rounds a task on your Mac may take once its first step has run. |

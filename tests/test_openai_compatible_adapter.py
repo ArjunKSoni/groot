@@ -20,7 +20,7 @@ from groot.llm.base import (
     ToolSpec,
     Usage,
 )
-from groot.llm.openai_compatible import OpenAICompatibleProvider
+from groot.llm.openai_compatible import TOOL_RESULT_REMOVED, OpenAICompatibleProvider
 from groot.llm.registry import build_provider
 
 pytestmark = pytest.mark.anyio
@@ -51,7 +51,7 @@ def settings_for(tmp_path: Path, **values: Any) -> Settings:
 
 
 def provider(
-    tmp_path: Path, replies: list[httpx2.Response], sent: list[dict[str, Any]]
+    tmp_path: Path, replies: list[httpx2.Response], sent: list[dict[str, Any]], **values: Any
 ) -> OpenAICompatibleProvider:
     def handler(request: httpx2.Request) -> httpx2.Response:
         sent.append({"url": str(request.url), "body": json.loads(request.content)})
@@ -63,7 +63,7 @@ def provider(
         max_retries=0,
         http_client=openai.DefaultAsyncHttpxClient(transport=httpx2.MockTransport(handler)),
     )
-    return OpenAICompatibleProvider(settings_for(tmp_path, effort="high"), client)
+    return OpenAICompatibleProvider(settings_for(tmp_path, effort="high", **values), client)
 
 
 async def test_tool_round_trip_replays_the_whole_transcript(tmp_path: Path) -> None:
@@ -350,3 +350,127 @@ async def test_between_batches_each_request_extends_the_one_before(tmp_path: Pat
     # Assert
     before, after = (s["body"]["messages"] for s in sent)
     assert after[: len(before)] == before
+
+
+# OCP refuses a body over CLAUDE_MAX_BODY_SIZE characters with a 413.
+OCP_BODY_LIMIT = 5_242_880
+
+
+def image_parts(body: dict[str, Any]) -> list[str]:
+    """The data URL of every image still in the request, oldest first."""
+    return [
+        part["image_url"]["url"]
+        for message in body["messages"]
+        if isinstance(message["content"], list)
+        for part in message["content"]
+        if part["type"] == "image_url"
+    ]
+
+
+def screen(tag: str, chars: int) -> ImageInput:
+    return ImageInput("image/jpeg", tag + "A" * (chars - len(tag)))
+
+
+async def test_screenshots_are_counted_one_by_one(tmp_path: Path) -> None:
+    # Arrange: every turn is two steps, so two screenshots in one message.
+    sent: list[dict[str, Any]] = []
+    llm = answering_session(tmp_path, sent)
+    for turn in range(SCREENSHOT_LIMIT // 2 + 1):
+        llm.add_tool_outcomes(
+            [
+                ToolOutcome(f"a{turn}", "Clicked.", image=ImageInput("image/jpeg", "AAAA")),
+                ToolOutcome(f"b{turn}", "Typed.", image=ImageInput("image/jpeg", "AAAA")),
+            ]
+        )
+
+    # Act
+    await llm.complete()
+
+    # Assert
+    assert len(image_parts(sent[0]["body"])) == SCREENSHOTS_KEPT
+
+
+async def test_a_long_task_with_large_screenshots_stays_under_the_body_limit(
+    tmp_path: Path,
+) -> None:
+    # Arrange: the task that failed with "Request body too large": 13 screenshots
+    # of a busy screen (about 400,000 characters each) over 9 turns, under the
+    # image limit but over OCP's 5,242,880 characters.
+    sent: list[dict[str, Any]] = []
+    llm = answering_session(tmp_path, sent)
+    turns = [1, 2, 2, 1, 2, 1, 2, 1, 1]
+    for turn, steps in enumerate(turns):
+        llm.add_tool_outcomes(
+            [
+                ToolOutcome(f"c{turn}-{step}", "Done.", image=screen(f"t{turn}s{step}", 400_000))
+                for step in range(steps)
+            ]
+        )
+
+    # Act
+    await llm.complete()
+
+    # Assert
+    body = sent[0]["body"]
+    assert sum(turns) <= SCREENSHOT_LIMIT + 1
+    assert len(json.dumps(body)) <= OCP_BODY_LIMIT
+    images = image_parts(body)
+    assert len(images) == SCREENSHOTS_KEPT
+    assert images[-1].startswith("data:image/jpeg;base64,t8s0")
+
+
+async def test_the_users_window_is_cleared_before_the_latest_step(tmp_path: Path) -> None:
+    # Arrange: a fill question with a capture of the user's window, then a step.
+    sent: list[dict[str, Any]] = []
+    reply = completion({"role": "assistant", "content": "Filled."})
+    llm = provider(
+        tmp_path, [httpx2.Response(200, json=reply)], sent, compat_max_request_chars=100_000
+    ).open_session(system="s", tools=TOOLS)
+    llm.add_user_text("fill this in", screen("window", 60_000))
+    llm.add_tool_outcomes([ToolOutcome("c1", "Clicked.", image=screen("step", 60_000))])
+
+    # Act
+    await llm.complete()
+
+    # Assert
+    body = sent[0]["body"]
+    assert len(json.dumps(body)) <= 100_000
+    assert body["messages"][1]["content"][1] == {"type": "text", "text": SCREENSHOT_REMOVED}
+    assert image_parts(body) == ["data:image/jpeg;base64,step" + "A" * 59_996]
+
+
+async def test_old_tool_results_are_cleared_when_there_are_no_images_left(
+    tmp_path: Path,
+) -> None:
+    # Arrange: a long follow-up conversation whose old answers read a lot.
+    sent: list[dict[str, Any]] = []
+    reply = completion({"role": "assistant", "content": "Done."})
+    llm = provider(
+        tmp_path, [httpx2.Response(200, json=reply)], sent, compat_max_request_chars=100_000
+    ).open_session(system="s", tools=TOOLS)
+    llm.add_user_text("what's on this week?")
+    llm.add_tool_outcomes([ToolOutcome("c1", "event " * 12_000)])
+    llm.add_user_text("and next week?")
+    llm.add_tool_outcomes([ToolOutcome("c2", "event " * 6_000)])
+
+    # Act
+    await llm.complete()
+
+    # Assert
+    tools = [m["content"] for m in sent[0]["body"]["messages"] if m["role"] == "tool"]
+    assert tools == [TOOL_RESULT_REMOVED, "event " * 6_000]
+    assert len(json.dumps(sent[0]["body"])) <= 100_000
+
+
+async def test_a_request_that_cannot_fit_is_not_sent(tmp_path: Path) -> None:
+    # Arrange
+    sent: list[dict[str, Any]] = []
+    llm = provider(tmp_path, [], sent, compat_max_request_chars=100_000).open_session(
+        system="s", tools=TOOLS
+    )
+    llm.add_user_text("fill this in", screen("window", 150_000))
+
+    # Act & Assert
+    with pytest.raises(LLMError, match="new question"):
+        await llm.complete()
+    assert sent == []

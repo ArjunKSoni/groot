@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     compat_base_url: str = "http://127.0.0.1:3456/v1"
     compat_model: str = "claude-opus-5-5"
     compat_api_key: SecretStr = SecretStr("")
+    # The longest request body the server takes, in characters. OCP refuses
+    # anything over its CLAUDE_MAX_BODY_SIZE (5,242,880 by default) with a 413;
+    # Groot clears old screenshots and tool results to stay under this.
+    compat_max_request_chars: int = Field(default=5_000_000, ge=100_000)
     effort: Effort = "medium"
     max_tool_rounds: int = 8
     # Rounds a task on the Mac may take (one step each), once it has started.
