@@ -291,6 +291,7 @@ async def run(
     helper: FakeHelper | None = None,
     max_rounds: int = 4,
     control_rounds: int | None = None,
+    question: str = "play lofi on youtube",
 ) -> tuple[ScriptedProvider, AgentRun, WriteLog]:
     provider = ScriptedProvider(settings, turns)
     writes = WriteLog(connect(None))
@@ -310,7 +311,7 @@ async def run(
             control_rounds=control_rounds,
         )
         result = await loop.run(
-            "play lofi on youtube",
+            question,
             loop.start(""),
             now=NOW,
             request_id="r1",
@@ -407,6 +408,79 @@ async def test_a_refused_step_does_not_extend_the_budget(
 
     # Assert
     assert result.outcome is Outcome.MAX_ROUNDS
+
+
+OPEN_SPOTIFY = tool_turn(("computer__open_app", {"name": "Spotify"}))
+
+
+async def test_a_plainly_done_task_is_shown_but_not_spoken(
+    settings: Settings, tmp_path: Path
+) -> None:
+    # Arrange
+    turns = [OPEN_SPOTIFY, text_turn("[quiet] Opened Spotify.")]
+
+    # Act
+    _, result, _ = await run(settings, tmp_path, turns, can_control=True, question="open spotify")
+
+    # Assert
+    assert (result.outcome, result.speak) == (Outcome.OK, False)
+    assert result.answer == "Opened Spotify."
+
+
+@pytest.mark.parametrize(
+    ("question", "turns", "helper"),
+    [
+        pytest.param(
+            "open spotify", [OPEN_SPOTIFY, text_turn("Opened Spotify.")], None, id="not-marked"
+        ),
+        pytest.param(
+            "open spotify",
+            [OPEN_SPOTIFY, text_turn("[quiet] Opened Spotify.")],
+            FakeHelper(refusal=NOT_RUNNING),
+            id="step-failed",
+        ),
+        pytest.param(
+            "send hi to Ariel",
+            [
+                tool_turn(("computer__confirm", {"action": "Send 'hi' to Ariel"})),
+                tool_turn(("computer__press_key", {"key": "return"})),
+                text_turn("[quiet] Sent."),
+            ],
+            None,
+            id="needed-a-yes",
+        ),
+        pytest.param(
+            "open spotify and tell me what is playing",
+            [OPEN_SPOTIFY, text_turn("[quiet] Lofi Girl radio.")],
+            None,
+            id="asked-to-hear",
+        ),
+        pytest.param(
+            "open my playlist",
+            [OPEN_SPOTIFY, text_turn("[quiet] Which playlist, Focus or Run?")],
+            None,
+            id="asks-back",
+        ),
+        pytest.param(
+            "what time is it", [text_turn("[quiet] 9 pm.")], None, id="no-step-on-the-mac"
+        ),
+    ],
+)
+async def test_replies_that_need_hearing_are_spoken(
+    settings: Settings,
+    tmp_path: Path,
+    question: str,
+    turns: list[ModelTurn],
+    helper: FakeHelper | None,
+) -> None:
+    # Act
+    _, result, _ = await run(
+        settings, tmp_path, turns, can_control=True, helper=helper, question=question
+    )
+
+    # Assert
+    assert result.speak
+    assert "[quiet]" not in result.answer
 
 
 @pytest.mark.parametrize(

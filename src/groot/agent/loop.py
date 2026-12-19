@@ -1,11 +1,12 @@
 """The agent loop. Provider-neutral and MCP-only: it knows tools solely through the hub."""
 
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 
-from groot.agent.prompt import build_system_prompt, build_user_turn
+from groot.agent.prompt import QUIET_MARK, build_system_prompt, build_user_turn
 from groot.domain.permissions import Decision, PermissionLevel, RunState, decide
 from groot.domain.screen import ScreenCapture
 from groot.errors import ToolError
@@ -42,6 +43,10 @@ class AgentRun:
     # Whether a step ran on the user's Mac (local_control): the run then gets
     # the larger round budget a task needs.
     controlled: bool = False
+    # A tool failed or asked the user for a yes: the reply is then always spoken.
+    must_speak: bool = False
+    # Whether a voice client reads the answer aloud (see `_keep_quiet`).
+    speak: bool = True
 
 
 @dataclass
@@ -63,6 +68,12 @@ _FALLBACK_ANSWERS = {
     Outcome.TRUNCATED: "My answer ran too long and was cut off. Try a narrower question.",
     Outcome.MAX_ROUNDS: "I couldn't finish looking that up. Try a narrower question.",
 }
+
+_QUIET = re.compile(re.escape(QUIET_MARK) + r"\s*", re.IGNORECASE)
+# Words that ask Groot to say something back: such a reply is always spoken.
+_ASKS_TO_HEAR = re.compile(
+    r"\b(tell|say|speak|read|aloud|out loud|let me know|announce|confirm)\b", re.IGNORECASE
+)
 
 
 class AgentLoop:
@@ -147,16 +158,17 @@ class AgentLoop:
                     )
                     for call in turn.tool_calls
                 ]
+                run.must_speak = run.must_speak or any(o.is_error for o in outcomes)
                 session.add_tool_outcomes(outcomes)
                 continue
 
             if turn.stop is StopReason.REFUSAL:
-                return self._finish(run, Outcome.REFUSED, turn.text)
+                return self._finish(run, Outcome.REFUSED, turn.text, question)
             if turn.stop is StopReason.MAX_TOKENS:
-                return self._finish(run, Outcome.TRUNCATED, turn.text)
-            return self._finish(run, Outcome.OK, turn.text)
+                return self._finish(run, Outcome.TRUNCATED, turn.text, question)
+            return self._finish(run, Outcome.OK, turn.text, question)
 
-        return self._finish(run, Outcome.MAX_ROUNDS, "")
+        return self._finish(run, Outcome.MAX_ROUNDS, "", question)
 
     async def _execute(
         self,
@@ -173,6 +185,8 @@ class AgentLoop:
         tool = self._hub.get(call.name)
         if tool is None:
             return ToolOutcome(call.id, f"Unknown tool {call.name!r}.", is_error=True)
+        if tool.tool_name in tool.server.approval_tools:
+            run.must_speak = True
         filling = tool.permission is PermissionLevel.LOCAL_INPUT
         if filling and not can_fill:
             return ToolOutcome(
@@ -245,7 +259,28 @@ class AgentLoop:
         return ToolOutcome(call.id, result.content, is_error=result.is_error, image=result.image)
 
     @staticmethod
-    def _finish(run: AgentRun, outcome: Outcome, text: str) -> AgentRun:
+    def _finish(run: AgentRun, outcome: Outcome, text: str, question: str) -> AgentRun:
+        marked = _QUIET.match(text.lstrip()) is not None
         run.outcome = outcome
-        run.answer = text or _FALLBACK_ANSWERS.get(outcome, "")
+        run.answer = _QUIET.sub("", text).strip() or _FALLBACK_ANSWERS.get(outcome, "")
+        run.speak = not (marked and _keep_quiet(run, question))
         return run
+
+
+def _keep_quiet(run: AgentRun, question: str) -> bool:
+    """Whether a reply the model marked quiet may really stay unspoken.
+
+    Only a finished task on the Mac whose steps all worked, with nothing
+    waiting for the user, nothing typed, no question back and no request to
+    hear something: the screen already shows the result.
+    """
+    return (
+        run.outcome is Outcome.OK
+        and run.controlled
+        and not run.must_speak
+        and not run.proposals
+        and not run.fills
+        and bool(run.answer)
+        and not run.answer.endswith("?")
+        and _ASKS_TO_HEAR.search(question) is None
+    )

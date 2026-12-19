@@ -1,0 +1,36 @@
+# Ready-made MCP servers for Settings → MCP Servers → Add. Adding one here is
+# all it takes: no code. Each preset fills in the form; you add your tokens.
+#
+# A preset names exactly one of:
+#   command = "x", args = [...]   a server run on this machine (env: its settings)
+#   url = "https://..."           a server on the web (headers: sent with each request)
+# env / headers list the names to fill in; hints show an example for each.
+# Every tool starts as "ask me first"; mark the read-only ones after Test.
+#
+# These run third-party code with your tokens. Read the project (docs) first.
+
+[presets.jira]
+title = "Jira and Confluence"
+about = "Atlassian Cloud through the open-source mcp-atlassian server. Needs uv."
+docs = "https://github.com/sooperset/mcp-atlassian"
+command = "uvx"
+args = ["mcp-atlassian"]
+env = ["JIRA_URL", "JIRA_USERNAME", "JIRA_API_TOKEN"]
+hints = { JIRA_URL = "https://your-site.atlassian.net", JIRA_USERNAME = "you@company.com", JIRA_API_TOKEN = "from id.atlassian.com → Security → API tokens" }
+
+[presets.slack]
+title = "Slack"
+about = "Slack through the open-source slack-mcp-server, with your user token. Needs Node."
+docs = "https://github.com/korotovsky/slack-mcp-server"
+command = "npx"
+args = ["-y", "slack-mcp-server@latest", "--transport", "stdio"]
+env = ["SLACK_MCP_XOXP_TOKEN"]
+hints = { SLACK_MCP_XOXP_TOKEN = "xoxp-… user token from your Slack app" }
+
+[presets.github]
+title = "GitHub"
+about = "GitHub's own hosted MCP server, with a personal access token."
+docs = "https://github.com/github/github-mcp-server"
+url = "https://api.githubcopilot.com/mcp/"
+headers = ["Authorization"]
+hints = { Authorization = "Bearer github_pat_…" }

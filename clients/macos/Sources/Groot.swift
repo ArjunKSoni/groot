@@ -101,10 +101,20 @@ struct Reply: Decodable {
     let answer: String
     let proposals: [Proposal]
     let clientActions: [ClientAction]
+    /// False when a task on this Mac plainly worked: shown, not read aloud.
+    let speak: Bool
 
     enum CodingKeys: String, CodingKey {
-        case answer, proposals
+        case answer, proposals, speak
         case clientActions = "client_actions"
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        answer = try values.decode(String.self, forKey: .answer)
+        proposals = try values.decode([Proposal].self, forKey: .proposals)
+        clientActions = try values.decode([ClientAction].self, forKey: .clientActions)
+        speak = try values.decodeIfPresent(Bool.self, forKey: .speak) ?? true
     }
 
     var fill: String? { clientActions.first { $0.kind == "fill" }?.text }

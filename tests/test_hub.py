@@ -9,7 +9,8 @@ from groot.config import REPO_ROOT
 from groot.domain.permissions import PermissionLevel
 from groot.servers.rules.server import build_server
 from groot.servers.rules.sources import FixtureCalendarSource
-from groot.tools.hub import CallResult, ToolHub, client_target
+from groot.tools.connect import client_target
+from groot.tools.hub import CallResult, ToolHub
 from groot.tools.registry import ServerSpec, load_servers
 from tests.conftest import FIXTURE, IST
 

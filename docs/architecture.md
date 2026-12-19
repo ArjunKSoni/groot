@@ -16,7 +16,7 @@ those.
                                       │      │                          │ MCP (stdio)
                          llm/anthropic.py  llm/openai.py                ├──▶ servers/rules/   ← your rulebook
                                                                         │       │
-                                                                        │       ▼  integrations/google/ ──MCP──▶ Google Calendar, Gmail
+                                                                        │       ▼  integrations/google/ ──MCP──▶ google_calendar, gmail (registry, behind rules)
                                                                         ├──▶ servers/memory/  → profile.md
                                                                         ├──▶ servers/reminders/ → reminders.db
                                                                         ├──▶ servers/todos/  → todos.db
@@ -32,13 +32,13 @@ those.
 | `domain/` | Shared concepts: `CalendarEvent`, `MailMessage`, verdicts, permission levels and the policy, text hygiene | config, errors |
 | `llm/` | The neutral model interface, the Anthropic, ChatGPT-plan, OpenAI and OpenAI-compatible (OCP) adapters, the ChatGPT sign-in, the registry | config, errors, domain |
 | `notify/` | The one outbound path (a macOS banner, or one fixed Telegram or Discord chat), used only by jobs | config, errors, domain |
-| `tools/` | The server registry (`servers.toml`) and the MCP hub | domain, llm |
+| `tools/` | The server registry (Groot's own `config/servers.toml` and yours in `~/.groot/servers.toml`), managing it (`manage.py`, for `groot mcp` and Settings), the one MCP connection (`connect.py`) and the hub | config, domain, llm |
 | `storage/` | SQLite schema and repositories: request log, pending actions, the write log, alerts, briefings | domain, llm |
 | `memory/` | Reading `profile.md` | config |
 | `agent/` | The loop, prompts, mail triage | domain, llm, tools, storage |
 | `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, evals | agent and everything below it |
-| `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP | domain, errors |
-| `servers/` | First-party MCP servers (`rules`, `memory`, `reminders`, `todos`, `desk`), each runnable as `python -m` | domain, integrations |
+| `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP | domain, errors, tools.connect |
+| `servers/` | First-party MCP servers (`rules`, `memory`, `reminders`, `todos`, `desk`), each runnable as `python -m` | domain, integrations, tools.registry |
 | `voice/` | Shared microphone, wake detection, endpointing, transcription, speech engines and client commands | client, config, errors |
 | `client.py` | Authenticated service requests for CLI and voice | api.auth, config, domain, errors |
 | `settings_catalog.py`, `envfile.py` | Settings schema and validated atomic edits for CLI and Mac | config, registries, errors |
@@ -182,9 +182,10 @@ Never edit one that has shipped.
 | Read-only Google scopes; `calendar.events` only with holds on | `integrations/google/oauth.py` (`required_scopes`) |
 | Holds touch only events Groot created | `integrations/google/calendar.py` (`HOLD_MARKER` checked before delete) |
 | Google token held only by the rules server | the rules server runs as a child process |
-| Child servers get only `GROOT_*` env vars | `tools/hub.py` (`client_target`) |
+| Groot's own child servers get only `GROOT_*` env vars; servers you add get only their own env, a time limit, and are skipped if they fail | `tools/hub.py` (`client_target`, `_connect_added`) |
+| Servers you add: only read, reversible or irreversible levels; unmarked tools ask first; always untrusted; secrets never listed | `tools/registry.py` (`_check_added`), `tools/manage.py` (`listing`) |
 | The ChatGPT plan's tokens are read by the model adapter alone, never from the environment | `llm/chatgpt_auth.py` (`ChatGPTTokens`), owner-only `chatgpt-auth.json` |
-| No outbound tool for the model; briefings written without tools | `core/jobs/briefing.py`, `notify/` |
+| No first-party outbound tool; tools from servers you add run unasked only if you marked them read; briefings written without tools | `core/jobs/briefing.py`, `notify/`, `tools/registry.py` |
 | No questions, answers or bodies in logs; mail-derived rows purged | `storage/database.py`, `core/jobs/purge.py` |
 | History keeps kinds and ids, never text, so forgetting really forgets | `storage/writes.py` (`ref_of`), `core/history.py` |
 

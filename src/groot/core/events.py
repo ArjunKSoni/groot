@@ -72,3 +72,7 @@ class EventResult(BaseModel):
     outcome: str
     proposals: list[Proposal] = []
     client_actions: list[ClientAction] = []
+    # Whether a voice client reads the answer aloud. False only when a task on
+    # the Mac plainly worked and the screen already shows it; the answer is
+    # still returned for the client to show.
+    speak: bool = True

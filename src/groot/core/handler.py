@@ -111,6 +111,7 @@ class EventHandler:
             outcome=run.outcome,
             proposals=[Proposal.of(a) for a in run.proposals],
             client_actions=[ClientAction(kind="fill", text=text) for text in run.fills],
+            speak=run.speak,
         )
 
     async def _on_timer(self, event: TimerEvent) -> EventResult:

@@ -14,6 +14,13 @@ it opens an app or a web address, clicks, drags, types, presses keys and scrolls
 looking at the screen after every step. When it's done it says what it did in
 one line ("Playing it in Chrome").
 
+When a spoken task plainly worked and the screen already shows it (music
+playing, an app open, full screen toggled), that line appears in the panel
+and is not read aloud. Groot still speaks when you asked to be told something,
+when the answer holds anything not on screen, when a step failed, was refused
+or needed your yes, when the result is partial or unsure, when it asks you
+something, and when a write waits for your OK.
+
 ## Setting it up
 
 1. Build and start the helper (`clients/macos/build.sh`, then open
