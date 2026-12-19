@@ -1,6 +1,6 @@
 import pytest
 
-from groot.voice.speaker import speakable
+from groot.voice.text import speakable
 
 
 @pytest.mark.parametrize(

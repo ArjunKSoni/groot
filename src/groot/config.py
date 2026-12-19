@@ -1,13 +1,16 @@
 """Settings, read from GROOT_* environment variables and the repo's .env file."""
 
+import sys
+from collections.abc import Callable
 from datetime import time
 from functools import cached_property
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, SecretStr, field_validator
+from pydantic.config import JsonDict
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -17,6 +20,37 @@ LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
 
 
+Scope = Literal["service", "client", "both"]
+
+
+def setting(
+    default: Any = ...,
+    *,
+    group: str,
+    help: str,
+    scope: Scope = "service",
+    default_factory: Callable[[], Any] | None = None,
+    **constraints: Any,
+) -> Any:
+    """A setting with what `groot settings` and the helper's Settings window show:
+    its group, one line of help, and who reads it (the service, the clients on
+    this machine, or both), so a change restarts the right program."""
+    extra: JsonDict = {"group": group, "scope": scope}
+    if default_factory is not None:
+        return Field(
+            default_factory=default_factory,
+            description=help,
+            json_schema_extra=extra,
+            **constraints,
+        )
+    return Field(default, description=help, json_schema_extra=extra, **constraints)
+
+
+def _on_mac(mac: str, other: str) -> Callable[[], str]:
+    """A default that differs on a Mac: Apple's engines there, open ones elsewhere."""
+    return lambda: mac if sys.platform == "darwin" else other
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="GROOT_",
@@ -24,76 +58,263 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    timezone: str
+    timezone: str = setting(
+        group="General",
+        help="Your IANA time zone, e.g. Asia/Kolkata. Dates like 'Thursday' are read in it.",
+        scope="both",
+    )
 
-    host: str = "127.0.0.1"
-    port: int = 8765
+    host: str = setting(
+        "127.0.0.1", group="Service", help="Loopback address the service binds to.", scope="both"
+    )
+    port: int = setting(
+        8765, group="Service", help="Port the service listens on.", scope="both", ge=1, le=65535
+    )
     # Client side only: where `groot ask` and the other client commands send
     # requests. Empty means this machine. Set it on the laptop once the service
     # runs on the always-on box, to its `tailscale serve` HTTPS address.
-    service_url: str = ""
+    service_url: str = setting(
+        "",
+        group="Service",
+        help="The service on another machine (its https address). Empty: this one.",
+        scope="client",
+    )
 
-    llm_provider: str = "anthropic"
-    anthropic_model: str = "claude-opus-5-5"
-    openai_model: str = ""  # set to use or compare OpenAI models
-    # OpenAI models on your ChatGPT plan, no API key: `groot chatgpt-login` once.
-    chatgpt_model: str = "gpt-6.2-sol"
+    llm_provider: str = setting(
+        "anthropic", group="Model", help="Which model provider answers questions."
+    )
+    anthropic_model: str = setting("claude-opus-5-5", group="Model", help="Anthropic model.")
+    openai_model: str = setting(
+        "", group="Model", help="OpenAI model, to use or compare OpenAI models."
+    )
+    chatgpt_model: str = setting(
+        "gpt-6.2-sol", group="Model", help="Model for your ChatGPT plan after groot chatgpt-login."
+    )
     # Any OpenAI-compatible Chat Completions server, such as OCP on your Claude
     # subscription (docs/ocp.md). Plain http only to this machine.
-    compat_base_url: str = "http://127.0.0.1:3456/v1"
-    compat_model: str = "claude-opus-5-5"
-    compat_api_key: SecretStr = SecretStr("")
+    compat_base_url: str = setting(
+        "http://127.0.0.1:3456/v1",
+        group="Model",
+        help="OpenAI-compatible server (OCP): https, or http to this machine.",
+        scope="both",
+    )
+    compat_model: str = setting(
+        "claude-opus-5-5", group="Model", help="Model name on the compatible server."
+    )
+    compat_api_key: SecretStr = setting(
+        SecretStr(""), group="Model", help="Key for the compatible server, if it needs one."
+    )
     # The longest request body the server takes, in characters. OCP refuses
     # anything over its CLAUDE_MAX_BODY_SIZE (5,242,880 by default) with a 413;
     # Groot clears old screenshots and tool results to stay under this.
-    compat_max_request_chars: int = Field(default=5_000_000, ge=100_000)
-    effort: Effort = "medium"
-    max_tool_rounds: int = 8
+    compat_max_request_chars: int = setting(
+        5_000_000,
+        group="Model",
+        help="Longest request the compatible server takes, in characters.",
+        ge=100_000,
+    )
+    effort: Effort = setting("medium", group="Model", help="How hard the model thinks.")
+    max_tool_rounds: int = setting(
+        8, group="Model", help="Tool calls a question may take before Groot gives up."
+    )
     # Rounds a task on the Mac may take (one step each), once it has started.
-    control_max_steps: int = Field(default=40, ge=1)
+    control_max_steps: int = setting(
+        40, group="Model", help="Steps a task on the Mac may take.", ge=1
+    )
     # A question within this many minutes of the last answer follows up on it.
     # 0 makes every question start fresh.
-    conversation_minutes: int = Field(default=5, ge=0)
+    conversation_minutes: int = setting(
+        5,
+        group="General",
+        help="A question this many minutes after an answer follows up on it. 0: never.",
+        ge=0,
+    )
 
-    data_dir: Path = Path.home() / ".groot"
-    servers_file: Path = REPO_ROOT / "config" / "servers.toml"
+    data_dir: Path = setting(
+        Path.home() / ".groot",
+        group="Advanced",
+        help="Groot's data: token, profile, rulebook, databases, logs, voice models.",
+        scope="both",
+    )
+    servers_file: Path = setting(
+        REPO_ROOT / "config" / "servers.toml", group="Advanced", help="The tool server registry."
+    )
 
     # "fixture" serves config/fixtures/*.json so everything runs before Google is set up.
-    google_source: Literal["google", "fixture"] = "fixture"
-    fixtures_dir: Path = REPO_ROOT / "config" / "fixtures"
-    mail_enabled: bool = True
+    google_source: Literal["google", "fixture"] = setting(
+        "fixture",
+        group="Google",
+        help="'fixture' answers from sample data; 'google' after `groot google-login`.",
+    )
+    fixtures_dir: Path = setting(
+        REPO_ROOT / "config" / "fixtures", group="Advanced", help="Sample calendar and mail."
+    )
+    mail_enabled: bool = setting(True, group="Google", help="Read Gmail through your rulebook.")
 
     # Holds on the assistant's own calendar. Needs the calendar.events
     # scope, so turning it on means signing in again.
-    holds_enabled: bool = False
-    holds_calendar_id: str = "primary"
-    action_ttl_minutes: int = 30
+    holds_enabled: bool = setting(
+        False, group="Holds", help="Propose holds on the assistant's calendar (sign in again)."
+    )
+    holds_calendar_id: str = setting("primary", group="Holds", help="Calendar holds go on.")
+    action_ttl_minutes: int = setting(
+        30, group="Holds", help="Minutes a proposed write waits for your OK."
+    )
 
     # Timers, briefings and alerts. Turn on for the always-on box.
-    scheduler_enabled: bool = False
-    briefing_time: str = "07:30"  # local HH:MM; empty disables the briefing
-    alert_interval_minutes: int = 10  # 0 disables mail alerts
-    retention_days: int = 30  # mail-derived rows are deleted after this
+    scheduler_enabled: bool = setting(
+        False, group="Schedule", help="Run briefings, alerts, reminders and the purge."
+    )
+    briefing_time: str = setting(
+        "07:30", group="Schedule", help="Morning briefing, local HH:MM. Empty: no briefing."
+    )
+    alert_interval_minutes: int = setting(
+        10, group="Schedule", help="Minutes between mail alert checks. 0: no alerts."
+    )
+    retention_days: int = setting(30, group="Schedule", help="Days mail-derived records are kept.")
     # With the macos channel, a due reminder also chimes and is read aloud.
-    reminders_aloud: bool = True
+    reminders_aloud: bool = setting(
+        True, group="Notifications", help="With the macos channel, read due reminders aloud."
+    )
 
-    # Voice: hold ⌥/ in the Groot helper (clients/macos), speak,
-    # let go. Recognition is Apple's, on this Mac; answers use the built-in `say`.
-    voice_locale: str = "en-IN"  # "hi-IN" for Hindi
-    voice_tts_voice: str = ""  # a `say -v` voice, e.g. "Rishi" or "Lekha"; empty: system voice
+    # Voice: the runtime (`groot voice`) every client uses: the Mac helper and
+    # the Raspberry Pi. Each engine is chosen here; any engine that runs on a
+    # machine can be used there (docs/voice.md).
+    voice_locale: str = setting(
+        "en-IN",
+        group="Voice",
+        help="The language you speak: en-IN, en-US, hi-IN...",
+        scope="client",
+    )
+    voice_stt: str = setting(
+        group="Voice",
+        help="Speech to text: apple (Mac), whisper or vosk.",
+        scope="client",
+        default_factory=_on_mac("apple", "whisper"),
+    )
+    voice_tts: str = setting(
+        group="Voice",
+        help="Text to speech: say (Mac), piper or espeak.",
+        scope="both",
+        default_factory=_on_mac("say", "piper"),
+    )
+    voice_tts_voice: str = setting(
+        "",
+        group="Voice",
+        help="The voice: a `say -v` name, a Piper voice (en_US-lessac-medium) or an espeak "
+        "voice. Empty: the default for your language.",
+        scope="both",
+    )
+    voice_wake: str = setting(
+        group="Voice",
+        help="How 'Hey Groot' is heard: phrase (the transcriber) or vosk (a light listener).",
+        scope="client",
+        default_factory=_on_mac("phrase", "vosk"),
+    )
+    voice_wake_phrases: str = setting(
+        "hey groot",
+        group="Voice",
+        help="What wakes Groot while armed, comma separated.",
+        scope="client",
+    )
+    voice_sleep_phrases: str = setting(
+        "that's all, thanks groot, thank you groot, go to sleep",
+        group="Voice",
+        help="What puts Groot back to sleep, comma separated.",
+        scope="client",
+    )
+    voice_awake_seconds: int = setting(
+        20,
+        group="Voice",
+        help="Seconds of silence before an awake Groot sleeps again.",
+        scope="client",
+        ge=5,
+        le=300,
+    )
+    voice_pause_seconds: float = setting(
+        1.2,
+        group="Voice",
+        help="A pause this long ends what you are saying.",
+        scope="client",
+        ge=0.5,
+        le=5,
+    )
+    voice_arm_at_start: bool = setting(
+        False,
+        group="Voice",
+        help="Listen for 'Hey Groot' as soon as the voice runtime starts (the Pi).",
+        scope="client",
+    )
+    voice_chimes: Literal["system", "tones", "off"] = setting(
+        group="Voice",
+        help="Listening sounds: system (macOS sounds), tones, or off.",
+        scope="client",
+        default_factory=_on_mac("system", "tones"),
+    )
+    voice_whisper_model: str = setting(
+        "base",
+        group="Voice",
+        help="Whisper model: tiny, base, small... (.en models are English only).",
+        scope="client",
+    )
+    voice_vosk_model: str = setting(
+        "",
+        group="Voice",
+        help="Vosk model folder name in the models directory. Empty: the small one for your "
+        "language.",
+        scope="client",
+    )
+    voice_input_device: str = setting(
+        "",
+        group="Voice",
+        help="Microphone, by name or number (`groot voice-devices`). Empty: the default.",
+        scope="client",
+    )
+    voice_output_device: str = setting(
+        "",
+        group="Voice",
+        help="Speaker, by name or number (`groot voice-devices`). Empty: the default.",
+        scope="both",
+    )
 
     # Where briefings and alerts go: one chat you own (docs/always-on.md).
-    notify_channel: Literal["none", "macos", "telegram", "discord"] = "none"
-    telegram_bot_token: SecretStr = SecretStr("")
-    telegram_chat_id: str = ""
-    discord_webhook_url: SecretStr = SecretStr("")
+    notify_channel: Literal["none", "macos", "telegram", "discord"] = setting(
+        "none", group="Notifications", help="Where briefings and alerts go."
+    )
+    telegram_bot_token: SecretStr = setting(
+        SecretStr(""), group="Notifications", help="Telegram bot token."
+    )
+    telegram_chat_id: str = setting("", group="Notifications", help="Your Telegram chat id.")
+    discord_webhook_url: SecretStr = setting(
+        SecretStr(""), group="Notifications", help="Discord webhook URL."
+    )
 
     # The calendar to read: your own address once it is shared with the
     # assistant's account, or "primary" for the assistant account's own.
-    google_calendar_id: str = "primary"
-    google_client_id: str = ""
-    google_client_secret: SecretStr = SecretStr("")
-    google_redirect_port: int = 8766
+    google_calendar_id: str = setting(
+        "primary", group="Google", help="The calendar to read: usually your own address."
+    )
+    google_client_id: str = setting("", group="Google", help="Google sign-in app client id.")
+    google_client_secret: SecretStr = setting(
+        SecretStr(""), group="Google", help="Google sign-in app client secret."
+    )
+    google_redirect_port: int = setting(
+        8766, group="Google", help="Local port for the Google sign-in redirect.", scope="client"
+    )
+
+    @field_validator("voice_vosk_model", "voice_tts_voice")
+    @classmethod
+    def _model_name(cls, value: str) -> str:
+        if value in {".", ".."} or "/" in value or "\\" in value:
+            raise ValueError("provide a voice or model name without a directory")
+        return value
+
+    @field_validator("voice_wake_phrases")
+    @classmethod
+    def _has_wake_phrase(cls, value: str) -> str:
+        if not any(char.isalnum() for char in value):
+            raise ValueError("provide at least one wake phrase")
+        return value
 
     @field_validator("timezone")
     @classmethod
@@ -184,5 +405,16 @@ class Settings(BaseSettings):
         return self.data_dir / "helper.json"
 
     @property
+    def voice_models_dir(self) -> Path:
+        """Downloaded speech models (`groot voice-setup`)."""
+        return self.data_dir / "models"
+
+    @property
+    def voice_socket_path(self) -> Path:
+        """Where the voice runtime takes commands from `groot voice-ctl`."""
+        return self.data_dir / "voice.sock"
+
+    @property
     def base_url(self) -> str:
-        return self.service_url or f"http://{self.host}:{self.port}"
+        host = "[::1]" if self.host == "::1" else self.host
+        return self.service_url or f"http://{host}:{self.port}"

@@ -1,0 +1,516 @@
+"""The voice runtime (`groot voice`): one microphone-to-speaker loop for every client.
+
+It holds no client's logic. A client sends commands (hold to talk, arm, stop)
+and gets events back (state, loudness, what was heard, the reply); the engines
+are whatever the settings name. The Mac helper drives it over stdin and
+stdout; on a Raspberry Pi it runs on its own and `groot voice-ctl` drives it.
+
+- **Hold:** `hold_start` opens the microphone; `hold_end` closes it and asks.
+- **Armed:** `arm` listens for the wake phrase and drops everything else on the
+  device. The wake phrase wakes it: it asks each thing said once you pause,
+  and stays awake for follow-ups until `voice_awake_seconds` pass in silence
+  or a sleep phrase is said; then it waits for the wake phrase again. Every
+  question while armed is one conversation; `disarm` closes the microphone.
+- The microphone is closed while Groot answers, so it never hears itself.
+"""
+
+import contextlib
+import threading
+from collections import deque
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from groot import client
+from groot.config import Settings
+from groot.errors import GrootError, VoiceError
+from groot.voice.audio import FRAME_SECONDS, AudioInput, FrameSource, loudness
+from groot.voice.base import Synthesizer, Transcriber, WakeDetector
+from groot.voice.chimes import Chimes, Cue
+from groot.voice.endpoint import Endpointer
+from groot.voice.phrases import after_wake, is_only, phrases
+
+# Audio kept from before the wake phrase was noticed, so "Hey Groot, what's on
+# tomorrow?" said in one breath keeps its question.
+PREROLL_SECONDS = 1.5
+READ_TIMEOUT = 0.2
+JOIN_SECONDS = 5.0
+
+Emit = Callable[[dict[str, Any]], None]
+
+
+class Service(Protocol):
+    """What the runtime needs from Groot: asking, and starting a conversation afresh."""
+
+    def ask(self, event: dict[str, object]) -> dict[str, Any]: ...
+
+    def reset(self) -> None: ...
+
+
+class HttpService:
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+
+    def ask(self, event: dict[str, object]) -> dict[str, Any]:
+        return client.ask(self._settings, event)
+
+    def reset(self) -> None:
+        client.request(self._settings, "POST", "/conversation/reset", timeout=3)
+
+
+@dataclass
+class Engines:
+    transcriber: Transcriber
+    synthesizer: Synthesizer
+    wake: WakeDetector
+    microphone: AudioInput
+    chimes: Chimes
+
+    def prepare(self) -> None:
+        self.transcriber.prepare()
+        self.synthesizer.prepare()
+        self.wake.prepare()
+
+
+@dataclass(frozen=True)
+class ClientAbilities:
+    """What the client driving the runtime can do with an answer."""
+
+    name: str = "voice"
+    can_fill: bool = False
+    can_control: bool = False
+
+
+class _Stopped(VoiceError):
+    """The current activity was ended: disarmed, or replaced by a new question."""
+
+
+class VoiceRuntime:
+    def __init__(
+        self,
+        settings: Settings,
+        engines: Engines,
+        service: Service,
+        emit: Emit,
+        abilities: ClientAbilities = ClientAbilities(),
+    ) -> None:
+        self._settings = settings
+        self._engines = engines
+        self._service = service
+        self._emit = emit
+        self._abilities = abilities
+        self._wake_phrases = phrases(settings.voice_wake_phrases)
+        self._sleep_phrases = phrases(settings.voice_sleep_phrases)
+        self._lock = threading.Lock()
+        self._activity: threading.Thread | None = None
+        self._cancel = threading.Event()
+        self._stop_answer = threading.Event()
+        self._hold_end = threading.Event()
+        self._hold_cancelled = False
+        self._hold_screen: str | None = None
+        self._hear_stop = threading.Event()
+        self._speech = threading.Lock()
+        self._paused = False
+        self._needs_reset = False
+        self._turn = 0
+        self._accepted = threading.Event()
+        self._can_fill = False
+        self.armed = False
+        self.state = "idle"
+
+    def ready(self) -> None:
+        """Only start listening once we own the control socket."""
+        self._emit({"event": "ready", "armed": False})
+        if self._settings.voice_arm_at_start:
+            self.handle({"command": "arm"})
+
+    def handle(self, command: dict[str, Any]) -> dict[str, Any]:
+        """The socket and stdin can issue commands concurrently."""
+        with self._lock:
+            self._command(command)
+            return {"state": self.state, "armed": self.armed}
+
+    def _command(self, command: dict[str, Any]) -> None:
+        match command.get("command"):
+            case "hold_start":
+                if not self.armed:
+                    self._start(self._hold, armed=False)
+            case "hold_end":
+                screen = command.get("screen")
+                if screen:
+                    path = Path(str(screen))
+                    if (
+                        path.parent.resolve() != (self._settings.data_dir / "tmp").resolve()
+                        or not path.match("screen-*.json")
+                        or path.is_symlink()
+                    ):
+                        self._hold_cancelled = True
+                        self._hold_end.set()
+                        raise VoiceError("invalid helper capture path")
+                    self._hold_screen = str(path)
+                    if self.armed or not self._activity or not self._activity.is_alive():
+                        _discard(self._hold_screen)
+                self._hold_end.set()
+            case "hold_cancel":
+                self._hold_cancelled = True
+                self._hold_end.set()
+            case "arm" | "disarm" | "toggle" as action:
+                arm = not self.armed if action == "toggle" else action == "arm"
+                if arm and self._paused:
+                    raise VoiceError("wait for the typed request to finish before arming")
+                if arm and not self.armed:
+                    self._start(self._armed, armed=True)
+                elif not arm and self.armed:
+                    self._end_activity()
+                    self._engines.chimes.play(Cue.DISARMED)
+                    self._set("idle")
+                    self._reset()
+            case "pause":
+                # A typed Mac request temporarily owns the control endpoint.
+                armed = self.armed
+                self._end_activity()
+                self.armed = armed
+                self._paused = True
+                self._set("paused")
+            case "resume":
+                if self._paused and self.armed:
+                    self._start(self._listen_armed, armed=True)
+                else:
+                    self._set("idle")
+                self._paused = False
+            case "stop":
+                self._stop_answer.set()
+                self._hear_stop.set()
+                self._engines.synthesizer.stop()
+            case "proceed":
+                # Only the helper can acknowledge the focused field and open
+                # its guarded control endpoint for this particular question.
+                if command.get("turn") == self._turn:
+                    self._can_fill = command.get("can_fill") is True
+                    self._accepted.set()
+            case "say":
+                self._background(self._say, str(command.get("text", "")), command.get("id"))
+            case "hear_one":
+                self._hear_stop.set()
+                self._hear_stop = threading.Event()
+                self._background(self._hear_one, self._hear_stop, command.get("id"))
+            case "hear_stop":
+                self._hear_stop.set()
+            case "status":
+                pass
+            case _:
+                raise VoiceError("unknown voice command")
+
+    def close(self) -> None:
+        with self._lock:
+            self._end_activity()
+
+    def _start(self, activity: Callable[[], None], *, armed: bool) -> None:
+        self._end_activity()
+        self._cancel.clear()
+        self._stop_answer.clear()
+        self._hold_end.clear()
+        self._hold_cancelled = False
+        self._hold_screen = None
+        self.armed = armed
+        self._activity = threading.Thread(target=self._run, args=(activity,), daemon=True)
+        self.state = "armed" if armed else "listening"
+        self._activity.start()
+
+    def _end_activity(self) -> None:
+        self._cancel.set()
+        self._stop_answer.set()
+        self._hold_end.set()
+        self._hear_stop.set()
+        self._engines.synthesizer.stop()
+        self.armed = False
+        if self._activity is not None:
+            self._activity.join(JOIN_SECONDS)
+            if self._activity.is_alive():
+                raise VoiceError("the previous voice request is still stopping")
+        self._activity = None
+        _discard(self._hold_screen)
+        self._hold_screen = None
+
+    def _run(self, activity: Callable[[], None]) -> None:
+        try:
+            activity()
+        except _Stopped:
+            pass
+        except GrootError as exc:
+            self.armed = False
+            if not self._cancel.is_set():
+                self._fail(str(exc))
+        finally:
+            _discard(self._hold_screen)
+
+    def _background(self, work: Callable[..., None], *args: object) -> None:
+        def run() -> None:
+            try:
+                work(*args)
+            except GrootError as exc:
+                self._emit({"event": "error", "message": str(exc)})
+
+        threading.Thread(target=run, daemon=True).start()
+
+    # Hold to talk
+
+    def _hold(self) -> None:
+        self._engines.chimes.play(Cue.LISTEN)
+        self._set("listening")
+        with self._microphone() as source:
+            stream = self._engines.transcriber.open()
+            try:
+                while not self._hold_end.is_set():
+                    frame = source.read(READ_TIMEOUT)
+                    if frame is not None:
+                        stream.feed(frame)
+                        self._emit({"event": "level", "level": loudness(frame)})
+            except BaseException:
+                stream.cancel()
+                raise
+        if self._cancel.is_set() or self._hold_cancelled:
+            stream.cancel()
+            self._set("idle")
+            return
+        self._thinking()
+        question = stream.finish()
+        self._check()
+        if not question:
+            self._speak("I didn't catch that.")
+        else:
+            self._answer(question, screen=self._hold_screen, in_session=False)
+        self._set("idle")
+
+    def _armed(self) -> None:
+        self._engines.chimes.play(Cue.ARMED)
+        self._reset()
+        self._listen_armed()
+
+    def _listen_armed(self) -> None:
+        while True:
+            self._check()
+            self._set("armed")
+            # Keep the same microphone open across wake-up so a question
+            # started in the same breath loses no frames.
+            with self._microphone() as source:
+                recent, said = self._wait_for_wake(source)
+                self._engines.chimes.play(Cue.LISTEN)
+                self._set("listening")
+                if said is None:
+                    said = self._hear(source, recent)
+            if said is not None:
+                self._awake(after_wake(said, self._wake_phrases))
+            self._engines.chimes.play(Cue.ASLEEP)
+
+    def _wait_for_wake(self, source: FrameSource) -> tuple[list[bytes], str | None]:
+        recent: deque[bytes] = deque(maxlen=round(PREROLL_SECONDS / FRAME_SECONDS))
+        wake = self._engines.wake.open()
+        try:
+            while True:
+                frame = self._read(source)
+                if frame is None:
+                    continue
+                recent.append(frame)
+                if wake.feed(frame):
+                    return list(recent), wake.utterance
+        finally:
+            wake.close()
+
+    def _awake(self, said: str | None) -> None:
+        while said is not None:
+            self._check()
+            if is_only(said, self._sleep_phrases):
+                return
+            if said:
+                self._thinking()
+                self._answer(said, screen=None, in_session=True)
+            self._check()
+            self._set("listening")
+            with self._microphone() as source:
+                said = self._hear(source, [])
+
+    # Listening
+
+    @contextlib.contextmanager
+    def _microphone(self) -> Iterator[FrameSource]:
+        with self._speech:
+            self._check()
+            source = self._engines.microphone.open()
+            try:
+                yield source
+            finally:
+                source.close()
+
+    def _read(self, source: FrameSource) -> bytes | None:
+        self._check()
+        return source.read(READ_TIMEOUT)
+
+    def _check(self) -> None:
+        if self._cancel.is_set():
+            raise _Stopped
+
+    def _hear(self, source: FrameSource, preroll: list[bytes]) -> str | None:
+        """One thing said, ended by a pause; None after the configured time without words."""
+        stream = self._engines.transcriber.open()
+        endpointer = Endpointer(self._settings.voice_pause_seconds)
+        at = 0.0
+        try:
+            for frame in preroll:
+                at += FRAME_SECONDS
+                if stream.feed(frame):
+                    endpointer.heard(at)
+            while True:
+                fresh = self._read(source)
+                if fresh is None:
+                    continue
+                at += FRAME_SECONDS
+                self._emit({"event": "level", "level": loudness(fresh)})
+                if stream.feed(fresh):
+                    endpointer.heard(at)
+                if endpointer.finished(at):
+                    return stream.finish()
+                if not endpointer.started and at >= self._settings.voice_awake_seconds:
+                    stream.cancel()
+                    return None
+        except BaseException:
+            stream.cancel()
+            raise
+
+    def _hear_one(self, stop: threading.Event, identifier: object) -> None:
+        """The helper may ask a spoken question while the main mic is closed."""
+        with self._speech:
+            if stop.is_set():
+                return
+            with contextlib.closing(self._engines.microphone.open()) as source:
+                stream = self._engines.transcriber.open()
+                endpointer = Endpointer(self._settings.voice_pause_seconds)
+                at = 0.0
+                try:
+                    while not stop.is_set():
+                        frame = source.read(READ_TIMEOUT)
+                        if frame is None:
+                            continue
+                        at += FRAME_SECONDS
+                        if stream.feed(frame):
+                            endpointer.heard(at)
+                        if endpointer.finished(at):
+                            text = stream.finish()
+                            if not stop.is_set():
+                                self._emit({"event": "heard_one", "text": text, "id": identifier})
+                            return
+                finally:
+                    if stop.is_set():
+                        stream.cancel()
+
+    def _thinking(self) -> None:
+        self._stop_answer.clear()
+        self._check()
+        self._engines.chimes.play(Cue.HEARD)
+        self._set("thinking")
+
+    def _answer(self, question: str, *, screen: str | None, in_session: bool) -> None:
+        self._check()
+        self._turn += 1
+        self._accepted.clear()
+        self._can_fill = self._abilities.can_fill
+        self._emit({"event": "heard", "text": question, "turn": self._turn})
+        if self._abilities.can_control or self._abilities.can_fill:
+            for _ in range(round(JOIN_SECONDS / READ_TIMEOUT)):
+                if self._accepted.wait(READ_TIMEOUT) or self._stop_answer.is_set():
+                    break
+            else:
+                raise VoiceError("the Mac helper did not acknowledge the question")
+        self._check()
+        if self._stop_answer.is_set():
+            self._set("stopped")
+            return
+        event: dict[str, object] = {
+            "text": question,
+            "client": self._abilities.name,
+            "can_fill": self._abilities.can_fill and self._can_fill,
+            "can_control": self._abilities.can_control,
+            "in_session": in_session,
+        }
+        if self._needs_reset:
+            event["new_conversation"] = True
+        if screen:
+            event["screen"] = client.take_screen(Path(screen))
+        try:
+            reply = self._until_stopped(lambda: self._service.ask(event))
+        except _Stopped:
+            raise
+        except GrootError as exc:
+            self._fail(f"Groot could not answer. {exc}")
+            return
+        if reply is None:
+            self._set("stopped")
+            return
+        self._needs_reset = False
+        self._emit({"event": "reply", "reply": reply})
+        self._set("speaking")
+        self._speak(client.spoken_reply(reply))
+
+    def _until_stopped(self, work: Callable[[], dict[str, Any]]) -> dict[str, Any] | None:
+        """Runs `work`, giving up on it (None) when the answer is stopped."""
+        done = threading.Event()
+        outcome: list[dict[str, Any]] = []
+        failure: list[GrootError] = []
+
+        def run() -> None:
+            try:
+                outcome.append(work())
+            except GrootError as exc:
+                failure.append(exc)
+            finally:
+                done.set()
+
+        threading.Thread(target=run, daemon=True).start()
+        while not done.wait(READ_TIMEOUT):
+            if self._stop_answer.is_set():
+                self._check()
+                return None
+        self._check()
+        if self._stop_answer.is_set():
+            return None
+        if failure:
+            raise failure[0]
+        return outcome[0]
+
+    # Speaking and feedback
+
+    def _speak(self, text: str) -> None:
+        with self._speech:
+            if not self._stop_answer.is_set():
+                self._engines.synthesizer.speak(text)
+
+    def _say(self, text: str, identifier: object) -> None:
+        with self._speech:
+            self._engines.synthesizer.speak(text)
+        self._emit({"event": "said", "id": identifier})
+
+    def _reset(self) -> None:
+        try:
+            self._service.reset()
+            self._needs_reset = False
+        except GrootError as exc:
+            self._needs_reset = True
+            self._emit({"event": "error", "message": f"Groot can't start a conversation. {exc}"})
+
+    def _set(self, state: str) -> None:
+        self.state = state
+        self._emit({"event": "state", "state": state, "armed": self.armed})
+
+    def _fail(self, message: str) -> None:
+        self._engines.chimes.play(Cue.ERROR)
+        self._set("error")
+        self._emit({"event": "error", "message": message})
+        with contextlib.suppress(GrootError), self._speech:
+            self._engines.synthesizer.speak(message)
+        self._set("armed" if self.armed else "idle")
+
+
+def _discard(screen: str | None) -> None:
+    if screen:
+        Path(screen).unlink(missing_ok=True)

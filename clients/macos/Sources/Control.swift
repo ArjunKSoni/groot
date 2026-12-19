@@ -29,8 +29,7 @@ final class Controller {
     private var geometry: Geometry?
     /// The confirmation on screen, if any: Esc or a click or a spoken reply answers it.
     private var confirmation: Confirmation?
-    /// The language spoken replies to a confirmation are heard in.
-    var locale = Locale(identifier: "en-IN")
+    weak var voice: VoiceLink?
     /// Lets Esc through to an app while Groot presses it (Esc is Groot's stop key).
     var escapeHotkey: ((Bool) -> Void)?
     /// When Groot last pressed a key, so its own keys aren't taken for hotkeys.
@@ -334,7 +333,7 @@ final class Controller {
         let previous = NSWorkspace.shared.frontmostApplication
         let confirmation = Confirmation(what, panel: panel)
         self.confirmation = confirmation
-        let approved = await confirmation.ask(locale: locale)
+        let approved = await confirmation.ask(voice: voice)
         self.confirmation = nil
         previous?.activate()
         try? await Task.sleep(for: .milliseconds(300))

@@ -9,6 +9,7 @@ import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
 from groot import cli
+from groot import client as service_client
 from groot.agent.loop import AgentLoop
 from groot.config import Settings
 from groot.domain.permissions import Decision, PermissionLevel, RunState, decide
@@ -217,7 +218,7 @@ def test_screen_file_is_read_then_deleted(tmp_path: Path) -> None:
     capture.write_text(PAGE.model_dump_json())
 
     # Act
-    screen = cli._take_screen(capture)
+    screen = service_client.take_screen(capture)
 
     # Assert
     assert screen["app"] == "Safari"
@@ -231,7 +232,7 @@ def test_invalid_screen_file_is_rejected_and_deleted(tmp_path: Path) -> None:
 
     # Act & Assert
     with pytest.raises(GrootError, match="not valid"):
-        cli._take_screen(broken)
+        service_client.take_screen(broken)
 
     # Assert
     assert not broken.exists()
@@ -259,7 +260,7 @@ def test_ask_json_sends_screen_and_prints_one_line(
         sent.append(body)
         return result
 
-    monkeypatch.setattr(cli, "_request", fake_request)
+    monkeypatch.setattr(service_client, "request", fake_request)
     capture = tmp_path / "screen.json"
     capture.write_text(PAGE.model_dump_json())
     args = cli._parser().parse_args(

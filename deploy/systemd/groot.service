@@ -1,0 +1,13 @@
+[Unit]
+Description=Groot assistant and scheduler
+After=groot-ocp.service
+
+[Service]
+WorkingDirectory=@ROOT@
+ExecStart="@ROOT@/.venv/bin/groot" serve
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=default.target

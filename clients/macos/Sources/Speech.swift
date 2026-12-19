@@ -6,14 +6,14 @@ import Speech
 /// Collects the finalized text of one recognizer's results. `heard`, when
 /// given, is called (off the main thread) whenever words come in, final or not.
 func finalText<Results: AsyncSequence & Sendable>(
-    _ results: Results, heard: (@Sendable () -> Void)?,
+    _ results: Results, heard: (@Sendable (String) -> Void)?,
     _ text: @escaping @Sendable (Results.Element) -> AttributedString
 ) -> Task<String, Error> where Results.Element: SpeechModuleResult {
     Task {
         var parts: [String] = []
         for try await result in results {
             let words = String(text(result).characters)
-            if let heard, !words.trimmingCharacters(in: .whitespaces).isEmpty { heard() }
+            if let heard, !words.trimmingCharacters(in: .whitespaces).isEmpty { heard((parts + [words]).joined(separator: " ")) }
             if result.isFinal { parts.append(words) }
         }
         return parts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -25,7 +25,7 @@ func finalText<Results: AsyncSequence & Sendable>(
 /// the recognizer also reports words as they are spoken (a conversation
 /// session needs them to notice a pause); a hold of the hotkey doesn't.
 func recognizer(
-    for locale: Locale, heard: (@Sendable () -> Void)? = nil
+    for locale: Locale, heard: (@Sendable (String) -> Void)? = nil
 ) async throws -> (any SpeechModule, (Task<String, Error>)) {
     let progressive = heard != nil
     if let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) {
@@ -54,98 +54,66 @@ func installAssets(for module: any SpeechModule) async throws {
     }
 }
 
-/// One hold of the hotkey, or one thing said in a session: microphone in, text out.
-final class Listening {
-    private let engine = AVAudioEngine()
-    private let analyzer: SpeechAnalyzer
-    private let input: AsyncStream<AnalyzerInput>.Continuation
-    private let text: Task<String, Error>
+/// The shared voice runtime sends mono 16 kHz signed PCM and consumes JSON lines.
+/// This mode never opens the microphone or starts the menu bar app.
+func speechLine(_ key: String, _ text: String) {
+    guard var line = try? JSONEncoder().encode([key: text]) else { return }
+    line.append(10)
+    FileHandle.standardOutput.write(line)
+}
 
-    private init(
-        analyzer: SpeechAnalyzer, input: AsyncStream<AnalyzerInput>.Continuation, text: Task<String, Error>
-    ) {
-        self.analyzer = analyzer
-        self.input = input
-        self.text = text
-    }
-
-    /// `level` gets the microphone's loudness (0 to 1) on the main thread, about
-    /// ten times a second, for the buddy. `heard` is called whenever words come in.
-    static func start(
-        locale: Locale, level: @escaping (Float) -> Void, heard: (@Sendable () -> Void)? = nil
-    ) async throws -> Listening {
-        let (module, text) = try await recognizer(for: locale, heard: heard)
-        try await installAssets(for: module)
-        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else {
-            throw HelperError("no audio format for speech recognition")
-        }
-        let (stream, input) = AsyncStream<AnalyzerInput>.makeStream()
-        let analyzer = SpeechAnalyzer(modules: [module])
-        try await analyzer.start(inputSequence: stream)
-        let listening = Listening(analyzer: analyzer, input: input, text: text)
-        try listening.openMicrophone(converting: format, level: level)
-        return listening
-    }
-
-    private func openMicrophone(converting format: AVAudioFormat, level: @escaping (Float) -> Void) throws {
-        let mic = engine.inputNode
-        let micFormat = mic.outputFormat(forBus: 0)
-        guard let converter = AVAudioConverter(from: micFormat, to: format) else {
-            throw HelperError("cannot convert microphone audio")
-        }
-        let input = self.input
-        mic.installTap(onBus: 0, bufferSize: 4096, format: micFormat) { buffer, _ in
-            let loudness = Self.loudness(of: buffer)
-            DispatchQueue.main.async { level(loudness) }
-            let ratio = format.sampleRate / micFormat.sampleRate
-            let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 1
-            guard let converted = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
-            var consumed = false
-            var error: NSError?
-            converter.convert(to: converted, error: &error) { _, status in
-                if consumed {
-                    status.pointee = .noDataNow
-                    return nil
-                }
-                consumed = true
-                status.pointee = .haveData
-                return buffer
+func listen(locale: Locale) async throws {
+    let (module, text) = try await recognizer(for: locale) { speechLine("partial", $0) }
+    try await installAssets(for: module)
+    guard let source = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000,
+                                    channels: 1, interleaved: false),
+          let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]),
+          let converter = AVAudioConverter(from: source, to: format)
+    else { throw HelperError("Cannot convert PCM for speech recognition.") }
+    let (stream, input) = AsyncStream<AnalyzerInput>.makeStream()
+    let analyzer = SpeechAnalyzer(modules: [module])
+    try await analyzer.start(inputSequence: stream)
+    var received = false
+    var bytes = Data()
+    while let chunk = try FileHandle.standardInput.read(upToCount: 3200), !chunk.isEmpty {
+        bytes.append(chunk)
+        let samples = AVAudioFrameCount(bytes.count / 2)
+        guard samples > 0 else { continue }
+        let capacity = AVAudioFrameCount(ceil(Double(samples) * format.sampleRate / source.sampleRate)) + 1
+        guard let raw = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: samples),
+              let pointer = raw.int16ChannelData?[0],
+              let converted = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity)
+        else { throw HelperError("Cannot allocate a speech buffer.") }
+        raw.frameLength = samples
+        let length = Int(samples) * 2
+        bytes.prefix(length).copyBytes(to: UnsafeMutableRawBufferPointer(start: pointer, count: length))
+        bytes.removeFirst(length)
+        let packet = AnalyzerInput(buffer: raw)
+        var consumed = false
+        var error: NSError?
+        converter.convert(to: converted, error: &error) { _, status in
+            if consumed {
+                status.pointee = .noDataNow
+                return nil
             }
-            if error == nil, converted.frameLength > 0 {
-                input.yield(AnalyzerInput(buffer: converted))
-            }
+            consumed = true
+            status.pointee = .haveData
+            return packet.buffer
         }
-        engine.prepare()
-        try engine.start()
+        if let error { throw error }
+        if converted.frameLength > 0 {
+            input.yield(AnalyzerInput(buffer: converted))
+            received = true
+        }
     }
-
-    /// Root-mean-square of the first channel, scaled so speech fills most of 0...1.
-    private static func loudness(of buffer: AVAudioPCMBuffer) -> Float {
-        guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return 0 }
-        let count = Int(buffer.frameLength)
-        var sum: Float = 0
-        for index in 0..<count { sum += samples[index] * samples[index] }
-        return min(1, (sum / Float(count)).squareRoot() * 8)
-    }
-
-    /// Stops the microphone and returns everything said.
-    func finish() async throws -> String {
-        closeMicrophone()
-        try await analyzer.finalizeAndFinishThroughEndOfInput()
-        return try await text.value
-    }
-
-    func cancel() async {
-        closeMicrophone()
+    input.finish()
+    guard received else {
         await analyzer.cancelAndFinishNow()
-        text.cancel()
+        speechLine("text", "")
+        return
     }
-
-    private func closeMicrophone() {
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
-        input.finish()
-    }
+    try await analyzer.finalizeAndFinishThroughEndOfInput()
+    speechLine("text", try await text.value)
 }
 
 /// `Groot --transcribe <file> [locale]`: checks recognition without a microphone.

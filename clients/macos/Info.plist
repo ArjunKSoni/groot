@@ -21,7 +21,7 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Groot listens only while you hold the hotkey. Speech is recognized on this Mac.</string>
+	<string>Groot listens while you hold the talk key, arm wake-word listening, or answer a step confirmation. Speech stays on this Mac.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Groot turns what you say into a question, on this Mac.</string>
 	<key>GrootRepo</key>

@@ -16,21 +16,17 @@ from pathlib import Path
 from typing import Any, get_args
 from urllib.parse import urlsplit
 
-import httpx2
 from pydantic import ValidationError
 
-from groot.api.auth import create_token, read_token
+from groot import client
+from groot.api.auth import create_token
 from groot.config import LOOPBACK_HOSTS, REPO_ROOT, Settings
 from groot.core.events import JobName
-from groot.domain.screen import ScreenCapture
 from groot.errors import ConfigError, GrootError
 from groot.memory.profile import PROFILE_TEMPLATE
 
 RULEBOOK_EXAMPLE = REPO_ROOT / "config" / "rulebook.example.toml"
 JOBS = get_args(JobName)
-# Seconds `groot ask` waits for the service: a question, or a task on the Mac.
-ASK_TIMEOUT = 180.0
-CONTROL_TIMEOUT = 900.0
 
 
 # Setup
@@ -134,17 +130,14 @@ def cmd_ask(settings: Settings, args: argparse.Namespace) -> None:
         "in_session": args.session,
     }
     if args.screen:
-        event["screen"] = _take_screen(args.screen)
-    # A task on the Mac takes many steps, each a model call and a screenshot.
-    timeout = CONTROL_TIMEOUT if args.control else ASK_TIMEOUT
-    answer, proposals = _ask(settings, event, as_json=args.json, timeout=timeout)
+        event["screen"] = client.take_screen(args.screen)
+    body = _ask(settings, event, as_json=args.json)
     if args.speak:
-        from groot.voice.speaker import speak
+        from groot.voice.registry import build_synthesizer
 
-        spoken = answer
-        if proposals:
-            spoken += "\nConfirm it in Groot's menu to run it."
-        speak(spoken, voice=settings.voice_tts_voice)
+        synthesizer = build_synthesizer(settings)
+        synthesizer.prepare()
+        synthesizer.speak(client.spoken_reply(body))
 
 
 def cmd_client_settings(settings: Settings, _: argparse.Namespace) -> None:
@@ -156,7 +149,6 @@ def cmd_client_settings(settings: Settings, _: argparse.Namespace) -> None:
     print(
         json.dumps(
             {
-                "voice_locale": settings.voice_locale,
                 "service_health_url": f"{settings.base_url}/health",
                 "start_service": not settings.service_url,
                 "ocp_health_url": _ocp_health_url(settings),
@@ -171,48 +163,33 @@ def cmd_client_settings(settings: Settings, _: argparse.Namespace) -> None:
 def _ocp_health_url(settings: Settings) -> str | None:
     """OCP's health check when the model is reached through it on this machine."""
     url = urlsplit(settings.compat_base_url)
-    if settings.llm_provider != "openai_compatible" or url.hostname not in LOOPBACK_HOSTS:
+    if (
+        settings.service_url
+        or settings.llm_provider != "openai_compatible"
+        or url.hostname not in LOOPBACK_HOSTS
+    ):
         return None
     return f"{url.scheme}://{url.netloc}/health"
 
 
-def _take_screen(path: Path) -> dict[str, Any]:
-    """Read the helper's capture of the front window, then delete it at once."""
-    try:
-        return ScreenCapture.model_validate_json(path.read_bytes()).model_dump()
-    except OSError as exc:
-        raise GrootError(f"cannot read the screen capture: {exc.strerror}") from None
-    except ValidationError as exc:
-        raise GrootError(f"the screen capture is not valid: {exc.error_count()} error(s)") from None
-    finally:
-        path.unlink(missing_ok=True)
-
-
-def _ask(
-    settings: Settings,
-    event: dict[str, object],
-    *,
-    as_json: bool = False,
-    timeout: float = ASK_TIMEOUT,
-) -> tuple[str, list[dict[str, Any]]]:
-    body = _request(settings, "POST", "/events", event, timeout=timeout)
-    answer: str = body["answer"]
-    proposals: list[dict[str, Any]] = body.get("proposals", [])
+def _ask(settings: Settings, event: dict[str, object], *, as_json: bool) -> dict[str, Any]:
+    body = client.ask(settings, event)
     if as_json:
         # One line, flushed before any speaking, so the helper can fill at once.
         print(json.dumps(body), flush=True)
-        return answer, proposals
-    print(answer)
+        return body
+    print(body["answer"])
+    proposals: list[dict[str, Any]] = body.get("proposals", [])
     for proposal in proposals:
         print()
         _print_proposal(proposal)
     if proposals:
         print("\nNothing has run. `groot confirm <id>` runs it, `groot reject <id>` drops it.")
-    return answer, proposals
+    return body
 
 
 def cmd_history(settings: Settings, args: argparse.Namespace) -> None:
-    entries: list[dict[str, Any]] = _request(settings, "GET", f"/history?days={args.days}")
+    entries: list[dict[str, Any]] = client.request(settings, "GET", f"/history?days={args.days}")
     if args.json:
         print(json.dumps(entries))
         return
@@ -226,12 +203,12 @@ def cmd_history(settings: Settings, args: argparse.Namespace) -> None:
 
 
 def cmd_new_conversation(settings: Settings, args: argparse.Namespace) -> None:
-    _request(settings, "POST", "/conversation/reset")
+    client.request(settings, "POST", "/conversation/reset")
     print("The next question starts fresh.")
 
 
 def cmd_actions(settings: Settings, args: argparse.Namespace) -> None:
-    proposals: list[dict[str, Any]] = _request(settings, "GET", "/actions")
+    proposals: list[dict[str, Any]] = client.request(settings, "GET", "/actions")
     if args.json:
         print(json.dumps(proposals))
         return
@@ -243,7 +220,7 @@ def cmd_actions(settings: Settings, args: argparse.Namespace) -> None:
 
 
 def cmd_confirm(settings: Settings, args: argparse.Namespace) -> None:
-    proposals: list[dict[str, Any]] = _request(settings, "GET", "/actions")
+    proposals: list[dict[str, Any]] = client.request(settings, "GET", "/actions")
     proposal = next((p for p in proposals if p["id"] == args.action_id), None)
     if proposal is None:
         raise GrootError(f"no pending action {args.action_id!r}; see `groot actions`")
@@ -251,17 +228,17 @@ def cmd_confirm(settings: Settings, args: argparse.Namespace) -> None:
     if not args.yes and input("\nRun exactly this? [y/N] ").strip().lower() != "y":
         print("Not run. It stays pending until it expires.")
         return
-    outcome = _request(settings, "POST", f"/actions/{args.action_id}/confirm")
+    outcome = client.request(settings, "POST", f"/actions/{args.action_id}/confirm")
     print(f"{outcome['status']}: {outcome['output']}")
 
 
 def cmd_reject(settings: Settings, args: argparse.Namespace) -> None:
-    outcome = _request(settings, "POST", f"/actions/{args.action_id}/reject")
+    outcome = client.request(settings, "POST", f"/actions/{args.action_id}/reject")
     print(f"{outcome['status']}.")
 
 
 def cmd_todos(settings: Settings, args: argparse.Namespace) -> None:
-    todos: list[dict[str, Any]] = _request(settings, "GET", "/todos")
+    todos: list[dict[str, Any]] = client.request(settings, "GET", "/todos")
     if args.json:
         print(json.dumps(todos))
         return
@@ -275,13 +252,108 @@ def cmd_todos(settings: Settings, args: argparse.Namespace) -> None:
 
 
 def cmd_todo_done(settings: Settings, args: argparse.Namespace) -> None:
-    _request(settings, "POST", f"/todos/{args.todo_id}/done")
+    client.request(settings, "POST", f"/todos/{args.todo_id}/done")
     print("Done.")
 
 
 def cmd_run_job(settings: Settings, args: argparse.Namespace) -> None:
-    body = _request(settings, "POST", f"/jobs/{args.job}/run")
+    body = client.request(settings, "POST", f"/jobs/{args.job}/run")
     print(body["answer"])
+
+
+# Voice: the runtime every client uses (docs/voice.md)
+
+
+def cmd_voice(settings: Settings, args: argparse.Namespace) -> None:
+    from groot.voice.audio import Microphone
+    from groot.voice.chimes import build_chimes
+    from groot.voice.link import log_emitter, serve, stdout_emitter
+    from groot.voice.registry import build_synthesizer, build_transcriber, build_wake
+    from groot.voice.runtime import ClientAbilities, Engines, HttpService, VoiceRuntime
+
+    if (args.fill or args.control) and (sys.platform != "darwin" or not args.stdio):
+        raise GrootError("voice fill and control require the Mac helper over --stdio")
+    transcriber = build_transcriber(settings)
+    engines = Engines(
+        transcriber=transcriber,
+        synthesizer=build_synthesizer(settings),
+        wake=build_wake(settings, transcriber),
+        microphone=Microphone(settings.voice_input_device),
+        chimes=build_chimes(settings),
+    )
+    emit = stdout_emitter() if args.stdio else log_emitter()
+    engines.prepare()
+    abilities = ClientAbilities(name=args.client, can_fill=args.fill, can_control=args.control)
+    runtime = VoiceRuntime(settings, engines, HttpService(settings), emit, abilities)
+    try:
+        asyncio.run(serve(runtime, settings.voice_socket_path, stdio=args.stdio))
+    except KeyboardInterrupt:
+        runtime.close()
+
+
+def cmd_voice_ctl(settings: Settings, args: argparse.Namespace) -> None:
+    from groot.voice.link import send
+
+    reply = send(settings.voice_socket_path, {"command": args.action})
+    armed = "armed: listening for the wake phrase" if reply["armed"] else "not armed"
+    print(f"Groot is {reply['state']} ({armed}).")
+
+
+def cmd_voice_setup(settings: Settings, _: argparse.Namespace) -> None:
+    from groot.voice.models import setup
+
+    setup(settings, print)
+    print(
+        f"Voice: hears with {settings.voice_stt}, wakes with {settings.voice_wake}, "
+        f"speaks with {settings.voice_tts}. Try it: `groot voice`."
+    )
+
+
+def cmd_voice_devices(settings: Settings, _: argparse.Namespace) -> None:
+    from groot.voice.audio import list_devices
+
+    for line in list_devices():
+        print(line)
+    print("Set GROOT_VOICE_INPUT_DEVICE / GROOT_VOICE_OUTPUT_DEVICE to a number or a name.")
+
+
+# Settings: `.env`, one line at a time
+
+
+def cmd_settings(settings: Settings, args: argparse.Namespace) -> None:
+    from groot.settings_catalog import catalog, change, env_file
+
+    path = env_file()
+    if args.action == "set":
+        value = args.value
+        if value is None:
+            line = sys.stdin.readline()
+            if not line:
+                raise GrootError("expected a setting value on stdin")
+            value = line.rstrip("\n")
+        change(path, args.name, value)
+        print(f"Set {args.name} in {path}. Restart Groot for it to take effect.")
+        return
+    if args.action == "unset":
+        change(path, args.name, None)
+        print(f"{args.name} is back to its default.")
+        return
+    listing = catalog(settings, path)
+    if args.json:
+        print(json.dumps(listing))
+        return
+    group = ""
+    for entry in listing["settings"]:
+        if entry["group"] != group:
+            group = entry["group"]
+            print(f"\n{group}")
+        value = entry["value"]
+        if entry["kind"] == "secret":
+            value = "(set)" if value else "(not set)"
+        choices = f"  [{' | '.join(entry['choices'])}]" if entry["choices"] else ""
+        print(f"  {entry['name']} = {value}{choices}")
+        print(f"      {entry['help']}")
+    print(f"\nChange one with `groot settings set NAME VALUE` (written to {path}).")
 
 
 # Measurement: these run in-process
@@ -407,32 +479,6 @@ def _print_proposal(proposal: dict[str, Any]) -> None:
         print(f"  {key}: {value}")
 
 
-def _request(
-    settings: Settings,
-    method: str,
-    path: str,
-    payload: dict[str, object] | None = None,
-    *,
-    timeout: float = ASK_TIMEOUT,
-) -> Any:
-    token = read_token(settings.api_token_path)
-    try:
-        response = httpx2.request(
-            method,
-            settings.base_url + path,
-            json=payload,
-            headers={"Authorization": f"Bearer {token}"},
-            timeout=timeout,
-        )
-    except httpx2.ConnectError:
-        raise GrootError("the service is not running; start it with `groot serve`") from None
-    is_json = response.headers.get("content-type", "").startswith("application/json")
-    if response.is_error:
-        detail = response.json().get("detail") if is_json else response.text
-        raise GrootError(f"service error {response.status_code}: {detail}")
-    return response.json() if is_json else None
-
-
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="groot", description="Your personal assistant.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -448,7 +494,7 @@ def _parser() -> argparse.ArgumentParser:
     ask = sub.add_parser("ask", help="ask a question")
     ask.add_argument("question")
     ask.add_argument("--client", default="cli", help="who is asking, for the request log")
-    ask.add_argument("--speak", action="store_true", help="also say the answer aloud (macOS)")
+    ask.add_argument("--speak", action="store_true", help="also say the answer aloud")
     ask.add_argument(
         "--screen", type=Path, help="a front-window capture from the helper (deleted after reading)"
     )
@@ -482,6 +528,26 @@ def _parser() -> argparse.ArgumentParser:
     run_job = sub.add_parser("run-job", help="run a scheduled job now")
     run_job.add_argument("job", choices=JOBS)
 
+    voice = sub.add_parser("voice", help="run the voice runtime: hold to talk, or 'Hey Groot'")
+    voice.add_argument("--stdio", action="store_true", help="commands on stdin (the helper)")
+    voice.add_argument("--client", default="voice", help="who is asking, for the request log")
+    voice.add_argument("--fill", action="store_true", help="the client can type into a field")
+    voice.add_argument("--control", action="store_true", help="the client can do steps on a Mac")
+    voice_ctl = sub.add_parser("voice-ctl", help="arm, disarm or stop the running voice runtime")
+    voice_ctl.add_argument("action", choices=["arm", "disarm", "toggle", "stop", "status"])
+    sub.add_parser("voice-setup", help="download the speech models your settings name")
+    sub.add_parser("voice-devices", help="list microphones and speakers")
+    settings_parser = sub.add_parser("settings", help="show or change settings in .env")
+    settings_parser.add_argument("--json", action="store_true", help="machine-readable")
+    settings_sub = settings_parser.add_subparsers(dest="action")
+    setter = settings_sub.add_parser(
+        "set", help="set one (the value is read from stdin if left out)"
+    )
+    setter.add_argument("name")
+    setter.add_argument("value", nargs="?")
+    unsetter = settings_sub.add_parser("unset", help="back to the default")
+    unsetter.add_argument("name")
+
     stats = sub.add_parser("stats", help="weekly usage: questions, voice, tokens, speed")
     stats.add_argument("--weeks", type=int, default=4, help="how many weeks to show")
     label = sub.add_parser("label-mail", help="label recent mail surface or ignore")
@@ -511,6 +577,11 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "todos": cmd_todos,
     "todo-done": cmd_todo_done,
     "run-job": cmd_run_job,
+    "voice": cmd_voice,
+    "voice-ctl": cmd_voice_ctl,
+    "voice-setup": cmd_voice_setup,
+    "voice-devices": cmd_voice_devices,
+    "settings": cmd_settings,
     "stats": cmd_stats,
     "label-mail": cmd_label_mail,
     "eval-mail": cmd_eval_mail,

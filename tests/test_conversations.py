@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from mcp.server.mcpserver import MCPServer
 
 from groot import cli
+from groot import client as service_client
 from groot.agent.loop import AgentLoop, Conversation
 from groot.config import Settings
 from groot.core.conversations import (
@@ -356,7 +357,7 @@ def test_ask_session_flag_reaches_the_service(
         sent.append(body)
         return {"request_id": "r1", "answer": "Yes.", "outcome": "ok"}
 
-    monkeypatch.setattr(cli, "_request", fake_request)
+    monkeypatch.setattr(service_client, "request", fake_request)
     args = cli._parser().parse_args(["ask", "and Friday?", "--client", "voice", "--session"])
 
     # Act

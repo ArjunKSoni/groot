@@ -81,7 +81,7 @@ final class Confirmation {
     private let panel: Panel
     private var answer: Bool?
     private var waiting: CheckedContinuation<Bool, Never>?
-    private var listener: Task<Void, Never>?
+    private weak var voice: VoiceLink?
 
     init(_ what: String, panel: Panel) {
         self.what = what
@@ -89,10 +89,13 @@ final class Confirmation {
     }
 
     /// Shows the step in the panel, asks out loud, and waits for the first answer.
-    func ask(locale: Locale) async -> Bool {
+    func ask(voice: VoiceLink?) async -> Bool {
         panel.confirm(what) { [weak self] approved in self?.resolve(approved) }
-        let question = say("Should I \(what)?")
-        listener = Task { [weak self] in await self?.listen(locale: locale, after: question) }
+        self.voice = voice
+        voice?.ask("Should I \(what)?") { [weak self] heard in
+            guard let approved = SpokenAnswer.parse(heard) else { return }
+            self?.resolve(approved)
+        }
         return await withCheckedContinuation { continuation in
             if let answer {
                 continuation.resume(returning: answer)
@@ -106,26 +109,9 @@ final class Confirmation {
     func resolve(_ approved: Bool) {
         guard answer == nil else { return }
         answer = approved
-        listener?.cancel()
+        voice?.endQuestion()
         panel.endConfirm()
         waiting?.resume(returning: approved)
         waiting = nil
-    }
-
-    /// Waits for Groot to finish asking, then hears one thing said at a time
-    /// until it is a yes or a no. Without a microphone, the card still works.
-    private func listen(locale: Locale, after question: Process?) async {
-        while question?.isRunning == true {
-            try? await Task.sleep(for: .milliseconds(100))
-            if Task.isCancelled { return }
-        }
-        while !Task.isCancelled, answer == nil {
-            guard let heard = try? await Listening.hearOne(locale: locale, level: { _ in }) else { return }
-            guard !Task.isCancelled, answer == nil else { return }
-            if let approved = SpokenAnswer.parse(heard) {
-                chime(approved ? "Pop" : "Bottle")
-                resolve(approved)
-            }
-        }
     }
 }

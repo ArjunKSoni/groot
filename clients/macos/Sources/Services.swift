@@ -40,6 +40,13 @@ final class Supervised {
         process?.terminate()
     }
 
+    func stopAndWait() async {
+        stop()
+        for _ in 0..<60 where process?.isRunning == true {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
     private func start() {
         state = .starting
         let process = Process()

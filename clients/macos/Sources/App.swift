@@ -1,25 +1,6 @@
-// Groot's hold-to-talk helper: a menu bar app whose one window is the Groot
-// panel (Panel.swift).
-//
-// Hold ⌥/, speak, let go. Apple's on-device recognizer turns the speech into
-// text on this Mac, then the question goes to Groot exactly like a typed one
-// (`groot ask --client voice --speak`), and the answer is spoken with `say`.
-// Hold ⌥⇧S instead to send the front window along (its text and a
-// screenshot). ⌥⇧/ starts a conversation session: Groot keeps listening,
-// answers each thing said when the user pauses, all in one conversation, and
-// stops at ⌥⇧/ again. ⌥⇧Space opens the panel for a typed question, ⌥⇧T the
-// to-do list, ⌥⇧B shows or hides the buddy, and Esc stops an answer. When Groot answers with
-// text to fill, it is typed into the field you had focused, never submitted.
-// Asked to do something on the Mac ("open YouTube in Chrome and play..."),
-// Groot does it step by step while you watch (Control.swift); Esc stops it.
-// The menu lists writes waiting for confirmation; each is shown in full in the
-// panel before it runs.
-//
-// It holds no logic of Groot's: every action is a `groot` command run from the
-// repo's own virtualenv. At launch it starts the Groot service (and OCP, when
-// Groot uses it) unless they already run, restarts them if they exit, and stops
-// what it started when you quit it. Built by build.sh; nothing leaves this Mac
-// but what `groot ask` itself sends to the model.
+// The menu bar helper owns hotkeys, the panel and guarded Mac actions.
+// VoiceLink drives the shared on-device runtime. Only --listen and --transcribe
+// run Apple's recognizer here, without starting the app or opening a microphone.
 
 import AVFoundation
 import AppKit
@@ -29,10 +10,13 @@ import ServiceManagement
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private var hotkeys: Hotkeys?
-    private var locale = Locale(identifier: "en-IN")
+    private let voice = VoiceLink()
+    private var armed = false
+    private var voiceAnswering = false
+    private var voiceScreen: URL?
+    private var settingsWindow: SettingsWindow?
+    private var typedBusy = false
     private var tmpDir: URL?
-    private var listening: Listening?
-    private var starting: Task<Void, Never>?
     private var holding: Hotkeys.Key?
     private var pressedAt = Date.distantPast
     /// Captured at the press of ⌥⇧S, while the user speaks.
@@ -40,14 +24,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The field focused at the press: where a fill goes.
     private var focus: FocusTarget?
     private var answering: Process?
-    /// The conversation session (⌥⇧/): listening and answering in turn until ⌥⇧/ again.
-    private var session: Task<Void, Never>?
-    /// Whether ⌥⇧/ is still down, so a held key toggles the session only once.
     private var sessionKeyDown = false
-    /// The helper's own last spoken message, which a session must not hear.
-    private var helperSpeech: Process?
-    /// Bumped by every question, so a stopped one can't touch the newer one's state.
-    private var currentAsk = 0
     private var stopped = false
     private var status = BuddyState.idle
     private var proposals: [Proposal] = []
@@ -84,25 +61,50 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // Carbon delivers hotkey events on the main thread.
             onPress: { [weak self] key in MainActor.assumeIsolated { self?.pressed(key) } },
             onRelease: { [weak self] key in MainActor.assumeIsolated { self?.released(key) } })
-        AVCaptureDevice.requestAccess(for: .audio) { _ in }
-        Task {
-            let output = await Groot.run(["client-settings"])
-            guard output.status == 0, let data = output.stdout.data(using: .utf8),
-                let settings = try? JSONDecoder().decode(ClientSettings.self, from: data)
-            else {
-                fail("Groot could not read its settings. \(output.error)")
-                return
-            }
-            locale = Locale(identifier: settings.voiceLocale)
-            control.locale = locale
-            tmpDir = URL(fileURLWithPath: settings.tmpDir)
-            startControl(URL(fileURLWithPath: settings.helperLinkPath))
-            await startServices(settings)
-            await refreshProposals()
+        control.voice = voice
+        voice.receive = { [weak self] event in self?.voiceEvent(event) }
+        voice.disconnected = { [weak self] in
+            guard let self else { return }
+            self.armed = false
+            let capture = self.screenCapture
+            self.screenCapture = nil
+            if let capture { Task { Self.discard(await capture.value) } }
+            self.holding = nil
+            self.finishVoice()
+            if !self.typedBusy { self.setStatus(.idle) }
         }
+        AVCaptureDevice.requestAccess(for: .audio) { _ in }
+        Task { await configure(service: true, client: true) }
     }
 
+    private func configure(service: Bool, client: Bool) async {
+        let output = await Groot.run(["client-settings"])
+        guard output.status == 0, let data = output.stdout.data(using: .utf8),
+              let settings = try? JSONDecoder().decode(ClientSettings.self, from: data)
+        else {
+            problem("Groot could not read its settings. \(output.error)")
+            return
+        }
+        tmpDir = URL(fileURLWithPath: settings.tmpDir)
+        let link = URL(fileURLWithPath: settings.helperLinkPath)
+        if link != controlPath {
+            controlServer?.stop()
+            startControl(link)
+            controlPath = link
+        }
+        if service {
+            for service in services { await service.stopAndWait() }
+            services.removeAll()
+            await startServices(settings)
+        }
+        if client { await voice.restart() }
+        await refreshProposals()
+    }
+
+    private var controlPath: URL?
+
     func applicationWillTerminate(_ notification: Notification) {
+        voice.stop()
         services.forEach { $0.stop() }
         controlServer?.stop()
     }
@@ -112,7 +114,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let control = control
         control.escapeHotkey = { [weak self] on in self?.hotkeys?.setEscape(on) }
         controlServer = ControlServer(linkPath: linkPath) { command in await control.handle(command) }
-        if controlServer == nil { fail("Groot can't act on this Mac: its control endpoint didn't start.") }
+        if controlServer == nil { problem("Groot can't act on this Mac: its control endpoint didn't start.") }
     }
 
     /// OCP first (when Groot reaches the model through it), then the service.
@@ -147,7 +149,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch key {
         // While a confirmation is on screen Groot is already listening for its
         // answer: holding the talk keys must not stop the task instead.
-        case .talk, .talkScreen: if session == nil, !control.isAsking { startListening(key) }
+        case .talk, .talkScreen: if !armed, !typedBusy, !control.isAsking { startListening(key) }
         case .session:
             guard !sessionKeyDown else { return }
             sessionKeyDown = true
@@ -160,215 +162,153 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func startListening(_ key: Hotkeys.Key) {
-        guard listening == nil, starting == nil else { return }
-        stopAnswer()  // a new question stops the last answer mid-sentence
+        guard holding == nil else { return }
+        guard voice.ready else { problem(voice.issue ?? "Voice is starting. Try again in a moment."); return }
+        stopAnswer()
         holding = key
+        pressedAt = Date()
         focus = FocusTarget.current()
         screenCapture = nil
         if key == .talkScreen, let pid = ScreenGrab.frontApp(), let tmpDir {
             screenCapture = Task { await ScreenGrab.capture(pid: pid, into: tmpDir) }
         }
-        pressedAt = Date()
-        chime("Tink")
-        setStatus(.listening)
-        starting = Task {
-            do {
-                listening = try await Listening.start(locale: locale) { [weak self] level in
-                    MainActor.assumeIsolated { self?.seedling.level = level }
-                }
-            } catch {
-                fail("Groot cannot listen: \(error)")
-            }
-            starting = nil
-        }
+        voice.send("hold_start")
     }
 
     private func released(_ key: Hotkeys.Key) {
         if key == .session { sessionKeyDown = false }
         guard key == holding else { return }
-        holding = nil
-        let withScreen = key == .talkScreen
         let capture = screenCapture
         screenCapture = nil
+        let tooShort = Date().timeIntervalSince(pressedAt) < Self.shortestHold
         Task {
-            await starting?.value
-            guard let listening else {
-                Self.discard(await capture?.value)
+            let screen = await capture?.value
+            guard holding == key, voice.ready else { Self.discard(screen); return }
+            holding = nil
+            if tooShort || (key == .talkScreen && screen == nil) {
+                Self.discard(screen)
+                voice.send("hold_cancel")
+                if !tooShort { problem("Groot couldn't see the window. Check Accessibility and Screen Recording.") }
                 return
             }
-            self.listening = nil
-            if Date().timeIntervalSince(pressedAt) < Self.shortestHold {
-                await listening.cancel()
-                Self.discard(await capture?.value)
-                setStatus(.idle)
-                return
-            }
-            chime("Pop")
-            setStatus(.thinking)
-            do {
-                let question = try await listening.finish()
-                let screen = await capture?.value
-                if question.isEmpty {
-                    Self.discard(screen)
-                    setStatus(.idle)
-                    speak("I didn't catch that.")
-                    return
-                }
-                if withScreen && screen == nil {
-                    fail("Groot couldn't see your screen. Grant Accessibility or Screen Recording from its menu.")
-                    return
-                }
-                await ask(question, client: "voice", speak: true, screen: screen, target: focus)
-            } catch {
-                Self.discard(await capture?.value)
-                fail("Groot did not understand: \(error)")
-            }
+            voiceScreen = screen
+            voice.send("hold_end", screen.map { ["screen": $0.path] } ?? [:])
         }
     }
-
-    // MARK: Conversation session
 
     private func toggleSession() {
-        if session != nil {
-            endSession()
-            return
-        }
-        guard holding == nil, listening == nil, starting == nil else { return }
+        guard holding == nil, !typedBusy else { return }
+        guard voice.ready else { problem(voice.issue ?? "Voice is starting. Try again in a moment."); return }
         stopAnswer()
-        session = Task { await converse() }
-    }
-
-    /// Listen, answer, listen again: every turn follows up on the one before,
-    /// however long the pause. The microphone is closed while Groot answers,
-    /// so it never hears itself.
-    private func converse() async {
-        chime("Glass")
-        // A session is a conversation of its own, not a follow-up to an earlier question.
-        let reset = await Groot.run(["new-conversation"])
-        guard !Task.isCancelled else { return }
-        if reset.status != 0 {
-            session = nil
-            fail("Groot can't start a conversation. \(reset.error)")
-            return
-        }
-        while !Task.isCancelled {
-            await untilHelperQuiet()
-            guard !Task.isCancelled else { return }
-            chime("Tink")
-            setStatus(.listening)
-            let question: String
-            do {
-                question = try await Listening.hearOne(locale: locale) { [weak self] level in
-                    MainActor.assumeIsolated { self?.seedling.level = level }
-                }
-            } catch {
-                guard !Task.isCancelled else { return }
-                session = nil
-                fail("Groot cannot listen: \(error)")
-                return
-            }
-            guard !Task.isCancelled else { return }
-            guard !question.isEmpty else { continue }
-            chime("Pop")
-            await ask(
-                question, client: "voice", speak: true, screen: nil, target: FocusTarget.current(),
-                inSession: true)
-        }
-    }
-
-    private func endSession() {
-        session?.cancel()
-        session = nil
-        stopAnswer()
-        chime("Bottle")
-        setStatus(.idle)
-        // The next ⌥/ question starts fresh instead of following up on the session.
-        Task {
-            let output = await Groot.run(["new-conversation"])
-            if output.status != 0 { fail(output.error) }
-        }
-    }
-
-    private func untilHelperQuiet() async {
-        while helperSpeech?.isRunning == true, !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(100))
-        }
+        voice.send("toggle")
     }
 
     @objc private func toggleSessionItem() { toggleSession() }
 
-    /// Esc, or a new question: stop speaking, stop waiting, skip any fill.
+    private func finishVoice() {
+        Self.discard(voiceScreen)
+        voiceScreen = nil
+        guard voiceAnswering else { return }
+        voiceAnswering = false
+        control.stop()
+        control.end()
+        hotkeys?.setEscape(false)
+    }
+
+    private func voiceEvent(_ event: VoiceEvent) {
+        if let value = event.armed { armed = value }
+        switch event.event {
+        case "level":
+            if !typedBusy { seedling.level = event.level ?? 0 }
+        case "state":
+            guard !typedBusy else { return }
+            switch event.state {
+            case "listening":
+                if voiceAnswering { finishVoice() }
+                setStatus(.listening)
+            case "thinking":
+                voiceAnswering = true
+                hotkeys?.setEscape(true)
+                setStatus(.thinking)
+            case "speaking": if voiceAnswering { setStatus(.speaking) }
+            case "stopped": finishVoice(); setStatus(.stopped)
+            case "error": finishVoice(); setStatus(.error)
+            default: finishVoice(); setStatus(.idle)
+            }
+        case "heard":
+            guard !typedBusy, voiceAnswering, let turn = event.turn else {
+                voice.send("stop")
+                return
+            }
+            if armed { focus = FocusTarget.current() }
+            control.begin()
+            voice.send("proceed", ["turn": turn, "can_fill": focus != nil])
+        case "reply":
+            guard voiceAnswering, let reply = event.reply else { return }
+            control.end()
+            if let text = reply.fill, let target = focus {
+                Task {
+                    let result = await Filler.perform(text, into: target)
+                    if result != "Filled." { panel.show(.problem(result)) }
+                }
+            }
+            if let proposal = reply.proposals.first { panel.show(.review(proposal)) }
+            Task { await refreshProposals() }
+        case "error":
+            if !control.isAsking { panel.show(.problem(event.message ?? "Voice failed.")) }
+        default: break
+        }
+    }
+
+    /// Esc stops the pending answer and closes the guard for any further steps.
     private func stopAnswer() {
-        guard let answering else { return }
+        if voiceAnswering {
+            voice.send("stop")
+            finishVoice()
+            setStatus(.stopped)
+        }
+        guard typedBusy else { return }
         control.stop()
         stopped = true
-        answering.interrupt()
+        answering?.interrupt()
         hotkeys?.setEscape(false)
         setStatus(.stopped)
     }
 
-    // MARK: Asking
+    // MARK: Typed questions
 
-    private func ask(
-        _ question: String, client: String, speak: Bool, screen: URL?, target: FocusTarget?,
-        inSession: Bool = false
-    ) async {
-        currentAsk += 1
-        let ask = currentAsk
+    private func ask(_ question: String, screen: URL?, target: FocusTarget?) async {
         stopped = false
         setStatus(.thinking)
-        var args = ["ask", "--client", client, "--json", "--control"]
-        if speak { args.append("--speak") }
-        if inSession { args.append("--session") }
+        var args = ["ask", "--client", "helper", "--json", "--control"]
         if target != nil { args.append("--fill") }
         if let screen { args += ["--screen", screen.path] }
         hotkeys?.setEscape(true)
         control.begin()
-        var reply: Reply?
-        var filling: Task<String, Never>?
         let output = await Groot.run(
-            args + ["--", question], started: { [weak self] process in self?.answering = process }
-        ) { [weak self] line in
-            MainActor.assumeIsolated {
-                guard let self, !self.stopped, ask == self.currentAsk else { return }
-                reply = try? JSONDecoder().decode(Reply.self, from: Data(line.utf8))
-                if speak { self.setStatus(.speaking) }
-                if let text = reply?.fill, let target {
-                    filling = Task { await Filler.perform(text, into: target) }
+            args + ["--", question], started: { [weak self] process in
+                guard let self, self.typedBusy, !self.stopped else {
+                    if process.isRunning { process.interrupt() }
+                    return
                 }
-            }
-        }
-        Self.discard(screen)  // `groot ask` deletes it; this covers a run that never started
-        let filled = await filling?.value
-        guard ask == currentAsk else { return }
+                self.answering = process
+            })
+        Self.discard(screen)
         control.end()
         answering = nil
         hotkeys?.setEscape(false)
         if stopped {
-            if !speak { panel.hide() }
-            await refreshProposals()
-            return
-        }
-        if output.status == 0, let reply {
+            panel.hide()
+        } else if output.status == 0, let reply = try? JSONDecoder().decode(Reply.self, from: Data(output.stdout.utf8)) {
+            var filled: String?
+            if let text = reply.fill, let target { filled = await Filler.perform(text, into: target) }
             setStatus(.idle)
-            if speak {
-                if let filled, filled != "Filled." { self.speak(filled) }
-            } else {
-                panel.model.draft = ""
-                let note = filled.map { $0 == "Filled." ? "Typed into the field you were in." : $0 }
-                let answer = Answer(question: question, text: reply.answer, note: note, waiting: reply.proposals)
-                // After a fill the keyboard stays in that field.
-                panel.show(.answer(answer), focus: filled == nil)
-            }
-        } else if output.status != SIGINT && output.status != 130 {
-            if speak {
-                fail("Groot could not answer. \(output.error)")
-            } else {
-                problem("Groot couldn't answer. \(output.error)")
-            }
+            panel.model.draft = ""
+            let note = filled.map { $0 == "Filled." ? "Typed into the field you were in." : $0 }
+            let answer = Answer(question: question, text: reply.answer, note: note, waiting: reply.proposals)
+            panel.show(.answer(answer), focus: filled == nil)
         } else {
-            setStatus(.idle)
-            if !speak { panel.hide() }
+            problem("Groot couldn't answer. \(output.error)")
         }
         await refreshProposals()
     }
@@ -399,12 +339,19 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The panel's question, asked: it stays on screen while Groot thinks, but
     /// hands the keyboard back so a fill or a step lands in the app you were in.
     private func submitTyped(_ question: String, includeWindow: Bool) {
+        guard !typedBusy, holding == nil else { return }
         stopAnswer()
+        typedBusy = true
+        voice.send("pause")
         panel.show(.thinking(question), focus: false)
         panel.releaseFocus()
         let front = typedFront
         let target = typedTarget
         Task {
+            defer {
+                typedBusy = false
+                voice.send("resume")
+            }
             var screen: URL?
             if includeWindow {
                 setStatus(.thinking)
@@ -414,7 +361,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
                 screen = captured
             }
-            await ask(question, client: "helper", speak: false, screen: screen, target: target)
+            await ask(question, screen: screen, target: target)
         }
     }
 
@@ -468,7 +415,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item("Ask Groot…", #selector(typeQuestion), hotkey: .type))
         menu.addItem(
             item(
-                session == nil ? "Start Conversation" : "End Conversation", #selector(toggleSessionItem),
+                armed ? "Disarm Groot" : "Arm Groot", #selector(toggleSessionItem),
                 hotkey: .session))
         menu.addItem(item("New Conversation", #selector(newConversation)))
         menu.addItem(item("To-dos", #selector(showTodos), hotkey: .todos))
@@ -483,6 +430,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let buddyItem = item("Show Buddy While Working", #selector(toggleBuddy), hotkey: .buddy)
         buddyItem.state = buddy.isEnabled ? .on : .off
         menu.addItem(buddyItem)
+        let settings = item("Settings…", #selector(showSettings))
+        settings.keyEquivalent = ","
+        menu.addItem(settings)
         let login = item("Open at Login", #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
@@ -495,7 +445,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The menu's first line: ready, in a conversation, or what is wrong.
     private var statusLine: String {
         if let trouble = services.first(where: { $0.state != .running }) { return trouble.statusLine }
-        return session == nil ? "Groot is ready" : "Groot is in a conversation"
+        if let issue = voice.issue { return issue }
+        if !voice.ready { return "Starting voice…" }
+        return armed ? (status == .idle ? "Armed · Waiting for the wake phrase" : "Groot is awake") : "Groot is ready"
     }
 
     /// A menu item; with `hotkey`, it shows that hotkey's real combination.
@@ -539,7 +491,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func newConversation() {
         Task {
             let output = await Groot.run(["new-conversation"])
-            if output.status != 0 { fail(output.error) }
+            if output.status != 0 { problem(output.error) }
         }
     }
     @objc private func toggleBuddy() { buddy.toggle() }
@@ -563,8 +515,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 try SMAppService.mainApp.register()
             }
         } catch {
-            fail("Could not change Open at Login: \(error.localizedDescription)")
+            problem("Could not change Open at Login: \(error.localizedDescription)")
         }
+    }
+
+    @objc private func showSettings() {
+        if settingsWindow == nil {
+            settingsWindow = SettingsWindow { [weak self] scope, name in
+                await self?.configure(service: scope != "client" || name == "service_url",
+                                      client: scope != "service")
+            }
+        }
+        settingsWindow?.show()
     }
 
     @objc private func quit() { NSApp.terminate(nil) }
@@ -602,15 +564,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.show(.problem(message))
     }
 
-    private func fail(_ message: String) {
-        setStatus(.error)
-        chime("Basso")
-        speak(message)
-    }
-
-    private func speak(_ text: String) {
-        helperSpeech = say(text)
-    }
 }
 
 // MARK: - Entry point
@@ -618,13 +571,25 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 @main
 enum Main {
     static func main() {
+        signal(SIGPIPE, SIG_IGN)
         let arguments = CommandLine.arguments
         if arguments.count >= 2, arguments[1] == "--self-test" {
             let fill = FillRules.selfTest()
             let control = ControlRules.selfTest()
-            let session = Endpointer.selfTest()
             let confirm = SpokenAnswer.selfTest()
-            exit(fill && control && session && confirm ? 0 : 1)
+            exit(fill && control && confirm ? 0 : 1)
+        }
+        if arguments.count >= 3, arguments[1] == "--listen" {
+            Task {
+                do {
+                    try await listen(locale: Locale(identifier: arguments[2]))
+                    exit(0)
+                } catch {
+                    speechLine("error", String(describing: error))
+                    exit(1)
+                }
+            }
+            dispatchMain()
         }
         if arguments.count >= 3, arguments[1] == "--transcribe" {
             let locale = Locale(identifier: arguments.count > 3 ? arguments[3] : "en-IN")

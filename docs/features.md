@@ -38,7 +38,7 @@ Contents:
 | --- | --- |
 | **Voice questions** | Hold ⌥/ in the macOS helper, speak, let go. The answer is spoken back. |
 | **Typed questions** | ⌥⇧Space opens the Groot panel; the answer appears under your question, and you can type a follow-up. Or run `groot ask "..."` in a terminal. |
-| **Conversation mode** | Press ⌥⇧/ and just talk: Groot keeps listening, answers each thing you say when you pause, and carries one conversation through all of it, however long the pauses. Press ⌥⇧/ again to end it. See [Voice](voice.md#conversation-mode). |
+| **Conversation mode** | Arm with ⌥⇧/ and say “Hey Groot”. Follow-ups need no wake phrase until 20 seconds of silence or a sleep phrase. Press again to disarm. See [Voice](voice.md#conversation-mode). |
 | **Questions about your screen** | Hold ⌥⇧S instead of ⌥/, or tick "Include the … window" in the panel: the front window's text and a screenshot go with the question. Only when you ask. |
 | **Filling a field** | "Fill this with my free slots on Thursday" types the answer into the field you had focused. Never submitted. |
 | **Doing things on your Mac** | "Open Chrome, go to YouTube and play the new Veritasium video": Groot does it step by step while you watch, by voice or typed from the helper. Esc stops it at once. See [Controlling your Mac](control.md). |
@@ -53,22 +53,23 @@ Contents:
 ## 2. The macOS helper
 
 A small menu bar app in `clients/macos` (macOS 26, Apple silicon). It has no
-Dock icon and one window, the Groot panel, and it holds none of Groot's logic:
-every action is a `groot` command run from this repo.
+Dock icon. It has a question panel and a Settings window.
+The helper runs `groot` commands from this repo.
 
 | Feature | Description |
 | --- | --- |
 | **Hold to talk (⌥/)** | Listens only while you hold the keys. If another app owns ⌥/, it uses ⌃⌥/. The menu shows which one it got. |
-| **Conversation mode (⌥⇧/)** | Press once and Groot stays on: it listens, notices when you pause (1.2 seconds with no new words), answers aloud, then listens again, all in one conversation. The microphone is off while it answers, so it never hears itself, and on again with a "Tink" when it is your turn. Esc stops an answer and it listens again; ⌥⇧/ (or **End Conversation** in the menu) ends the session with a "Bottle" and clears the conversation. The hold keys wait while a session is on. |
+| **Conversation mode (⌥⇧/)** | Arm or disarm wake-word listening. “Hey Groot” wakes it. “Thanks Groot” puts it back to sleep. It keeps the conversation while armed. Esc interrupts a reply. |
+| **Settings…** | The same settings as `groot settings`, grouped by topic. Saving restarts affected local processes managed by the helper. |
 | **Talk about your screen (⌥⇧S)** | The same, and the front window is captured the moment you press: its text (password fields skipped) and a screenshot. |
 | **Shortcuts** | ⌥⇧T to-do list, ⌥⇧B buddy, Esc stops an answer. Any that another app owns gets ⌃ added; the menu shows the real keys. Hotkeys go through Carbon, so no other key you press is ever seen. |
-| **On-device speech recognition** | Apple's speech recognizer runs on your Mac. Your voice never leaves it; only the recognized text goes to Groot. It takes well under a second and a few MB of memory. |
+| **On-device speech recognition** | Apple speech on Mac, Vosk or faster-whisper. Only the recognized question goes to the service. The [Pi client](raspberry-pi.md) shares these engines where supported. |
 | **English and Hindi** | `GROOT_VOICE_LOCALE`: `en-IN` by default, `hi-IN` for Hindi (add Hindi under System Settings → Keyboard → Dictation → Languages first). The speech model downloads the first time it is used. |
 | **Sounds** | "Tink" when it starts listening, "Pop" when you let go (or pause, in a conversation), "Glass" and "Bottle" when a conversation starts and ends, "Basso" on an error. |
 | **The seedling** | Groot's one character (round body, two leaves, dot eyes), and its leaves say what Groot is doing wherever it appears: raised and pulsing with your voice while listening, turning while thinking, bobbing with a talking mouth while speaking, wilted and brown on an error, a shrug when stopped. The menu bar icon, the buddy, the panel's header and the app icon are all the same drawing (`clients/macos/Sources/Seedling.swift`). |
 | **Status icon** | The seedling in the menu bar, holding the pose for Groot's state, with the number of writes waiting beside it. |
 | **The buddy (⌥⇧B)** | The seedling by your cursor, shown only while Groot is working, then hidden when Groot is idle. Clicks pass through it and it never takes focus. On by default; ⌥⇧B (or **Show Buddy While Working** in the menu) turns it off or on, and the choice is remembered. |
-| **The Groot panel** | Everything the helper shows appears in one panel at the top of the screen your pointer is on: a typed question and its answer, a write to review, a step to confirm, the to-dos and the last day's changes. It never brings the helper to the front, so the app you were in keeps your cursor, and a fill or a step still lands there. Esc or a click elsewhere closes it, except while it waits for an answer to a question or a step. Its colours, type and buttons come from `clients/macos/Sources/Theme.swift`. |
+| **The Groot panel** | Questions, answers and confirmations appear in one panel at the top of the screen your pointer is on: a typed question and its answer, a write to review, a step to confirm, the to-dos and the last day's changes. It never brings the helper to the front, so the app you were in keeps your cursor, and a fill or a step still lands there. Esc or a click elsewhere closes it, except while it waits for an answer to a question or a step. Its colours, type and buttons come from `clients/macos/Sources/Theme.swift`. |
 | **Ignores accidental taps** | A hold shorter than 0.3 seconds is dropped silently. |
 | **"I didn't catch that"** | Said out loud when it heard nothing it could recognize. |
 | **Stop an answer (Esc)** | Esc stops the answer while it is being worked out or spoken, and skips any fill. Esc is claimed only while Groot is answering, so other apps keep it the rest of the time. Holding the talk keys again also stops it and starts a new question. |
@@ -82,7 +83,7 @@ every action is a `groot` command run from this repo.
 | **Permissions** | While Accessibility (fill, window text) or Screen Recording (screenshot) is missing, the menu offers **Allow Accessibility…** or **Allow Screen Recording…**. Without them everything else still works. |
 | **Stable signing** | `clients/macos/make-cert.sh` creates a "Groot Local" signing certificate once, in your login keychain; builds signed with it keep their permissions. Without it the build is signed ad hoc and macOS asks again after each build. |
 | **Icon** | The app icon is the seedling on a deep moss tile, each size drawn at its own size, rendered by `clients/macos/make-icon.sh` into `clients/macos/AppIcon.icns`, plus `docs/assets/groot-icon.png` (1024 × 1024) and `docs/assets/groot-social.png` (1280 × 640, GitHub's social preview). |
-| **Self-test** | `Groot.app/Contents/MacOS/Groot --self-test` checks the fill and control rules and when a conversation turn ends, without any app. |
+| **Self-test** | `Groot.app/Contents/MacOS/Groot --self-test` checks fill, control and spoken step confirmation rules. Python tests cover endpointing. |
 | **New Conversation** | A menu item: the next question starts fresh instead of following up on the last answer. |
 | **Pending writes** | The menu bar shows how many writes are waiting, and the menu lists them under **Waiting for Your OK**. Choosing one shows it in full in the panel (what it does, whether it can be undone, every argument) with **Run**, **Reject** or **Later**. Run needs a click: Return never runs a write. An answer that proposed a write says so, with **Review**. |
 | **Starts everything** | At launch it starts the Groot service, and OCP when Groot uses it, unless they already run. The menu's first line says "Groot is ready", or which one is starting or failing. |
@@ -241,6 +242,8 @@ test.
 
 | Command | What it does |
 | --- | --- |
+| `settings` | Lists settings and engine choices. Use `--json`, `set NAME VALUE` or `unset NAME`. |
+| `voice` | Runs voice locally. `voice-devices` lists audio devices, `voice-setup` downloads selected models and `voice-ctl` handles arm, disarm, toggle, stop and status. |
 | `init` | Creates the data folder, API token, `profile.md` and an example `rulebook.toml`. |
 | `serve` | Runs the service on `127.0.0.1:8765`. |
 | `google-login` | Signs in to the assistant's Google account. |

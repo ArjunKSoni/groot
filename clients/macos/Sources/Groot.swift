@@ -22,11 +22,9 @@ enum Groot {
     }
 
     /// Runs `groot <args>` off the main thread. `started` gets the process so it
-    /// can be interrupted (a new question, Esc). `firstLine` gets the first line
-    /// of output as soon as it is printed, on the main thread: `groot ask --json`
-    /// prints its result before it starts speaking.
+    /// can be interrupted by Esc. Sensitive input stays out of process arguments.
     static func run(
-        _ args: [String], started: ((Process) -> Void)? = nil, firstLine: ((String) -> Void)? = nil
+        _ args: [String], input: String? = nil, started: ((Process) -> Void)? = nil
     ) async -> Output {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -38,7 +36,8 @@ enum Groot {
                 let err = Pipe()
                 process.standardOutput = out
                 process.standardError = err
-                process.standardInput = FileHandle.nullDevice
+                let pipe = Pipe()
+                process.standardInput = input == nil ? FileHandle.nullDevice : pipe
                 do {
                     try process.run()
                 } catch {
@@ -46,19 +45,12 @@ enum Groot {
                         returning: Output(status: -1, stdout: "", stderr: "Groot is not installed in \(repo)"))
                     return
                 }
-                if let started { DispatchQueue.main.async { started(process) } }
-                var stdout = Data()
-                var announced = firstLine == nil
-                while true {
-                    let chunk = out.fileHandleForReading.availableData
-                    if chunk.isEmpty { break }
-                    stdout.append(chunk)
-                    if !announced, let end = stdout.firstIndex(of: UInt8(ascii: "\n")) {
-                        announced = true
-                        let line = String(decoding: stdout[..<end], as: UTF8.self)
-                        DispatchQueue.main.async { firstLine?(line) }
-                    }
+                if let input {
+                    try? pipe.fileHandleForWriting.write(contentsOf: Data((input + "\n").utf8))
+                    try? pipe.fileHandleForWriting.close()
                 }
+                if let started { DispatchQueue.main.async { started(process) } }
+                let stdout = out.fileHandleForReading.readDataToEndOfFile()
                 let stderr = err.fileHandleForReading.readDataToEndOfFile()
                 process.waitUntilExit()
                 continuation.resume(
@@ -71,20 +63,6 @@ enum Groot {
     }
 }
 
-/// Speaks the helper's own short messages (errors, "didn't catch that"). The
-/// process is returned so a conversation session can wait until it is quiet.
-@discardableResult
-func say(_ text: String) -> Process? {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-    let input = Pipe()
-    process.standardInput = input
-    guard (try? process.run()) != nil else { return nil }
-    input.fileHandleForWriting.write(Data(text.utf8))
-    try? input.fileHandleForWriting.close()
-    return process
-}
-
 func chime(_ name: String) {
     NSSound(named: NSSound.Name(name))?.play()
 }
@@ -95,7 +73,6 @@ struct HelperError: Error, CustomStringConvertible {
 }
 
 struct ClientSettings: Decodable {
-    let voiceLocale: String
     let serviceHealthUrl: String
     let startService: Bool
     let ocpHealthUrl: String?
@@ -104,7 +81,6 @@ struct ClientSettings: Decodable {
     let helperLinkPath: String
 
     enum CodingKeys: String, CodingKey {
-        case voiceLocale = "voice_locale"
         case serviceHealthUrl = "service_health_url"
         case startService = "start_service"
         case ocpHealthUrl = "ocp_health_url"

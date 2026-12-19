@@ -42,7 +42,7 @@ own**, with **every outside write confirmed by you**.
 | | |
 | --- | --- |
 | **Ask** | "What's on tomorrow?", "Anything from Ariel since this morning?" By voice (hold ⌥/) or by typing (⌥⇧Space). |
-| **Talk it through** | Press ⌥⇧/ and just talk: Groot keeps listening and answers each thing you say, in one conversation, until you press ⌥⇧/ again. |
+| **Talk it through** | Press ⌥⇧/ to arm, say “Hey Groot” and ask your question. Follow up without the wake phrase until Groot sleeps. Press again to disarm. |
 | **See your screen** | Hold ⌥⇧S and Groot gets your front window's text and a screenshot: "what does this error mean?" Only when you ask. |
 | **Fill a field** | "Fill this with my free slots on Thursday" types the answer where your cursor is. Never submits. |
 | **Remind** | One-off or repeating: "every weekday at 9", "every 2 hours from 9 to 6". A chime and the reminder read aloud. |
@@ -125,7 +125,7 @@ open clients/macos/build/Groot.app
 | --- | --- |
 | Hold **⌥/** | Speak, let go: the answer is spoken. Speech is recognized on your Mac. |
 | Hold **⌥⇧S** | The same, with your front window's text and a screenshot. |
-| Press **⌥⇧/** | Start a conversation: keep talking, no keys; Groot answers each time you pause. Press again to end it. |
+| Press **⌥⇧/** | Arm “Hey Groot”. Say “thanks Groot” to sleep, or press again to disarm. |
 | **⌥⇧Space** | Type a question in the Groot panel; tick "Include the … window" to send the window you were in. |
 | **⌥⇧T** | Your to-do list, in the panel; tick one off to finish it. |
 | **⌥⇧B** | Turn the buddy off or on. |
@@ -137,7 +137,7 @@ panel with **Run** and **Reject**, and offers the two permissions the screen
 and fill features need (Accessibility, Screen Recording) until you allow them. Fills never press Enter, and are
 refused in terminals and password fields.
 
-More: [docs/voice.md](docs/voice.md).
+Use **Settings…** in the menu or `groot settings` to choose voice engines. See [Voice](docs/voice.md) and [Raspberry Pi setup](docs/raspberry-pi.md).
 
 ## Reminders, to-dos and memory
 
@@ -211,6 +211,8 @@ you set one up.
 | `groot actions` | Lists writes waiting for your confirmation. |
 | `groot confirm <id>` / `groot reject <id>` | Runs exactly the proposed write, or drops it. |
 | `groot run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `reminders` or `purge` now. |
+| `groot voice-ctl status` | Shows the local listening state. Also accepts `arm`, `disarm`, `toggle` and `stop`. |
+| `groot settings` | Lists and edits validated settings. |
 | `groot stats` | Weekly use: your questions, voice questions, tokens and typical speed. |
 | `groot label-mail` / `groot eval-mail` | Label real mail, then score Groot's triage against you (target 27 of 30). |
 | `groot bakeoff <questions.txt>` | Asks the same questions of several models, for grading. |

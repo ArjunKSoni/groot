@@ -39,7 +39,9 @@ those.
 | `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, evals | agent and everything below it |
 | `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP | domain, errors |
 | `servers/` | First-party MCP servers (`rules`, `memory`, `reminders`, `todos`, `desk`), each runnable as `python -m` | domain, integrations |
-| `voice/` | Speaking answers aloud with `say` for `groot ask --speak`; recognition lives in the helper | config, errors |
+| `voice/` | Shared microphone, wake detection, endpointing, transcription, speech engines and client commands | client, config, errors |
+| `client.py` | Authenticated service requests for CLI and voice | api.auth, config, domain, errors |
+| `settings_catalog.py`, `envfile.py` | Settings schema and validated atomic edits for CLI and Mac | config, registries, errors |
 | `bootstrap.py` | Wiring everything together: the only composition root | everything above |
 | `api/` | HTTP routes and bearer auth | core, bootstrap |
 | `cli.py` | The `groot` command | anything |
@@ -50,7 +52,7 @@ loop never imports a server or an integration.
 
 ## A question, end to end
 
-1. The hotkey runs `groot ask "..."`, which POSTs `{"text": ...}` to `/events` with the bearer token.
+1. Typed questions use `groot ask`. Voice hotkeys reach `groot voice --stdio` over a private pipe. Both use `client.py`, which POSTs `{"text": ...}` to `/events` with the bearer token.
 2. `handle(event)` stamps the current time in your zone. If the last answer came less than `GROOT_CONVERSATION_MINUTES` ago, or the question comes from a conversation session (`in_session`, the helper's ⌥⇧/), it takes that conversation from `core/conversations.py` (in memory only) to follow up on; otherwise it loads `profile.md` and the loop starts a new one.
 3. A new conversation opens a model session with a cacheable system prompt (instructions + profile) and the sorted tool list. The loop sends the question with the date, time, zone and whether a field can be filled. A follow-up adds it to the same session, which keeps its transcript and its taint.
 4. For each tool call the loop asks `domain/permissions.decide`: reads run, writes become **proposals**, and some tools are denied outright after untrusted content.

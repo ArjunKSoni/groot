@@ -1,0 +1,13 @@
+[Unit]
+Description=Groot local Claude proxy
+
+[Service]
+WorkingDirectory=@ROOT@
+Environment="PATH=@PATH@"
+ExecStart=/bin/bash "@ROOT@/deploy/ocp/start.sh"
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=default.target

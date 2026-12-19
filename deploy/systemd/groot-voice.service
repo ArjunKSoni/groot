@@ -1,0 +1,13 @@
+[Unit]
+Description=Groot on-device voice
+After=groot.service sound.target
+
+[Service]
+WorkingDirectory=@ROOT@
+ExecStart="@ROOT@/.venv/bin/groot" voice
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=default.target

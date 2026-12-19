@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from groot import cli
+from groot import client as service_client
 from groot.agent.loop import AgentLoop
 from groot.config import Settings
 from groot.core.actions import ActionExecutor
@@ -219,7 +220,7 @@ def test_cli_prints_one_line_per_entry(
             "confirmed": False,
         },
     ]
-    monkeypatch.setattr(cli, "_request", lambda *a, **k: entries)
+    monkeypatch.setattr(service_client, "request", lambda *a, **k: entries)
 
     # Act
     cli.cmd_history(settings, cli._parser().parse_args(["history"]))

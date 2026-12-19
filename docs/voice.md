@@ -1,15 +1,10 @@
 # Voice and the Mac helper
 
-Hold a key, ask out loud, let go, hear the answer. No typing, no clicking,
-nothing paid, nothing downloaded beyond what macOS already has.
-
-```
-hold ⌥ /  →  "tink"  →  "am I free Thursday 3 to 5?"  →  let go: "pop"  →  Groot answers aloud
-```
-
-- **Hearing you:** Apple's speech recognizer (the Speech framework on macOS 26), on your Mac. Your voice never leaves the machine; only the recognized text goes to Groot, exactly like a typed question. It takes well under a second and a few MB of memory.
-- **Answering:** macOS's built-in `say`.
-- **When it listens:** only while you hold the keys, or while a conversation (⌥⇧/, below) is on. A tap shorter than 0.3 s is ignored. Holding again while it is still speaking stops the old answer.
+Hold ⌥/ to ask one question, or press ⌥⇧/ to arm wake-word listening.
+The Mac helper and [Raspberry Pi](raspberry-pi.md) run the same
+`groot voice` process. It recognizes speech and plays answers on the
+device. Only recognized questions go to the service. A tap shorter than
+0.3 seconds is ignored. Holding again interrupts a spoken answer.
 
 ## Set it up
 
@@ -19,12 +14,12 @@ macOS 26 and the command line tools for `swiftc`:
 ```sh
 xcode-select --install          # once, if `swiftc` is missing
 clients/macos/make-cert.sh      # once: the "Groot Local" signing certificate
+uv sync --locked --extra voice
 clients/macos/build.sh          # builds clients/macos/build/Groot.app
 open clients/macos/build/Groot.app
 ```
 
-The first time you hold ⌥/, macOS asks whether Groot may use the
-microphone: allow it. For screen questions (⌥⇧S) and fills, grant
+Allow microphone access when macOS prompts you. For screen questions (⌥⇧S) and fills, grant
 Accessibility and Screen Recording from the helper's menu. Builds signed with
 the "Groot Local" certificate keep these permissions; without it each rebuild
 is a new ad-hoc signed app and macOS asks again. Turn on **Open at Login** in its menu to start it with
@@ -46,21 +41,62 @@ which. ⌥⇧Space opens the Groot panel for a typed question.
 
 ## Conversation mode
 
-Press ⌥⇧/ once and just talk. No keys to hold:
+1. Press **⌥⇧/** or choose **Arm Groot**. The microphone opens and
+   unrelated speech is discarded on the device.
+2. Say **“Hey Groot, what’s on tomorrow?”** in one breath or wait for the
+   listening sound before your question. A 1.2-second pause ends a turn,
+   with a 30-second limit after speech begins.
+3. Ask **“And Friday?”** without repeating the wake phrase. The microphone
+   closes while Groot answers. **Esc** stops the answer.
+4. Say **“that’s all”** or **“thanks Groot”**, or stay quiet for 20 seconds.
+   Groot waits for the wake phrase again, keeping the conversation.
+5. Press **⌥⇧/** again or choose **Disarm Groot** to close the microphone.
+   Arming and disarming clear the conversation. Hold keys wait until disarm.
 
+An armed session supports the same Mac fills and guarded steps as a hold.
+For screen questions, disarm and hold **⌥⇧S**. A spoken yes or no applies
+only to a visible Mac step confirmation. Pending writes always require
+separate review on the Mac or phone.
+
+## Settings and engines
+
+Open **Settings…** from the seedling menu or run `groot settings`. Both
+read the same catalog. The window applies each saved setting and restarts
+the affected local processes that the helper manages. Restart independently
+managed services yourself. Use the CLI on the service host for remote
+service settings. Secrets are shown only as set or unset.
+
+```sh
+groot settings --json
+groot settings set voice_awake_seconds 30
+groot settings unset voice_awake_seconds
+groot voice-devices
+groot voice-ctl status
 ```
-press ⌥⇧/  →  "glass"  →  "tink"  →  "what's on tomorrow?"  →  pause: "pop"  →  Groot answers
-           →  "tink"  →  "move the second one?"  →  pause: "pop"  →  Groot answers  →  …
-press ⌥⇧/  →  "bottle": Groot stops listening
+
+| Setting | Choices |
+| --- | --- |
+| `voice_stt` | `apple` on Mac, `whisper`, `vosk` |
+| `voice_tts` | `say` on Mac, `piper`, `espeak` with eSpeak NG installed |
+| `voice_wake` | `phrase` uses the selected transcriber, `vosk` uses a limited vocabulary |
+| `voice_chimes` | `system` on Mac, `tones`, `off` |
+| `voice_wake_phrases`, `voice_sleep_phrases` | Comma-separated phrases |
+| `voice_pause_seconds`, `voice_awake_seconds` | End-of-turn pause and silent time before sleep |
+| `voice_arm_at_start` | Defaults to false on the Mac. The Pi installer sets true. |
+
+Install the optional engines you want, select them, then download the
+configured models and restart the helper. Keep the same extras on later
+syncs. The default Mac engines use Apple's speech assets and system voice.
+
+```sh
+uv sync --locked --extra voice --extra whisper --extra vosk --extra piper
+.venv/bin/groot settings set voice_stt whisper
+.venv/bin/groot voice-setup
 ```
 
-- **Your turn ends when you pause:** 1.2 seconds with no new words. It goes by the words the recognizer hears, not loudness, so a fan or music without speech doesn't start a turn. A turn longer than 30 seconds ends anyway.
-- **One conversation:** every turn follows up on the last, however long you were quiet. It starts fresh after 30 turns, after an answer that didn't finish, or when you say "new question". Starting and ending a session both clear the conversation, so a ⌥/ question afterwards starts fresh.
-- **It never hears itself:** the microphone is off from the "pop" until the answer (and any message from the helper) has been spoken, then "tink" says it is listening again. To cut an answer short press Esc: it stops and listens again.
-- **What it can do:** the same as a held question: answers, proposals, fills into the focused field and steps on your Mac. A screen capture isn't sent in a session; hold ⌥⇧S after ending it.
-- **While it is on**, ⌥/ and ⌥⇧S do nothing, the buddy shows it listening, and the menu has **End Conversation** (or **Start Conversation** when it is off).
-
-Your voice stays on the Mac exactly as with a held question: only the recognized text of each turn goes to Groot.
+On a machine without the helper, start `groot voice` and use
+`groot voice-ctl arm`, `disarm`, `toggle`, `stop` or `status` from
+another terminal. Stop interrupts the current reply. Disarm closes the mic.
 
 Check recognition without the microphone:
 

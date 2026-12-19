@@ -1,0 +1,85 @@
+"""Talking to the running service: what every client sends and how long it waits.
+
+The `groot` client commands and the voice runtime (`groot voice`) both ask
+through here, so a question travels the same way whoever asks it.
+"""
+
+from pathlib import Path
+from typing import Any
+
+import httpx2
+from pydantic import ValidationError
+
+from groot.api.auth import read_token
+from groot.config import Settings
+from groot.domain.screen import ScreenCapture
+from groot.errors import GrootError
+
+# Seconds a client waits for the service: a question, or a task on the Mac.
+ASK_TIMEOUT = 180.0
+CONTROL_TIMEOUT = 900.0
+
+
+def request(
+    settings: Settings,
+    method: str,
+    path: str,
+    payload: dict[str, object] | None = None,
+    *,
+    timeout: float = ASK_TIMEOUT,
+) -> Any:
+    token = read_token(settings.api_token_path)
+    try:
+        response = httpx2.request(
+            method,
+            settings.base_url + path,
+            json=payload,
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=timeout,
+        )
+    except httpx2.ConnectError:
+        raise GrootError("the service is not running; start it with `groot serve`") from None
+    except httpx2.TimeoutException:
+        raise GrootError("the service took too long to answer") from None
+    except httpx2.HTTPError:
+        raise GrootError("the connection to the service failed") from None
+    is_json = response.headers.get("content-type", "").startswith("application/json")
+    try:
+        body = response.json() if is_json else None
+    except ValueError:
+        raise GrootError("the service returned invalid JSON") from None
+    if response.is_error:
+        # Validation errors can include the original question or a screen capture.
+        detail = body.get("detail") if isinstance(body, dict) else None
+        reason = detail if isinstance(detail, str) else "request failed"
+        raise GrootError(f"service error {response.status_code}: {reason}")
+    return body
+
+
+def take_screen(path: Path) -> dict[str, Any]:
+    """Reads the helper's capture of the front window, then deletes it at once."""
+    try:
+        return ScreenCapture.model_validate_json(path.read_bytes()).model_dump()
+    except OSError as exc:
+        raise GrootError(f"cannot read the screen capture: {exc.strerror}") from None
+    except ValidationError as exc:
+        raise GrootError(f"the screen capture is not valid: {exc.error_count()} error(s)") from None
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def ask(settings: Settings, event: dict[str, object]) -> dict[str, Any]:
+    """Posts one question event and returns the service's whole result."""
+    timeout = CONTROL_TIMEOUT if event.get("can_control") else ASK_TIMEOUT
+    body: dict[str, Any] = request(settings, "POST", "/events", event, timeout=timeout)
+    if not isinstance(body, dict) or not isinstance(body.get("answer"), str):
+        raise GrootError("the service returned an invalid answer")
+    return body
+
+
+def spoken_reply(body: dict[str, Any]) -> str:
+    """What a voice client says for a result: the answer, and a word on any proposal."""
+    spoken: str = body["answer"]
+    if body.get("proposals"):
+        spoken += "\nNothing has run yet: it waits for your OK."
+    return spoken

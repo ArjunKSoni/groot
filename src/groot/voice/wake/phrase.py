@@ -1,0 +1,62 @@
+"""Hears the wake phrase with the configured transcriber: no extra model, any
+language it knows. Best with engines that report words as they come (apple,
+vosk); with whisper it checks each thing said once a pause ends it."""
+
+from groot.voice.audio import FRAME_SECONDS
+from groot.voice.base import TranscriptStream, WakeDetector, WakeStream
+from groot.voice.endpoint import Endpointer
+from groot.voice.phrases import contains, phrases
+
+# A wake phrase is short: anything longer is talk to someone else, started afresh.
+LONGEST_SECONDS = 8.0
+
+
+class PhraseWake(WakeDetector):
+    name = "phrase"
+
+    def prepare(self) -> None:
+        self.transcriber.prepare()
+
+    def open(self) -> WakeStream:
+        return _PhraseStream(self)
+
+
+class _PhraseStream(WakeStream):
+    def __init__(self, detector: PhraseWake) -> None:
+        self._detector = detector
+        self._wake = phrases(detector.settings.voice_wake_phrases)
+        self._pause = detector.settings.voice_pause_seconds
+        self._stream: TranscriptStream = detector.transcriber.open()
+        self._endpointer = Endpointer(self._pause, LONGEST_SECONDS)
+        self._at = 0.0
+
+    def feed(self, frame: bytes) -> bool:
+        self._at += FRAME_SECONDS
+        if self._stream.feed(frame):
+            self._endpointer.heard(self._at)
+        if contains(self._stream.partial(), self._wake):
+            return True
+        if self._endpointer.finished(self._at):
+            self.utterance = self._stream.finish()
+            if contains(self.utterance, self._wake):
+                return True
+            self.utterance = None
+            self._restart()
+        elif (
+            not self._endpointer.started
+            and self._at >= LONGEST_SECONDS
+            and not self._stream.partial()
+        ):
+            # Silence must not grow a batch recognizer's audio buffer forever.
+            self._stream.cancel()
+            self._restart()
+        return False
+
+    def _restart(self) -> None:
+        self._stream = self._detector.transcriber.open()
+        self._endpointer = Endpointer(self._pause, LONGEST_SECONDS)
+        self._at = 0.0
+
+    def close(self) -> None:
+        if self.utterance is None:
+            self._stream.cancel()

@@ -1,0 +1,131 @@
+"""Every setting, described for a person: `groot settings` and the Mac helper's
+Settings window are both drawn from this, so a new setting in `config.py`
+shows up in both without any other change.
+
+Changing a setting validates the whole configuration with the new value first,
+then rewrites that one line of `.env`.
+"""
+
+import os
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, Literal, cast, get_args, get_origin
+
+from pydantic import SecretStr, ValidationError
+from pydantic.fields import FieldInfo
+from pydantic_settings import SettingsError
+
+from groot import envfile
+from groot.config import Settings
+from groot.errors import ConfigError
+
+Kind = Literal["bool", "int", "float", "text", "path", "choice", "secret"]
+
+
+def _engine_choices() -> dict[str, Callable[[], list[str]]]:
+    """Settings whose choices are a registry's names."""
+    from groot.llm.registry import PROVIDERS
+    from groot.voice.registry import SYNTHESIZERS, TRANSCRIBERS, WAKE_DETECTORS
+
+    return {
+        "llm_provider": lambda: sorted(PROVIDERS),
+        "voice_stt": lambda: sorted(TRANSCRIBERS),
+        "voice_tts": lambda: sorted(SYNTHESIZERS),
+        "voice_wake": lambda: sorted(WAKE_DETECTORS),
+    }
+
+
+def env_name(name: str) -> str:
+    prefix = Settings.model_config.get("env_prefix", "")
+    return f"{prefix}{name}".upper()
+
+
+def env_file() -> Path:
+    return Path(cast(str, Settings.model_config.get("env_file")))
+
+
+def _kind(field: FieldInfo, choices: list[str]) -> Kind:
+    annotation = field.annotation
+    if choices or get_origin(annotation) is Literal:
+        return "choice"
+    kinds: dict[object, Kind] = {
+        bool: "bool",
+        int: "int",
+        float: "float",
+        SecretStr: "secret",
+        Path: "path",
+    }
+    return kinds.get(annotation, "text")
+
+
+def _shown(value: object) -> object:
+    """A value as the catalog shows it: secrets only as whether they are set."""
+    if isinstance(value, SecretStr):
+        return bool(value.get_secret_value())
+    if isinstance(value, Path):
+        return str(value)
+    return value
+
+
+def catalog(settings: Settings, path: Path) -> dict[str, Any]:
+    engines = _engine_choices()
+    entries = []
+    for name, field in Settings.model_fields.items():
+        extra = field.json_schema_extra if isinstance(field.json_schema_extra, dict) else {}
+        choices = engines[name]() if name in engines else []
+        if get_origin(field.annotation) is Literal:
+            choices = [str(choice) for choice in get_args(field.annotation)]
+        default = None if field.is_required() else field.get_default(call_default_factory=True)
+        entries.append(
+            {
+                "name": name,
+                "env": env_name(name),
+                "group": extra.get("group", "Other"),
+                "scope": extra.get("scope", "service"),
+                "help": field.description or "",
+                "kind": _kind(field, choices),
+                "choices": choices,
+                "default": None if default is None else _shown(default),
+                "value": _shown(getattr(settings, name)),
+                "in_env_file": envfile.has(path, env_name(name)),
+                # Set in the process environment, which wins over .env: not editable here.
+                "from_environment": env_name(name) in os.environ,
+            }
+        )
+    return {
+        "env_file": str(path),
+        "service_here": not settings.service_url,
+        "settings": entries,
+    }
+
+
+def change(path: Path, name: str, value: str | None) -> None:
+    """Sets one setting in `.env` (None removes it, back to its default), after
+    checking the whole configuration is still valid with it."""
+    if name not in Settings.model_fields:
+        raise ConfigError(f"no setting {name!r}; see `groot settings`")
+    if name in _engine_choices() and value is not None and value not in _engine_choices()[name]():
+        known = ", ".join(_engine_choices()[name]())
+        raise ConfigError(f"{name} must be one of: {known}")
+    key = env_name(name)
+    if key in os.environ:
+        raise ConfigError(f"{key} is set in the environment, which overrides .env")
+
+    def validate(candidate: Path) -> None:
+        try:
+            updated = Settings(_env_file=candidate)
+        except ValidationError as exc:
+            reasons = ", ".join(str(error["msg"]) for error in exc.errors())
+            raise ConfigError(f"{name} not changed: {reasons}") from None
+        except SettingsError:
+            raise ConfigError(f"Cannot read the proposed setting {name}") from None
+        current = getattr(updated, name)
+        if isinstance(current, SecretStr):
+            current = current.get_secret_value()
+        if value is not None and isinstance(current, str) and "$" in value and current != value:
+            raise ConfigError(f"{name} would be changed by .env expansion or validation")
+
+    try:
+        envfile.change(path, key, value, validate)
+    except OSError as exc:
+        raise ConfigError(f"Could not save {name}: {exc.strerror}") from None

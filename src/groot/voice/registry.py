@@ -1,0 +1,52 @@
+"""Speech engine registry. A new engine is a file in stt/, tts/ or wake/ plus one line here.
+
+Every engine is open to every client: which one runs is a setting
+(GROOT_VOICE_STT, GROOT_VOICE_TTS, GROOT_VOICE_WAKE), never a client's choice.
+"""
+
+from groot.config import Settings
+from groot.errors import ConfigError
+from groot.voice.base import Synthesizer, Transcriber, WakeDetector
+from groot.voice.stt.apple import AppleTranscriber
+from groot.voice.stt.vosk import VoskTranscriber
+from groot.voice.stt.whisper import WhisperTranscriber
+from groot.voice.tts.espeak import EspeakSynthesizer
+from groot.voice.tts.piper import PiperSynthesizer
+from groot.voice.tts.say import SaySynthesizer
+from groot.voice.wake.phrase import PhraseWake
+from groot.voice.wake.vosk import VoskWake
+
+TRANSCRIBERS: dict[str, type[Transcriber]] = {
+    AppleTranscriber.name: AppleTranscriber,
+    VoskTranscriber.name: VoskTranscriber,
+    WhisperTranscriber.name: WhisperTranscriber,
+}
+SYNTHESIZERS: dict[str, type[Synthesizer]] = {
+    SaySynthesizer.name: SaySynthesizer,
+    PiperSynthesizer.name: PiperSynthesizer,
+    EspeakSynthesizer.name: EspeakSynthesizer,
+}
+WAKE_DETECTORS: dict[str, type[WakeDetector]] = {
+    PhraseWake.name: PhraseWake,
+    VoskWake.name: VoskWake,
+}
+
+
+def _pick[T](engines: dict[str, type[T]], chosen: str, what: str) -> type[T]:
+    try:
+        return engines[chosen]
+    except KeyError:
+        known = ", ".join(sorted(engines))
+        raise ConfigError(f"unknown {what} {chosen!r}; known: {known}") from None
+
+
+def build_transcriber(settings: Settings) -> Transcriber:
+    return _pick(TRANSCRIBERS, settings.voice_stt, "speech to text engine")(settings)
+
+
+def build_synthesizer(settings: Settings) -> Synthesizer:
+    return _pick(SYNTHESIZERS, settings.voice_tts, "text to speech engine")(settings)
+
+
+def build_wake(settings: Settings, transcriber: Transcriber) -> WakeDetector:
+    return _pick(WAKE_DETECTORS, settings.voice_wake, "wake engine")(settings, transcriber)

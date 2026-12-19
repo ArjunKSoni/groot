@@ -33,7 +33,6 @@ def test_helper_starts_the_service_and_ocp_on_this_mac(
 
     # Assert
     assert data == {
-        "voice_locale": "hi-IN",
         "service_health_url": "http://127.0.0.1:8765/health",
         "start_service": True,
         "ocp_health_url": "http://127.0.0.1:3456/health",

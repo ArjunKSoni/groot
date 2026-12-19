@@ -1,0 +1,143 @@
+// A private pipe to one voice runtime. Commands and events never go to a log.
+import Foundation
+
+struct VoiceEvent: Decodable {
+    let event: String
+    let state: String?
+    let armed: Bool?
+    let level: Float?
+    let text: String?
+    let message: String?
+    let reply: Reply?
+    let turn: Int?
+    let id: String?
+}
+
+@MainActor
+final class VoiceLink {
+    private var process: Process?
+    private var input: FileHandle?
+    private var failures = 0
+    private var retry: Task<Void, Never>?
+    private var question: (id: String, answer: (String) -> Void)?
+    private(set) var ready = false
+    private(set) var issue: String?
+    var receive: ((VoiceEvent) -> Void)?
+    var disconnected: (() -> Void)?
+
+    func start() {
+        guard process == nil else { return }
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: Groot.repo + "/.venv/bin/groot")
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = Groot.toolPath
+        child.environment = environment
+        child.arguments = ["voice", "--stdio", "--fill", "--control"]
+        child.currentDirectoryURL = URL(fileURLWithPath: Groot.repo)
+        let commands = Pipe(), events = Pipe(), errors = Pipe()
+        child.standardInput = commands
+        child.standardOutput = events
+        child.standardError = errors
+        let started = Date()
+        do {
+            try child.run()
+        } catch {
+            issue = "Unable to start voice. Check Groot’s installation."
+            return
+        }
+        process = child
+        input = commands.fileHandleForWriting
+        // Drain stderr separately. Only surface CLI startup failures, never transcripts.
+        DispatchQueue.global().async { [weak self] in
+            let data = errors.fileHandleForReading.readDataToEndOfFile()
+            let message = String(decoding: data, as: UTF8.self).split(separator: "\n").last.map(String.init)
+            child.waitUntilExit()
+            DispatchQueue.main.async {
+                guard let self, self.process === child else { return }
+                self.stop()
+                self.issue = message?.hasPrefix("groot: ") == true ? message : "Voice stopped unexpectedly."
+                self.failures = Date().timeIntervalSince(started) < 15 ? self.failures + 1 : 0
+                if self.failures < 3 {
+                    self.retry = Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        if !Task.isCancelled { self.start() }
+                    }
+                }
+            }
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var buffer = Data()
+            while true {
+                let chunk = events.fileHandleForReading.availableData
+                if chunk.isEmpty { return }
+                buffer.append(chunk)
+                while let end = buffer.firstIndex(of: 10) {
+                    let line = buffer[..<end]
+                    buffer.removeSubrange(...end)
+                    guard let event = try? JSONDecoder().decode(VoiceEvent.self, from: line) else { continue }
+                    DispatchQueue.main.async {
+                        guard let self, self.process === child else { return }
+                        self.handle(event)
+                    }
+                }
+            }
+        }
+    }
+
+    func stop() {
+        retry?.cancel()
+        question = nil
+        ready = false
+        try? input?.close()
+        input = nil
+        process = nil
+        disconnected?()
+    }
+
+    func restart() async {
+        let old = process
+        stop()
+        failures = 0
+        for _ in 0..<60 where old?.isRunning == true {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        if old?.isRunning == true { old?.terminate() }
+        start()
+    }
+
+    func send(_ command: String, _ fields: JSON = [:]) {
+        guard ready, let input, process?.isRunning == true else { return }
+        var message = fields
+        message["command"] = command
+        guard var line = try? JSONSerialization.data(withJSONObject: message) else { return }
+        line.append(10)
+        try? input.write(contentsOf: line)
+    }
+
+    // A spoken reply belongs to exactly one visible Mac step. Proposed writes
+    // are reviewed separately and never use this path.
+    func ask(_ prompt: String, answer: @escaping (String) -> Void) {
+        let id = UUID().uuidString
+        question = (id, answer)
+        send("say", ["id": id, "text": prompt])
+    }
+
+    func endQuestion() {
+        question = nil
+        send("hear_stop")
+    }
+
+    private func handle(_ event: VoiceEvent) {
+        if event.event == "ready" {
+            ready = true
+            issue = nil
+        }
+        if event.event == "said" || event.event == "heard_one" {
+            guard let current = question, current.id == event.id else { return }
+            if let text = event.text { current.answer(text) }
+            if question?.id == current.id { send("hear_one", ["id": current.id]) }
+            return
+        }
+        receive?(event)
+    }
+}
