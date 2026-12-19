@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     llm_provider: str = "anthropic"
     anthropic_model: str = "claude-opus-5-5"
     openai_model: str = ""  # set to use or compare OpenAI models
+    # OpenAI models on your ChatGPT plan, no API key: `groot chatgpt-login` once.
+    chatgpt_model: str = "gpt-6.2-sol"
     # Any OpenAI-compatible Chat Completions server, such as OCP on your Claude
     # subscription (docs/ocp.md). Plain http only to this machine.
     compat_base_url: str = "http://127.0.0.1:3456/v1"
@@ -154,6 +156,11 @@ class Settings(BaseSettings):
     @property
     def google_token_path(self) -> Path:
         return self.data_dir / "google-token.json"
+
+    @property
+    def chatgpt_auth_path(self) -> Path:
+        """The ChatGPT sign-in: tokens read by the ChatGPT adapter alone."""
+        return self.data_dir / "chatgpt-auth.json"
 
     @property
     def rulebook_path(self) -> Path:

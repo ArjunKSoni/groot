@@ -100,6 +100,8 @@ Then edit `~/.groot/profile.md` (who you are, read on every question) and
 `~/.groot/rulebook.toml` (your mail rules).
 
 > [!TIP]
+> Have ChatGPT Plus or Pro instead? Set `GROOT_LLM_PROVIDER=chatgpt` and run
+> `uv run groot chatgpt-login` once: Groot uses your plan, no API key.
 > Another model? Set `GROOT_LLM_PROVIDER` to `openai` (with `GROOT_OPENAI_MODEL`)
 > or `openai_compatible` (with `GROOT_COMPAT_BASE_URL` and `GROOT_COMPAT_MODEL`)
 > in `.env`. Every setting is in [docs/features.md](docs/features.md).
@@ -187,7 +189,7 @@ Four steps cut the assistant off completely. Do them in this order:
 1. **Delete the Gmail forwarding filters** in your real account, so no new mail reaches the assistant's account.
 2. **Remove the calendar share** from your real calendar (Settings → your calendar → Share with specific people).
 3. **Revoke the app** at <https://myaccount.google.com/permissions> while signed in to the assistant's account, then delete `~/.groot/google-token.json`.
-4. **Delete the model API key** in the Anthropic Console (or run `ant auth logout`).
+4. **Delete the model API key** in the Anthropic Console (or run `ant auth logout`). On a ChatGPT plan, run `groot chatgpt-logout`, which revokes Groot's sign-in.
 
 To stop the service as well: `launchctl bootout gui/$(id -u)/io.groot.agent` on
 the laptop, or `docker compose -f deploy/docker/compose.yaml down` on the box.
@@ -201,6 +203,7 @@ you set one up.
 | `groot init` | Creates `~/.groot` with an API token, `profile.md` and an example `rulebook.toml`. |
 | `groot serve` | Runs the local service on `127.0.0.1:8765`. |
 | `groot google-login` | Signs in to the assistant's Google account with the scopes your settings need. |
+| `groot chatgpt-login` | Signs in with ChatGPT so Groot uses your Plus or Pro plan for the model (`chatgpt-logout` to revoke). |
 | `groot rules-check` | Validates your mail rulebook and lists its rules. |
 | `groot notify-test` | Sends a test message to your notification channel. |
 | `groot ask "..."` | Asks a question. Any write it proposes is printed in full. `--speak` also says the answer. |

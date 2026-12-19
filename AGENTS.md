@@ -37,8 +37,9 @@ bodies, attachments or links.
 ### Plugin-Based LLM Layer
 
 The loop depends on `llm/base.py` and never imports a vendor SDK. Vendor code
-lives only in its adapter (`llm/anthropic.py`, `llm/openai.py`,
-`llm/openai_compatible.py` for OCP and other Chat Completions servers). A new provider is a new
+lives only in its adapter (`llm/anthropic.py`, `llm/openai.py`, `llm/chatgpt.py` with
+its sign-in in `llm/chatgpt_auth.py`, `llm/openai_compatible.py` for OCP and other Chat
+Completions servers). A new provider is a new
 adapter plus one line in `llm/registry.py`. Adapters keep the vendor-format
 transcript inside their `LLMSession` and replay assistant turns unchanged.
 
