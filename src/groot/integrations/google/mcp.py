@@ -14,21 +14,21 @@ from mcp.types import CallToolResult, TextContent
 
 from groot.errors import ToolError
 from groot.integrations.google.oauth import GoogleTokenStore
-from groot.tools.connect import open_client
+from groot.tools.connect import ClientTarget, open_client
 
 
 class GoogleMCP:
     """Opens a short-lived MCP session per operation, with a fresh access token."""
 
-    def __init__(self, url: str, tokens: GoogleTokenStore, service: str) -> None:
-        self._url = url
+    def __init__(self, target: ClientTarget, tokens: GoogleTokenStore, service: str) -> None:
+        self._target = target
         self._tokens = tokens
         self._service = service
 
     @asynccontextmanager
     async def session(self) -> AsyncIterator["GoogleSession"]:
         headers = {"Authorization": f"Bearer {await self._tokens.access_token()}"}
-        async with open_client(self._url, headers=headers) as client:
+        async with open_client(self._target, headers=headers) as client:
             yield GoogleSession(client, self._service)
 
 

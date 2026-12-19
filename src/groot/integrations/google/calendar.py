@@ -17,17 +17,24 @@ MAX_PAGES = 4
 
 
 class GoogleCalendarSource:
-    def __init__(self, mcp: GoogleMCP, calendar_id: str, tz: ZoneInfo) -> None:
+    """Events from every calendar shared with the assistant account, as one list."""
+
+    def __init__(self, mcp: GoogleMCP, calendar_ids: list[str], tz: ZoneInfo) -> None:
         self._mcp = mcp
-        self._calendar_id = calendar_id
+        self._calendar_ids = calendar_ids
         self._tz = tz
 
     async def list_events(
         self, start: datetime, end: datetime, query: str | None = None
     ) -> list[CalendarEvent]:
+        # A meeting on two of your calendars has the same id on both: keep one.
+        events: dict[str, CalendarEvent] = {}
         async with self._mcp.session() as session:
-            raw = await list_raw_events(session, self._calendar_id, start, end, self._tz, query)
-        return [parse_event(item, self._tz) for item in raw]
+            for calendar_id in self._calendar_ids:
+                raw = await list_raw_events(session, calendar_id, start, end, self._tz, query)
+                for item in raw:
+                    events.setdefault(item["id"], parse_event(item, self._tz))
+        return sorted(events.values(), key=lambda event: event.bounds(self._tz)[0])
 
 
 class GoogleHoldCalendar:

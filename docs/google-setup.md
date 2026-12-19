@@ -17,8 +17,20 @@ Checked against Google's guide on 9 Dec 2026:
 
 1. Create a new Google account for the assistant and turn on 2-step verification.
 2. In your **real** calendar: Settings → your calendar → Share with specific people → add the assistant account with **See all event details**.
-3. Put your real address in `.env` as `GROOT_GOOGLE_CALENDAR_ID`.
+3. Put your real address in `.env` as `GROOT_GOOGLE_CALENDAR_ID`. To read more
+   calendars, share each one with the assistant account too and list them
+   comma separated: `GROOT_GOOGLE_CALENDAR_ID=you@gmail.com, you@work.com`.
+   Groot merges them into one list, and a meeting on two of them shows once.
 4. In your **real** Gmail, add the assistant account as a forwarding address, then create filters that forward only matching new mail. Never forward OTPs, password resets, bank, ID or medical mail. Groot's safety rules drop those too, as a second line.
+
+### An Outlook or Microsoft 365 calendar
+
+In Outlook on the web: Settings → Calendar → Shared calendars → **Publish a
+calendar**, with **Can view all details**, and copy the ICS link. In the
+assistant account's Google Calendar: Other calendars → **+** → **From URL**,
+and paste it. Add that calendar's ID (its settings → Integrate calendar) to
+`GROOT_GOOGLE_CALENDAR_ID`. Google refreshes subscribed calendars only every
+few hours, and anyone with the ICS link can read the calendar: keep it private.
 
 ## 2. The Google Cloud project (signed in as the assistant account)
 

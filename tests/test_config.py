@@ -74,3 +74,23 @@ def test_remote_service_must_be_https(tmp_path: Path) -> None:
             service_url=service_url,
             _env_file=None,
         )
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("you@example.com", ["you@example.com"]),
+        (" you@example.com, work@example.com ,, ", ["you@example.com", "work@example.com"]),
+    ],
+)
+def test_calendar_ids_are_comma_separated(tmp_path: Path, value: str, expected: list[str]) -> None:
+    # Arrange
+    settings = Settings(
+        data_dir=tmp_path, timezone="Asia/Kolkata", google_calendar_id=value, _env_file=None
+    )
+
+    # Act
+    ids = settings.google_calendar_ids
+
+    # Assert
+    assert ids == expected

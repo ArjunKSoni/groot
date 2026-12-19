@@ -160,7 +160,7 @@ def build_sources(settings: Settings) -> Sources:
     )
     calendar_mcp = GoogleMCP(_url(upstream, CALENDAR_SERVER), tokens, "Google Calendar")
     return Sources(
-        calendar=GoogleCalendarSource(calendar_mcp, settings.google_calendar_id, tz),
+        calendar=GoogleCalendarSource(calendar_mcp, settings.google_calendar_ids, tz),
         mail=(
             GmailSource(GoogleMCP(_url(upstream, MAIL_SERVER), tokens, "Gmail"), tz)
             if mail_on

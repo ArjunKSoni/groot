@@ -288,10 +288,13 @@ class Settings(BaseSettings):
         SecretStr(""), group="Notifications", help="Discord webhook URL."
     )
 
-    # The calendar to read: your own address once it is shared with the
-    # assistant's account, or "primary" for the assistant account's own.
+    # The calendars to read, comma separated: your own address once it is
+    # shared with the assistant's account, any other calendar shared with it or
+    # subscribed in it, or "primary" for the assistant account's own.
     google_calendar_id: str = setting(
-        "primary", group="Google", help="The calendar to read: usually your own address."
+        "primary",
+        group="Google",
+        help="The calendars to read, comma separated: usually your own address.",
     )
     google_client_id: str = setting("", group="Google", help="Google sign-in app client id.")
     google_client_secret: SecretStr = setting(
@@ -360,6 +363,10 @@ class Settings(BaseSettings):
     @cached_property
     def tz(self) -> ZoneInfo:
         return ZoneInfo(self.timezone)
+
+    @property
+    def google_calendar_ids(self) -> list[str]:
+        return [part.strip() for part in self.google_calendar_id.split(",") if part.strip()]
 
     @property
     def db_path(self) -> Path:

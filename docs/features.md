@@ -103,7 +103,7 @@ The helper runs `groot` commands from this repo.
 | **Built-in calendar rules** | Cancelled events and events you declined are dropped before the model sees them. Groot tells the model how many each rule hid. |
 | **Only safe fields** | The model sees title, time, location, other attendees and your response. Never descriptions, attachments, video-call codes or links. |
 | **Local times** | All times are shown in your time zone (`GROOT_TIMEZONE`). |
-| **Which calendar** | `GROOT_GOOGLE_CALENDAR_ID`, usually your own address, shared with the assistant's Google account. |
+| **Which calendars** | `GROOT_GOOGLE_CALENDAR_ID`, usually your own address, shared with the assistant's Google account. List several, comma separated, to read them as one calendar. |
 | **Sample data** | With `GROOT_GOOGLE_SOURCE=fixture` (the default) it answers from `config/fixtures/calendar.json`, shifted to the current week, so you can try everything before connecting Google. |
 
 ## 4. Mail and your rulebook
@@ -369,7 +369,7 @@ All in `.env` (see `.env.example`).
 | `GROOT_GOOGLE_SOURCE` | `fixture` | `google` for real data, `fixture` for samples. |
 | `GROOT_FIXTURES_DIR` | `config/fixtures` | Sample data. |
 | `GROOT_GOOGLE_CLIENT_ID` / `_SECRET` | empty | Google sign-in app. |
-| `GROOT_GOOGLE_CALENDAR_ID` | `primary` | Calendar to read. |
+| `GROOT_GOOGLE_CALENDAR_ID` | `primary` | Calendars to read, comma separated. |
 | `GROOT_GOOGLE_REDIRECT_PORT` | `8766` | Sign-in callback port. |
 | `GROOT_HOLDS_ENABLED` | `false` | Calendar holds on or off. |
 | `GROOT_HOLDS_CALENDAR_ID` | `primary` | Calendar for holds. |
