@@ -3,6 +3,7 @@
 In a conversation session (the helper's ⌥⇧/) it continues however long the pause.
 """
 
+import asyncio
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from typing import Any
@@ -15,12 +16,9 @@ from groot import cli
 from groot import client as service_client
 from groot.agent.loop import AgentLoop, Conversation
 from groot.config import Settings
-from groot.core.conversations import (
-    MAX_QUESTIONS,
-    MAX_SESSION_QUESTIONS,
-    Conversations,
-    fresh_start,
-)
+from groot.core.conversations import MAX_QUESTIONS, Conversations, fresh_start
+from groot.core.events import UserMessage
+from groot.core.handler import EventHandler
 from groot.domain.permissions import PermissionLevel
 from groot.domain.screen import ScreenCapture
 from groot.llm.base import ModelTurn
@@ -131,12 +129,13 @@ async def test_a_screen_in_a_follow_up_taints_the_conversation(settings: Setting
         )
         talk = loop.start("")
         await loop.run("hi", talk, now=NOW, request_id="r1")
-        assert not talk.state.read_untrusted
+        tainted_before = talk.state.read_untrusted
 
         # Act
         await loop.run("what's this?", talk, now=NOW, request_id="r2", screen=screen)
 
     # Assert
+    assert not tainted_before
     assert talk.state.read_untrusted
 
 
@@ -219,13 +218,8 @@ def test_a_session_keeps_its_conversation_with_follow_ups_off(settings: Settings
     assert taken is talk
 
 
-@pytest.mark.parametrize(
-    ("questions", "continues"),
-    [(MAX_QUESTIONS, True), (MAX_SESSION_QUESTIONS, False)],
-)
-def test_a_session_carries_on_past_the_follow_up_limit(
-    settings: Settings, questions: int, continues: bool
-) -> None:
+@pytest.mark.parametrize("questions", [MAX_QUESTIONS, 30, 100])
+def test_a_session_carries_on_past_the_follow_up_limit(settings: Settings, questions: int) -> None:
     # Arrange
     talks = Conversations(timedelta(minutes=5))
     talk = conversation(ScriptedProvider(settings, []))
@@ -236,7 +230,41 @@ def test_a_session_carries_on_past_the_follow_up_limit(
     taken = talks.take(NOW, in_session=True)
 
     # Assert
-    assert (taken is talk) is continues
+    assert taken is talk
+
+
+@pytest.mark.anyio
+async def test_a_late_reply_cannot_restore_a_disarmed_conversation(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    provider = ScriptedProvider(settings, [text_turn("Late."), text_turn("Fresh.")])
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    complete = ScriptedSession.complete
+
+    async def delayed(session: ScriptedSession) -> ModelTurn:
+        started.set()
+        await finish.wait()
+        return await complete(session)
+
+    monkeypatch.setattr(ScriptedSession, "complete", delayed)
+    async with ToolHub(servers()) as hub:
+        conn = connect(None)
+        loop = AgentLoop(provider, hub, ActionStore(conn), writes=WriteLog(conn), max_rounds=4)
+        handler = EventHandler(settings, loop, RequestLog(conn), {})
+        message = UserMessage(text="first?", client="voice", in_session=True)
+        pending = asyncio.create_task(handler.handle(message))
+        await asyncio.wait_for(started.wait(), timeout=3)
+
+        # Act
+        handler.forget_conversation()
+        finish.set()
+        await pending
+        await handler.handle(UserMessage(text="next?", client="voice"))
+
+    # Assert
+    assert len(provider.systems) == 2
 
 
 def test_a_question_outside_the_session_keeps_the_window(settings: Settings) -> None:

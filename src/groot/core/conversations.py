@@ -14,10 +14,8 @@ from datetime import datetime, timedelta
 
 from groot.agent.loop import Conversation
 
-# A conversation this long starts fresh, so the transcript (and its cost) stays small.
+# Ordinary follow-ups start fresh at this limit. Explicit sessions end on reset.
 MAX_QUESTIONS = 10
-# A session is one long talk, so it carries on longer before starting fresh.
-MAX_SESSION_QUESTIONS = 30
 
 _FRESH_START = re.compile(r"^\s*new (?:question|topic|conversation)\b[\s,.:;!?-]*", re.IGNORECASE)
 
@@ -44,17 +42,16 @@ class Conversations:
     def take(self, now: datetime, *, in_session: bool = False) -> Conversation | None:
         """The conversation to continue, if one is still open.
 
-        In a session the window does not apply: the user is still talking.
+        An explicit session continues across pauses and question counts.
         Taking it empties the slot, so a second question asked before the first
         is answered starts its own conversation instead of sharing a transcript.
         """
         kept, self._kept = self._kept, None
         if kept is None:
             return None
-        if not in_session and now - kept.last_answer > self._window:
-            return None
-        limit = MAX_SESSION_QUESTIONS if in_session else MAX_QUESTIONS
-        if kept.conversation.questions >= limit:
+        if not in_session and (
+            now - kept.last_answer > self._window or kept.conversation.questions >= MAX_QUESTIONS
+        ):
             return None
         return kept.conversation
 

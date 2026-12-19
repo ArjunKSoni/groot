@@ -53,6 +53,11 @@ which. ⌥⇧Space opens the Groot panel for a typed question.
 5. Press **⌥⇧/** again or choose **Disarm Groot** to close the microphone.
    Arming and disarming clear the conversation. Hold keys wait until disarm.
 
+Armed sessions and explicit `groot ask --session` requests have no fixed
+question count. Long sessions can use more tokens and still depend on the
+model’s context limits. Say “new question” to start fresh while armed. An
+unfinished answer or a service restart also ends the saved conversation.
+
 An armed session supports the same Mac fills and guarded steps as a hold.
 For screen questions, disarm and hold **⌥⇧S**. A spoken yes or no applies
 only to a visible Mac step confirmation. Pending writes always require

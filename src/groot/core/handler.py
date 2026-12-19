@@ -51,6 +51,7 @@ class EventHandler:
         self._log = request_log
         self._jobs = jobs
         self._conversations = Conversations(timedelta(minutes=settings.conversation_minutes))
+        self._latest_question: str | None = None
 
     async def handle(self, event: Event) -> EventResult:
         match event:
@@ -61,6 +62,7 @@ class EventHandler:
 
     def forget_conversation(self) -> None:
         """Make the next question start fresh."""
+        self._latest_question = None
         self._conversations.forget()
 
     async def _on_user_message(self, event: UserMessage) -> EventResult:
@@ -72,9 +74,10 @@ class EventHandler:
         )
         fresh, question = fresh_start(event.text)
         if fresh or event.new_conversation:
-            self._conversations.forget()
+            self.forget_conversation()
         if not question.strip():
             return EventResult(request_id=trace.id, answer="Okay, new question.", outcome="ok")
+        self._latest_question = trace.id
         conversation = self._conversations.take(trace.now, in_session=event.in_session)
         trace.followup = conversation is not None
         if conversation is None:
@@ -96,7 +99,9 @@ class EventHandler:
             self._record(trace, run.usage, run.tools_called, "error")
             raise
         self._record(trace, run.usage, run.tools_called, run.outcome)
-        if run.outcome is Outcome.OK:
+        # A reset or newer question can arrive while the provider is answering.
+        # A late reply must never replace the user's current conversation.
+        if run.outcome is Outcome.OK and self._latest_question == trace.id:
             self._conversations.keep(
                 conversation, datetime.now(self._settings.tz), in_session=event.in_session
             )
