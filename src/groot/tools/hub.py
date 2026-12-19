@@ -99,15 +99,17 @@ class ToolHub:
                 qualified = f"{spec.name}{SEPARATOR}{tool.name}"
                 if not TOOL_NAME.match(qualified):
                     raise ConfigError(f"tool name {qualified!r} is not accepted by model APIs")
+                permission = spec.permission_for(tool.name)
                 self._tools[qualified] = RegisteredTool(
                     spec=ToolSpec(
                         name=qualified,
                         description=tool.description or "",
                         input_schema=dict(tool.input_schema),
+                        mac_step=permission is PermissionLevel.LOCAL_CONTROL,
                     ),
                     server=spec,
                     tool_name=tool.name,
-                    permission=spec.permission_for(tool.name),
+                    permission=permission,
                     internal=tool.name in spec.internal_tools,
                 )
             cursor = page.next_cursor

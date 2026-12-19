@@ -19,6 +19,9 @@ class ToolSpec:
     name: str
     description: str
     input_schema: dict[str, Any]
+    # A step on the user's Mac, answered with a screenshot: an old result is
+    # stale once later steps have run, so adapters may clear it.
+    mac_step: bool = False
 
 
 @dataclass(frozen=True)
@@ -49,8 +52,14 @@ class ToolOutcome:
     image: ImageInput | None = None
 
 
-# A task on the Mac returns a screenshot every step. Adapters that hold the
-# transcript keep only the latest few, so a long task doesn't resend them all.
+# A task on the Mac returns a screenshot every step (about 2,000 tokens each).
+# Each request reads the one before it from the prompt cache, but only while the
+# transcript has only grown: removing one old screenshot re-writes the whole
+# conversation into the cache. So screenshots stay untouched until
+# SCREENSHOT_LIMIT of them are in the transcript, then all but the latest
+# SCREENSHOTS_KEPT go at once, and the cache is rebuilt once per batch rather
+# than every step. The limit also keeps a request under OCP's 20 images.
+SCREENSHOT_LIMIT = 12
 SCREENSHOTS_KEPT = 3
 SCREENSHOT_REMOVED = "[An earlier screenshot, removed to save space.]"
 

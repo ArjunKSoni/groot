@@ -9,13 +9,19 @@ import pytest
 
 from groot.config import Settings
 from groot.errors import LLMError
-from groot.llm.anthropic import FALLBACK_BETA, AnthropicProvider, AnthropicSession
+from groot.llm.anthropic import (
+    CONTEXT_EDITING_BETA,
+    FALLBACK_BETA,
+    AnthropicProvider,
+    AnthropicSession,
+)
 from groot.llm.base import (
-    SCREENSHOT_REMOVED,
+    SCREENSHOT_LIMIT,
     SCREENSHOTS_KEPT,
     ImageInput,
     StopReason,
     ToolOutcome,
+    ToolSpec,
     Usage,
 )
 
@@ -208,11 +214,11 @@ async def test_a_step_screenshot_goes_back_in_the_tool_result(settings: Settings
     ]
 
 
-async def test_only_the_latest_step_screenshots_are_kept(settings: Settings) -> None:
+async def test_step_screenshots_are_never_edited_in_the_transcript(settings: Settings) -> None:
     # Arrange
     sent: list[dict[str, Any]] = []
     llm = answering_session(settings, sent)
-    for step in range(SCREENSHOTS_KEPT + 1):
+    for step in range(SCREENSHOT_LIMIT + 1):
         llm.add_tool_outcomes(
             [ToolOutcome(f"tu_{step}", "Done.", image=ImageInput("image/jpeg", "AAAA"))]
         )
@@ -222,5 +228,53 @@ async def test_only_the_latest_step_screenshots_are_kept(settings: Settings) -> 
 
     # Assert
     results = [m["content"][0]["content"] for m in sent[0]["body"]["messages"][1:]]
-    assert results[0][0] == {"type": "text", "text": SCREENSHOT_REMOVED}
-    assert all(r[0]["type"] == "image" for r in results[1:])
+    assert len(results) == SCREENSHOT_LIMIT + 1
+    assert all(r[0]["type"] == "image" for r in results)
+
+
+MAC_STEP = ToolSpec("computer__click", "Click.", {"type": "object"}, mac_step=True)
+LOOKUP = ToolSpec("rules__schedule", "Schedule.", {"type": "object"})
+
+
+async def send_first_request(
+    settings: Settings, tools: list[ToolSpec], sent: list[dict[str, Any]]
+) -> None:
+    reply = message([{"type": "text", "text": "Ok"}], "end_turn")
+    llm = mock_provider(settings, [httpx2.Response(200, json=reply)], sent).open_session(
+        system="be brief", tools=tools
+    )
+    llm.add_user_text("play it")
+    await llm.complete()
+
+
+async def test_the_api_clears_old_mac_steps_and_nothing_else(settings: Settings) -> None:
+    # Arrange
+    sent: list[dict[str, Any]] = []
+
+    # Act
+    await send_first_request(settings, [LOOKUP, MAC_STEP], sent)
+
+    # Assert
+    assert sent[0]["body"]["context_management"] == {
+        "edits": [
+            {
+                "type": "clear_tool_uses_20250919",
+                "trigger": {"type": "tool_uses", "value": SCREENSHOT_LIMIT},
+                "keep": {"type": "tool_uses", "value": SCREENSHOTS_KEPT},
+                "exclude_tools": ["rules__schedule"],
+            }
+        ]
+    }
+    assert CONTEXT_EDITING_BETA in sent[0]["headers"]["anthropic-beta"]
+
+
+async def test_without_mac_steps_nothing_is_cleared(settings: Settings) -> None:
+    # Arrange
+    sent: list[dict[str, Any]] = []
+
+    # Act
+    await send_first_request(settings, [LOOKUP], sent)
+
+    # Assert
+    assert "context_management" not in sent[0]["body"]
+    assert CONTEXT_EDITING_BETA not in sent[0]["headers"]["anthropic-beta"]

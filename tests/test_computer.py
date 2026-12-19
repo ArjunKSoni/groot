@@ -66,6 +66,24 @@ async def test_a_step_returns_the_screen_after_it() -> None:
     assert "Google Chrome" in result.content
 
 
+async def test_only_steps_on_the_mac_are_marked_as_mac_steps(tmp_path: Path) -> None:
+    # Arrange
+    servers = [
+        (shipped_spec("computer"), build_computer_server(FakeHelper())),
+        (shipped_spec("memory"), build_memory_server(tmp_path / "profile.md")),
+    ]
+
+    # Act
+    async with ToolHub(servers) as hub:
+        specs = hub.specs()
+
+    # Assert
+    marked = {s.name.split("__")[0] for s in specs if s.mac_step}
+    unmarked = {s.name.split("__")[0] for s in specs if not s.mac_step}
+    assert marked == {"computer"}
+    assert unmarked == {"memory"}
+
+
 async def test_typed_text_is_one_clean_line() -> None:
     # Arrange
     helper = FakeHelper()

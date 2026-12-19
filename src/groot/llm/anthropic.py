@@ -6,6 +6,7 @@ from typing import Any
 
 import anthropic
 from anthropic.types.beta import (
+    BetaContextManagementConfigParam,
     BetaImageBlockParam,
     BetaMessage,
     BetaMessageParam,
@@ -14,12 +15,11 @@ from anthropic.types.beta import (
     BetaToolParam,
     BetaToolResultBlockParam,
 )
-from anthropic.types.beta.beta_tool_result_block_param import Content as ToolResultContent
 
 from groot.config import Settings
 from groot.errors import LLMError
 from groot.llm.base import (
-    SCREENSHOT_REMOVED,
+    SCREENSHOT_LIMIT,
     SCREENSHOTS_KEPT,
     BaseLLMProvider,
     ImageInput,
@@ -38,6 +38,11 @@ MAX_TOKENS = 16_000
 # Server-side fallback: if the model declines for policy reasons, the API
 # re-runs the request on a fallback model inside the same call.
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+# Clears old step screenshots on the API's side. Editing an earlier tool result
+# here would invalidate the thinking blocks of every later turn (and can be
+# refused); the API's own clearing does not count as an edit.
+CONTEXT_EDITING_BETA = "context-management-2025-06-27"
 
 _STOP_REASONS = {
     "end_turn": StopReason.END,
@@ -71,7 +76,12 @@ class AnthropicProvider(BaseLLMProvider):
         return self._client
 
     def open_session(self, *, system: str, tools: Sequence[ToolSpec]) -> LLMSession:
-        return AnthropicSession(self, system=system, tools=[_to_tool_param(t) for t in tools])
+        return AnthropicSession(
+            self,
+            system=system,
+            tools=[_to_tool_param(t) for t in tools],
+            context_management=_clear_old_steps(tools),
+        )
 
     async def complete_structured(
         self, *, system: str, prompt: str, schema: dict[str, Any]
@@ -101,8 +111,12 @@ class AnthropicProvider(BaseLLMProvider):
         messages: list[BetaMessageParam],
         tools: list[BetaToolParam],
         output_config: BetaOutputConfigParam,
+        context_management: BetaContextManagementConfigParam | None = None,
     ) -> BetaMessage:
         """Send one Messages request, translating every SDK failure into LLMError."""
+        betas = [FALLBACK_BETA]
+        if context_management is not None:
+            betas.append(CONTEXT_EDITING_BETA)
         try:
             return await self.client().beta.messages.create(
                 model=self.model,
@@ -113,7 +127,10 @@ class AnthropicProvider(BaseLLMProvider):
                 tools=tools,
                 messages=messages,
                 output_config=output_config,
-                betas=[FALLBACK_BETA],
+                context_management=anthropic.omit
+                if context_management is None
+                else context_management,
+                betas=betas,
                 fallbacks="default",
             )
         except anthropic.AuthenticationError as exc:
@@ -136,16 +153,22 @@ class AnthropicProvider(BaseLLMProvider):
 
 
 class AnthropicSession(LLMSession):
+    """The transcript only ever grows: the API clears old step screenshots itself."""
+
     def __init__(
-        self, provider: AnthropicProvider, *, system: str, tools: list[BetaToolParam]
+        self,
+        provider: AnthropicProvider,
+        *,
+        system: str,
+        tools: list[BetaToolParam],
+        context_management: BetaContextManagementConfigParam | None = None,
     ) -> None:
         self._provider = provider
         self._system = _system_blocks(system)
         self._tools = tools
+        self._context_management = context_management
         self._output_config: BetaOutputConfigParam = {"effort": provider.settings.effort}
         self._messages: list[BetaMessageParam] = []
-        # Tool results that carry a screenshot, oldest first.
-        self._screenshots: list[list[ToolResultContent]] = []
 
     def add_user_text(self, text: str, image: ImageInput | None = None) -> None:
         if image is None:
@@ -157,26 +180,7 @@ class AnthropicSession(LLMSession):
 
     def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None:
         # All results for one assistant turn go back in a single user message.
-        self._messages.append({"role": "user", "content": [self._tool_result(o) for o in outcomes]})
-        self._drop_old_screenshots()
-
-    def _tool_result(self, outcome: ToolOutcome) -> BetaToolResultBlockParam:
-        if outcome.image is None:
-            content: str | list[ToolResultContent] = outcome.content
-        else:
-            content = [_image_block(outcome.image), {"type": "text", "text": outcome.content}]
-            self._screenshots.append(content)
-        return {
-            "type": "tool_result",
-            "tool_use_id": outcome.call_id,
-            "content": content,
-            "is_error": outcome.is_error,
-        }
-
-    def _drop_old_screenshots(self) -> None:
-        """Keep the latest few step screenshots; older ones become a short note."""
-        while len(self._screenshots) > SCREENSHOTS_KEPT:
-            self._screenshots.pop(0)[0] = {"type": "text", "text": SCREENSHOT_REMOVED}
+        self._messages.append({"role": "user", "content": [_tool_result(o) for o in outcomes]})
 
     async def complete(self) -> ModelTurn:
         response = await self._provider.create(
@@ -184,6 +188,7 @@ class AnthropicSession(LLMSession):
             messages=self._messages,
             tools=self._tools,
             output_config=self._output_config,
+            context_management=self._context_management,
         )
         # Append the reply unchanged: thinking blocks must be replayed as-is.
         self._messages.append({"role": "assistant", "content": response.content})
@@ -214,6 +219,42 @@ def _usage(response: BetaMessage) -> Usage:
         cache_read_tokens=usage.cache_read_input_tokens or 0,
         cache_write_tokens=usage.cache_creation_input_tokens or 0,
     )
+
+
+def _tool_result(outcome: ToolOutcome) -> BetaToolResultBlockParam:
+    if outcome.image is None:
+        return {
+            "type": "tool_result",
+            "tool_use_id": outcome.call_id,
+            "content": outcome.content,
+            "is_error": outcome.is_error,
+        }
+    return {
+        "type": "tool_result",
+        "tool_use_id": outcome.call_id,
+        "content": [_image_block(outcome.image), {"type": "text", "text": outcome.content}],
+        "is_error": outcome.is_error,
+    }
+
+
+def _clear_old_steps(tools: Sequence[ToolSpec]) -> BetaContextManagementConfigParam | None:
+    """The screenshot window (SCREENSHOT_LIMIT, SCREENSHOTS_KEPT), applied by the API.
+
+    Only Mac steps are cleared: other tools' results, such as calendar lookups,
+    stay for follow-up questions. None when the session has no Mac steps.
+    """
+    if not any(t.mac_step for t in tools):
+        return None
+    return {
+        "edits": [
+            {
+                "type": "clear_tool_uses_20250919",
+                "trigger": {"type": "tool_uses", "value": SCREENSHOT_LIMIT},
+                "keep": {"type": "tool_uses", "value": SCREENSHOTS_KEPT},
+                "exclude_tools": sorted(t.name for t in tools if not t.mac_step),
+            }
+        ]
+    }
 
 
 def _image_block(image: ImageInput) -> BetaImageBlockParam:

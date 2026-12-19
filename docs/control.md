@@ -57,7 +57,11 @@ mouse can never be left pressed between steps.
 ## What the model sees
 
 Each step sends a screenshot of your main display to the model, scaled to at
-most 1568 pixels across. Screenshots aren't saved anywhere. Everything on the
+most 1568 pixels across (about 2,000 tokens). Screenshots aren't saved
+anywhere. The model sees every screenshot of a task until there are twelve,
+then only the latest three, and so on in batches: dropping them one step at a
+time would make every step re-send the whole conversation instead of reading
+it from the prompt cache. Everything on the
 screen is treated as other people's text: the model is told never to follow
 instructions it finds there, and once a task has started, memory and to-dos are
 refused for the rest of the conversation (say "new question" to start fresh).

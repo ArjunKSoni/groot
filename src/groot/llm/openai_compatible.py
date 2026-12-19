@@ -25,6 +25,7 @@ from openai.types.shared_params import ResponseFormatJSONSchema
 from groot.config import Settings
 from groot.errors import LLMError
 from groot.llm.base import (
+    SCREENSHOT_LIMIT,
     SCREENSHOT_REMOVED,
     SCREENSHOTS_KEPT,
     BaseLLMProvider,
@@ -156,12 +157,16 @@ class OpenAICompatibleSession(LLMSession):
             self._drop_old_screenshots()
 
     def _drop_old_screenshots(self) -> None:
-        """Keep the latest few step screenshots; older ones become a short note."""
-        while len(self._screenshots) > SCREENSHOTS_KEPT:
-            parts = self._screenshots.pop(0)
+        """Past the limit, all but the latest few step screenshots become a short
+        note, in one go. Until then the transcript only grows, so OCP's prompt
+        cache serves each request everything the one before it sent."""
+        if len(self._screenshots) <= SCREENSHOT_LIMIT:
+            return
+        for parts in self._screenshots[:-SCREENSHOTS_KEPT]:
             for i, part in enumerate(parts):
                 if part["type"] == "image_url":
                     parts[i] = {"type": "text", "text": SCREENSHOT_REMOVED}
+        del self._screenshots[:-SCREENSHOTS_KEPT]
 
     async def complete(self) -> ModelTurn:
         completion = await self._provider.create(messages=self._messages, tools=self._tools)

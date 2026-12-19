@@ -88,10 +88,17 @@ loop never imports a server or an integration.
    helper posts the input and answers with a screenshot of the main display,
    without Groot's own windows or any off-limits app.
 4. The screenshot goes back to the model in the tool result. It is other
-   people's text, so the run is tainted (`untrusted_content`). Adapters keep
-   only the latest three step screenshots in the transcript
-   (`SCREENSHOTS_KEPT`; the OpenAI Responses transcript is held by OpenAI, so
-   it keeps them all).
+   people's text, so the run is tainted (`untrusted_content`). The transcript
+   only grows between requests, so each step reads the one before it from the
+   prompt cache; editing an earlier message would re-write the whole
+   conversation into the cache (and, on Claude, invalidate every later
+   thinking block). Old screenshots therefore go in batches: once
+   `SCREENSHOT_LIMIT` (12) are in the transcript, all but the latest
+   `SCREENSHOTS_KEPT` (3) are dropped at once. The OpenAI-compatible adapter
+   (OCP) does this itself; the Anthropic adapter never edits its transcript
+   and has the API clear old Mac steps (`context_management`, only tools the
+   hub marks `mac_step`); the OpenAI Responses transcript is held by OpenAI,
+   so it keeps them all.
 5. Esc stops the helper's `groot ask` and makes the endpoint refuse every
    further step, so the run ends at its next step whatever the model wants.
 

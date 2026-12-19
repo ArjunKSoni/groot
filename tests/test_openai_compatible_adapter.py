@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from groot.config import Settings
 from groot.errors import LLMError
 from groot.llm.base import (
+    SCREENSHOT_LIMIT,
     SCREENSHOT_REMOVED,
     SCREENSHOTS_KEPT,
     ImageInput,
@@ -287,19 +288,65 @@ async def test_a_step_screenshot_follows_the_tool_messages(tmp_path: Path) -> No
     }
 
 
-async def test_only_the_latest_step_screenshots_are_kept(tmp_path: Path) -> None:
-    # Arrange
-    sent: list[dict[str, Any]] = []
-    llm = answering_session(tmp_path, sent)
-    for step in range(SCREENSHOTS_KEPT + 1):
+def add_steps(llm: LLMSession, first: int, count: int) -> None:
+    for step in range(first, first + count):
         llm.add_tool_outcomes(
             [ToolOutcome(f"c{step}", "Done.", image=ImageInput("image/jpeg", "AAAA"))]
         )
+
+
+def step_screens(body: dict[str, Any]) -> list[dict[str, Any]]:
+    """The image part, or the note that replaced it, of each step screenshot."""
+    users = [m["content"] for m in body["messages"] if m["role"] == "user"][1:]
+    return [parts[1] for parts in users]
+
+
+async def test_step_screenshots_stay_until_the_limit(tmp_path: Path) -> None:
+    # Arrange
+    sent: list[dict[str, Any]] = []
+    llm = answering_session(tmp_path, sent)
+    add_steps(llm, 0, SCREENSHOT_LIMIT)
 
     # Act
     await llm.complete()
 
     # Assert
-    screens = [m["content"] for m in sent[0]["body"]["messages"] if m["role"] == "user"][1:]
-    assert screens[0][1] == {"type": "text", "text": SCREENSHOT_REMOVED}
-    assert all(s[1]["type"] == "image_url" for s in screens[1:])
+    screens = step_screens(sent[0]["body"])
+    assert len(screens) == SCREENSHOT_LIMIT
+    assert all(s["type"] == "image_url" for s in screens)
+
+
+async def test_past_the_limit_old_screenshots_go_in_one_batch(tmp_path: Path) -> None:
+    # Arrange
+    sent: list[dict[str, Any]] = []
+    llm = answering_session(tmp_path, sent)
+    add_steps(llm, 0, SCREENSHOT_LIMIT + 1)
+
+    # Act
+    await llm.complete()
+
+    # Assert
+    screens = step_screens(sent[0]["body"])
+    removed = {"type": "text", "text": SCREENSHOT_REMOVED}
+    assert screens[:-SCREENSHOTS_KEPT] == [removed] * (SCREENSHOT_LIMIT + 1 - SCREENSHOTS_KEPT)
+    assert all(s["type"] == "image_url" for s in screens[-SCREENSHOTS_KEPT:])
+
+
+async def test_between_batches_each_request_extends_the_one_before(tmp_path: Path) -> None:
+    # Arrange
+    sent: list[dict[str, Any]] = []
+    replies = [completion({"role": "assistant", "content": "Next."}) for _ in range(2)]
+    llm = provider(tmp_path, [httpx2.Response(200, json=r) for r in replies], sent).open_session(
+        system="s", tools=TOOLS
+    )
+    llm.add_user_text("play it")
+    add_steps(llm, 0, SCREENSHOT_LIMIT - 1)
+    await llm.complete()
+    add_steps(llm, SCREENSHOT_LIMIT - 1, 1)
+
+    # Act
+    await llm.complete()
+
+    # Assert
+    before, after = (s["body"]["messages"] for s in sent)
+    assert after[: len(before)] == before
