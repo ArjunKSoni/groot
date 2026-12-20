@@ -6,10 +6,13 @@ Changing a setting validates the whole configuration with the new value first,
 then rewrites that one line of `.env`.
 """
 
+import asyncio
 import os
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal, cast, get_args, get_origin
+from zoneinfo import available_timezones
 
 from pydantic import SecretStr, ValidationError
 from pydantic.fields import FieldInfo
@@ -17,7 +20,7 @@ from pydantic_settings import SettingsError
 
 from groot import envfile
 from groot.config import Settings
-from groot.errors import ConfigError
+from groot.errors import ConfigError, GrootError
 
 Kind = Literal["bool", "int", "float", "text", "path", "choice", "secret"]
 
@@ -33,6 +36,60 @@ def _engine_choices() -> dict[str, Callable[[], list[str]]]:
         "voice_tts": lambda: sorted(SYNTHESIZERS),
         "voice_wake": lambda: sorted(WAKE_DETECTORS),
     }
+
+
+# How long Settings waits on one provider or device list before going without it.
+SUGGESTION_TIMEOUT = 8.0
+
+
+def _suggestions(settings: Settings) -> dict[str, list[str]]:
+    """Values worth offering for a free-text setting, known without asking anything.
+
+    Unlike choices these are hints: any other value is still accepted.
+    """
+    from groot.llm.registry import PROVIDERS
+    from groot.voice.models import VOSK_MODELS, WHISPER_MODELS
+
+    found = {
+        provider.model_setting: list(provider.known_models)
+        for provider in PROVIDERS.values()
+        if provider.known_models
+    }
+    calendars = [c.strip() for c in settings.google_calendar_id.split(",") if c.strip()]
+    found |= {
+        "timezone": sorted(zone for zone in available_timezones() if "/" in zone),
+        "voice_whisper_model": list(WHISPER_MODELS),
+        "voice_vosk_model": sorted(set(VOSK_MODELS.values())),
+        "holds_calendar_id": list(dict.fromkeys(["primary", *calendars])),
+    }
+    return found
+
+
+async def live_suggestions(settings: Settings) -> dict[str, list[str]]:
+    """Values that take asking to know: the models each provider lists, this
+    Mac's voices, microphones and speakers. Whatever can't be had in time is left out."""
+    from groot.llm.registry import PROVIDERS
+    from groot.voice.audio import device_names
+    from groot.voice.tts.say import voices
+
+    asks: dict[str, Callable[[], Awaitable[list[str]]]] = {
+        provider.model_setting: partial(provider.list_models, settings)
+        for provider in PROVIDERS.values()
+    }
+    asks["voice_input_device"] = partial(asyncio.to_thread, device_names, "in")
+    asks["voice_output_device"] = partial(asyncio.to_thread, device_names, "out")
+    if settings.voice_tts == "say":
+        asks["voice_tts_voice"] = partial(asyncio.to_thread, voices)
+
+    async def ask(fetch: Callable[[], Awaitable[list[str]]]) -> list[str]:
+        try:
+            return await asyncio.wait_for(fetch(), SUGGESTION_TIMEOUT)
+        except (GrootError, TimeoutError, OSError):
+            return []
+
+    names = list(asks)
+    results = await asyncio.gather(*(ask(asks[name]) for name in names))
+    return {name: values for name, values in zip(names, results, strict=True) if values}
 
 
 def env_name(name: str) -> str:
@@ -69,6 +126,7 @@ def _shown(value: object) -> object:
 
 def catalog(settings: Settings, path: Path) -> dict[str, Any]:
     engines = _engine_choices()
+    suggested = _suggestions(settings)
     entries = []
     for name, field in Settings.model_fields.items():
         extra = field.json_schema_extra if isinstance(field.json_schema_extra, dict) else {}
@@ -85,6 +143,7 @@ def catalog(settings: Settings, path: Path) -> dict[str, Any]:
                 "help": field.description or "",
                 "kind": _kind(field, choices),
                 "choices": choices,
+                "suggestions": suggested.get(name, []),
                 "default": None if default is None else _shown(default),
                 "value": _shown(getattr(settings, name)),
                 "in_env_file": envfile.has(path, env_name(name)),

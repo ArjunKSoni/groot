@@ -278,3 +278,52 @@ async def test_without_mac_steps_nothing_is_cleared(settings: Settings) -> None:
     # Assert
     assert "context_management" not in sent[0]["body"]
     assert CONTEXT_EDITING_BETA not in sent[0]["headers"]["anthropic-beta"]
+
+
+def fake_client(monkeypatch: pytest.MonkeyPatch, reply: httpx2.Response) -> None:
+    real = anthropic.AsyncAnthropic
+
+    def build() -> anthropic.AsyncAnthropic:
+        return real(
+            api_key="test",
+            max_retries=0,
+            http_client=anthropic.DefaultAsyncHttpxClient(
+                transport=httpx2.MockTransport(lambda request: reply)
+            ),
+        )
+
+    monkeypatch.setattr(anthropic, "AsyncAnthropic", build)
+
+
+async def test_lists_the_models_the_account_can_use(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    page = {
+        "data": [
+            {"type": "model", "id": i, "display_name": i, "created_at": "2026-11-01T00:00:00Z"}
+            for i in ("claude-opus-5-5", "claude-haiku-5-5")
+        ],
+        "has_more": False,
+        "first_id": "claude-opus-5-5",
+        "last_id": "claude-haiku-5-5",
+    }
+    fake_client(monkeypatch, httpx2.Response(200, json=page))
+
+    # Act
+    models = await AnthropicProvider.list_models(settings)
+
+    # Assert
+    assert models == ["claude-opus-5-5", "claude-haiku-5-5"]
+
+
+async def test_listing_models_with_bad_credentials_is_an_llm_error(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    error = {"type": "error", "error": {"type": "authentication_error", "message": "bad key"}}
+    fake_client(monkeypatch, httpx2.Response(401, json=error))
+
+    # Act & Assert
+    with pytest.raises(LLMError, match="rejected the credentials"):
+        await AnthropicProvider.list_models(settings)

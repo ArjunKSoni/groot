@@ -16,11 +16,13 @@ from groot.core.actions import ActionExecutor
 from groot.core.handler import EventHandler
 from groot.core.history import History
 from groot.core.jobs.base import JobResult
+from groot.core.memories import Memories
 from groot.core.todos import TodoList
 from groot.domain.permissions import PermissionLevel
 from groot.errors import LLMError
 from groot.llm.base import LLMSession, ModelTurn
 from groot.servers.desk.server import build_server as build_desk_server
+from groot.servers.memory.server import build_server as build_memory_server
 from groot.servers.todos.server import build_server as build_todos_server
 from groot.servers.todos.store import TodoStore
 from groot.storage.actions import ActionStore
@@ -90,6 +92,7 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
             (spec, clock_server()),
             (shipped_spec("todos"), todos),
             (shipped_spec("desk"), build_desk_server()),
+            (shipped_spec("memory"), build_memory_server(s.profile_path)),
         ]
         async with ToolHub(servers) as hub:
             writes = WriteLog(conn)
@@ -100,6 +103,7 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
                 actions=ActionExecutor(hub, store, ttl=timedelta(minutes=30)),
                 todos=TodoList(hub),
                 history=History(hub, writes, store),
+                memories=Memories(hub),
             )
 
     create_token(settings.api_token_path)
@@ -311,6 +315,49 @@ def test_todos_can_be_listed_and_ticked_off(settings: Settings) -> None:
         assert remaining == []
         assert again.status_code == 404
         assert unauthenticated.status_code == 401
+
+
+def test_facts_can_be_added_listed_and_forgotten(client: TestClient, settings: Settings) -> None:
+    # Act
+    added = client.post("/memory", json={"fact": "Ariel is my manager"}, headers=auth(settings))
+    (fact,) = client.get("/memory", headers=auth(settings)).json()
+    forgotten = client.delete(f"/memory/{fact['id']}", headers=auth(settings))
+    remaining = client.get("/memory", headers=auth(settings)).json()
+    again = client.delete(f"/memory/{fact['id']}", headers=auth(settings))
+
+    # Assert
+    assert added.json() == {"noted": "Ariel is my manager", "id": fact["id"]}
+    assert fact["fact"] == "Ariel is my manager"
+    assert forgotten.status_code == 204
+    assert remaining == []
+    assert again.status_code == 404
+
+
+def test_forgetting_by_id_never_removes_a_similar_fact(
+    client: TestClient, settings: Settings
+) -> None:
+    # Arrange
+    client.post("/memory", json={"fact": "Ariel is my manager"}, headers=auth(settings))
+
+    # Act
+    unknown = client.delete("/memory/0000000000", headers=auth(settings))
+    kept = client.get("/memory", headers=auth(settings)).json()
+
+    # Assert
+    assert unknown.status_code == 404
+    assert [f["fact"] for f in kept] == ["Ariel is my manager"]
+
+
+def test_memory_refuses_an_empty_fact_and_needs_the_token(
+    client: TestClient, settings: Settings
+) -> None:
+    # Act
+    empty = client.post("/memory", json={"fact": "   "}, headers=auth(settings))
+    unauthenticated = client.get("/memory")
+
+    # Assert
+    assert empty.status_code == 422
+    assert unauthenticated.status_code == 401
 
 
 def test_a_fill_comes_back_and_the_log_keeps_only_a_screen_flag(settings: Settings) -> None:

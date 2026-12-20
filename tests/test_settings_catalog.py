@@ -5,8 +5,11 @@ import pytest
 from pydantic import SecretStr
 
 from groot.config import Settings
-from groot.errors import ConfigError
-from groot.settings_catalog import catalog, change
+from groot.errors import ConfigError, LLMError, VoiceError
+from groot.llm.anthropic import AnthropicProvider
+from groot.llm.openai import OpenAIProvider
+from groot.llm.openai_compatible import OpenAICompatibleProvider
+from groot.settings_catalog import catalog, change, live_suggestions
 from groot.voice.registry import SYNTHESIZERS, TRANSCRIBERS, WAKE_DETECTORS
 
 
@@ -38,6 +41,60 @@ def test_catalog_describes_every_setting_without_exposing_secrets(
     assert rows["voice_wake"]["choices"] == sorted(WAKE_DETECTORS)
     assert rows["voice_stt"]["in_env_file"]
     assert "chatgpt" in rows["llm_provider"]["choices"]
+
+
+def test_free_text_settings_come_with_suggestions(settings: Settings, env: Path) -> None:
+    # Arrange
+    settings.google_calendar_id = "me@example.com, team@example.com"
+
+    # Act
+    rows = {entry["name"]: entry for entry in catalog(settings, env)["settings"]}
+
+    # Assert
+    assert rows["anthropic_model"]["suggestions"][0] == "claude-opus-5-5"
+    assert "Asia/Kolkata" in rows["timezone"]["suggestions"]
+    assert "base.en" in rows["voice_whisper_model"]["suggestions"]
+    assert rows["holds_calendar_id"]["suggestions"] == [
+        "primary",
+        "me@example.com",
+        "team@example.com",
+    ]
+    assert rows["compat_api_key"]["suggestions"] == []
+
+
+@pytest.mark.anyio
+async def test_live_suggestions_keep_what_answered_and_skip_what_failed(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    async def listed(cls: type, settings: Settings) -> list[str]:
+        return ["claude-opus-5-5", "claude-sonnet-5-5"]
+
+    async def unreachable(cls: type, settings: Settings) -> list[str]:
+        raise LLMError("Could not reach OpenAI.")
+
+    async def none_listed(cls: type, settings: Settings) -> list[str]:
+        return []
+
+    def no_audio(kind: str) -> list[str]:
+        raise VoiceError("install PortAudio")
+
+    monkeypatch.setattr(AnthropicProvider, "list_models", classmethod(listed))
+    monkeypatch.setattr(OpenAIProvider, "list_models", classmethod(unreachable))
+    monkeypatch.setattr(OpenAICompatibleProvider, "list_models", classmethod(none_listed))
+    monkeypatch.setattr("groot.voice.audio.device_names", no_audio)
+    monkeypatch.setattr("groot.voice.tts.say.voices", lambda: ["Aman", "Lekha"])
+    settings.voice_tts = "say"
+
+    # Act
+    found = await live_suggestions(settings)
+
+    # Assert
+    assert found["anthropic_model"] == ["claude-opus-5-5", "claude-sonnet-5-5"]
+    assert found["voice_tts_voice"] == ["Aman", "Lekha"]
+    assert "openai_model" not in found
+    assert "compat_model" not in found
+    assert "voice_input_device" not in found
 
 
 def test_change_keeps_comments_order_and_owner_only_access(env: Path) -> None:

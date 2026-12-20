@@ -7,7 +7,7 @@ import threading
 from abc import ABC, abstractmethod
 from array import array
 from types import ModuleType
-from typing import Any
+from typing import Any, Literal
 
 from groot.errors import VoiceError
 
@@ -141,16 +141,25 @@ class Speakers(AudioOutput):
         self._stopped.set()
 
 
-def list_devices() -> list[str]:
-    """Every audio device, for `groot voice-devices`."""
+def _devices() -> list[tuple[int, str, list[str]]]:
+    """Each audio device: its number, its name, and whether it records ("in") or plays ("out")."""
     sounddevice = _sounddevice()
-
-    lines = []
+    devices = []
     for index, info in enumerate(sounddevice.query_devices()):
         kinds = [
             kind
             for kind, channels in (("in", "max_input_channels"), ("out", "max_output_channels"))
             if info.get(channels, 0)
         ]
-        lines.append(f"{index:>3}  {info['name']}  ({'/'.join(kinds)})")
-    return lines
+        devices.append((index, str(info["name"]), kinds))
+    return devices
+
+
+def list_devices() -> list[str]:
+    """Every audio device, for `groot voice-devices`."""
+    return [f"{index:>3}  {name}  ({'/'.join(kinds)})" for index, name, kinds in _devices()]
+
+
+def device_names(kind: Literal["in", "out"]) -> list[str]:
+    """The names of the microphones ("in") or speakers ("out"), for Settings' menus."""
+    return [name for _, name, kinds in _devices() if kind in kinds]

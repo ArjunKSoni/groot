@@ -55,6 +55,7 @@ INCLUDE: list[ResponseIncludable] = ["reasoning.encrypted_content"]
 
 class ChatGPTProvider(BaseLLMProvider):
     name = "chatgpt"
+    model_setting = "chatgpt_model"
 
     def __init__(
         self,

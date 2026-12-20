@@ -1,7 +1,8 @@
 """Claude adapter. The only module that imports the Anthropic SDK."""
 
 import json
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from typing import Any
 
 import anthropic
@@ -53,8 +54,41 @@ _STOP_REASONS = {
 }
 
 
+@contextmanager
+def mapped_errors() -> Iterator[None]:
+    """Turn every SDK failure into LLMError."""
+    try:
+        yield
+    except anthropic.AuthenticationError as exc:
+        raise LLMError("Anthropic rejected the credentials; run `ant auth login`.") from exc
+    except anthropic.RateLimitError as exc:
+        raise LLMError("Anthropic rate limit reached; try again shortly.") from exc
+    except anthropic.APIStatusError as exc:
+        raise LLMError(f"Anthropic API error {exc.status_code}: {exc.message}") from exc
+    except anthropic.APIConnectionError as exc:
+        raise LLMError("Could not reach the Anthropic API.") from exc
+    except anthropic.CredentialsError as exc:
+        raise LLMError(f"Anthropic credentials are unusable: {exc}") from exc
+    except TypeError as exc:
+        # The SDK signals "no credentials configured" with a TypeError.
+        if "authentication method" not in str(exc):
+            raise
+        raise LLMError(
+            "No Anthropic credentials found; run `ant auth login` or set ANTHROPIC_API_KEY."
+        ) from exc
+
+
 class AnthropicProvider(BaseLLMProvider):
     name = "anthropic"
+    model_setting = "anthropic_model"
+    known_models = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2")
+
+    @classmethod
+    async def list_models(cls, settings: Settings) -> list[str]:
+        """Every model the account can use, newest first, as the Models API lists them."""
+        with mapped_errors():
+            async with anthropic.AsyncAnthropic() as client:
+                return [model.id async for model in client.models.list()]
 
     def __init__(self, settings: Settings, client: anthropic.AsyncAnthropic | None = None) -> None:
         super().__init__(settings)
@@ -117,7 +151,7 @@ class AnthropicProvider(BaseLLMProvider):
         betas = [FALLBACK_BETA]
         if context_management is not None:
             betas.append(CONTEXT_EDITING_BETA)
-        try:
+        with mapped_errors():
             return await self.client().beta.messages.create(
                 model=self.model,
                 max_tokens=MAX_TOKENS,
@@ -133,23 +167,6 @@ class AnthropicProvider(BaseLLMProvider):
                 betas=betas,
                 fallbacks="default",
             )
-        except anthropic.AuthenticationError as exc:
-            raise LLMError("Anthropic rejected the credentials; run `ant auth login`.") from exc
-        except anthropic.RateLimitError as exc:
-            raise LLMError("Anthropic rate limit reached; try again shortly.") from exc
-        except anthropic.APIStatusError as exc:
-            raise LLMError(f"Anthropic API error {exc.status_code}: {exc.message}") from exc
-        except anthropic.APIConnectionError as exc:
-            raise LLMError("Could not reach the Anthropic API.") from exc
-        except anthropic.CredentialsError as exc:
-            raise LLMError(f"Anthropic credentials are unusable: {exc}") from exc
-        except TypeError as exc:
-            # The SDK signals "no credentials configured" with a TypeError.
-            if "authentication method" not in str(exc):
-                raise
-            raise LLMError(
-                "No Anthropic credentials found; run `ant auth login` or set ANTHROPIC_API_KEY."
-            ) from exc
 
 
 class AnthropicSession(LLMSession):

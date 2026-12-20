@@ -32,6 +32,10 @@ class ActionOutcome(BaseModel):
         return cls(id=result.action.id, status=result.status.value, output=result.output)
 
 
+class NewFact(BaseModel):
+    fact: str
+
+
 class HistoryItem(BaseModel):
     at: datetime
     what: str
@@ -128,6 +132,27 @@ def create_app(settings: Settings, services_factory: ServicesFactory = open_serv
     async def todo_done(todo_id: str, svc: Svc) -> Response:
         try:
             await svc.todos.done(todo_id)
+        except ToolError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.get("/memory", dependencies=protected)
+    async def list_memories(svc: Svc) -> list[dict[str, str]]:
+        """What Groot has learned about the user, each fact with its id."""
+        return await svc.memories.learned()
+
+    @app.post("/memory", dependencies=protected)
+    async def remember(body: NewFact, svc: Svc) -> dict[str, Any]:
+        """Save a fact the user typed themselves."""
+        try:
+            return await svc.memories.remember(body.fact)
+        except ToolError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+
+    @app.delete("/memory/{fact_id}", dependencies=protected, status_code=status.HTTP_204_NO_CONTENT)
+    async def forget(fact_id: str, svc: Svc) -> Response:
+        try:
+            await svc.memories.forget(fact_id)
         except ToolError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
         return Response(status_code=status.HTTP_204_NO_CONTENT)

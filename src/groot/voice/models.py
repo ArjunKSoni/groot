@@ -24,6 +24,18 @@ VOSK_MODELS = {
     "hi": "vosk-model-small-hi-0.22",
 }
 PIPER_VOICES = {"en": "en_US-lessac-medium", "hi": "hi_IN-pratham-medium"}
+# The Whisper sizes faster-whisper downloads by name; the .en ones are English only.
+WHISPER_MODELS = (
+    "tiny",
+    "tiny.en",
+    "base",
+    "base.en",
+    "small",
+    "small.en",
+    "medium",
+    "medium.en",
+    "large-v3",
+)
 
 
 def _locale_key(settings: Settings) -> str:

@@ -17,6 +17,7 @@ from groot.core.jobs.briefing import BriefingJob
 from groot.core.jobs.mail_alerts import MailAlertJob
 from groot.core.jobs.purge import PurgeJob
 from groot.core.jobs.reminders import ReminderJob
+from groot.core.memories import Memories
 from groot.core.todos import TodoList
 from groot.llm.registry import build_provider
 from groot.notify.registry import build_notifier
@@ -38,6 +39,7 @@ class Services:
     actions: ActionExecutor
     todos: TodoList
     history: History
+    memories: Memories
 
 
 @asynccontextmanager
@@ -96,6 +98,7 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                 ),
                 todos=TodoList(hub),
                 history=History(hub, writes, action_store),
+                memories=Memories(hub),
             )
     finally:
         conn.close()

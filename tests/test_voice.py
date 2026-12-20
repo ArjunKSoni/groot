@@ -4,6 +4,7 @@ import pytest
 
 from groot.client import spoken_reply
 from groot.voice.text import speakable
+from groot.voice.tts.say import parse_voices
 
 
 @pytest.mark.parametrize(
@@ -43,3 +44,19 @@ def test_only_a_reply_kept_quiet_goes_unspoken(body: dict[str, Any], spoken: str
 
     # Assert
     assert result == spoken
+
+
+def test_say_voices_are_read_from_its_listing_names_with_spaces_included() -> None:
+    # Arrange
+    listing = (
+        "Aman                en_IN    # Hello! My name is Aman.\n"
+        "Bad News            en_US    # Hello! My name is Bad News.\n"
+        "Eddy (English (UK)) en_GB    # Hello! My name is Eddy.\n"
+        "not a voice line\n"
+    )
+
+    # Act
+    names = parse_voices(listing)
+
+    # Assert
+    assert names == ["Aman", "Bad News", "Eddy (English (UK))"]

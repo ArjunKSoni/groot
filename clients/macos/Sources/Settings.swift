@@ -15,6 +15,8 @@ private struct Setting: Identifiable, Decodable {
     let name, group, help, scope, kind: String
     let value: JSONValue
     let choices: [String]
+    /// Values worth offering for free text; any other value still goes.
+    let suggestions: [String]
     let in_env_file, from_environment: Bool
     let `default`: JSONValue?
 
@@ -50,6 +52,7 @@ private struct Section: Identifiable {
     static let known = [
         Section(title: "General", symbol: "gearshape", about: "How Groot looks, your time zone, and when a question follows up."),
         Section(title: "Model", symbol: "sparkles", about: "Which model answers, and how hard it works."),
+        Section(title: MemoryPane.title, symbol: "brain", about: MemoryPane.about),
         Section(title: "Google", symbol: "calendar", about: "The assistant's Google account: calendars and mail."),
         Section(title: "Holds", symbol: "calendar.badge.clock", about: "Time Groot proposes to keep free on your calendar."),
         Section(title: "Schedule", symbol: "clock", about: "Briefings, alerts and how long mail records stay."),
@@ -61,7 +64,7 @@ private struct Section: Identifiable {
     ]
 
     static func all(in catalog: Catalog) -> [Section] {
-        let groups = catalog.settings.map(\.group).reduce(into: [MCPPane.title]) { seen, group in
+        let groups = catalog.settings.map(\.group).reduce(into: [MCPPane.title, MemoryPane.title]) { seen, group in
             if !seen.contains(group) { seen.append(group) }
         }
         let titles = known.map(\.title)
@@ -77,6 +80,9 @@ private final class Preferences: ObservableObject {
     @Published var message = ""
     @Published var failed = false
     @Published var revision = 0
+    /// Suggestions that take asking (the models a provider lists, this Mac's
+    /// voices and devices), by setting; they arrive after the catalog.
+    @Published var asked: [String: [String]] = [:]
     let apply: (String, String) async -> Void
 
     init(apply: @escaping (String, String) async -> Void) { self.apply = apply }
@@ -92,6 +98,24 @@ private final class Preferences: ObservableObject {
         }
         catalog = result
         revision += 1
+    }
+
+    func askSuggestions() async {
+        let output = await Groot.run(["settings", "suggest"])
+        guard output.status == 0,
+              let found = try? JSONDecoder().decode([String: [String]].self, from: Data(output.stdout.utf8))
+        else { return }
+        asked = found
+    }
+
+    /// What to offer for a setting: what the provider says first, then what is
+    /// known, then its own value. Nothing when there is nothing to suggest.
+    func suggestions(for entry: Setting) -> [String] {
+        let offered = (asked[entry.name] ?? []) + entry.suggestions
+        guard !offered.isEmpty else { return [] }
+        return (offered + [entry.value.text]).reduce(into: [String]()) { kept, value in
+            if !value.isEmpty && !kept.contains(value) { kept.append(value) }
+        }
     }
 
     /// Saves one setting (nil restores its default); false if the CLI refused it.
@@ -127,6 +151,7 @@ private struct SettingRow: View {
     }
 
     private var edited: Bool { entry.typed && draft != entry.initial }
+    private var offered: [String] { preferences.suggestions(for: entry) }
 
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
@@ -178,7 +203,11 @@ private struct SettingRow: View {
                 .onExitCommand { draft = entry.initial }
         default:
             TextField("Not set", text: $draft)
+                .padding(.trailing, offered.isEmpty ? 0 : 16)
                 .grootField()
+                .overlay(alignment: .trailing) {
+                    if !offered.isEmpty { SuggestionMenu(values: offered, current: entry.value.text, pick: choose) }
+                }
                 .frame(width: 220)
                 .onSubmit(commit)
                 .onExitCommand { draft = entry.initial }
@@ -236,6 +265,61 @@ private struct AppearanceRow: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
         .onChange(of: choice) { choice.apply() }
+    }
+}
+
+/// The arrows at the end of a field with suggestions: a menu of them, picked at once.
+/// A long list of "Region/Place" names (time zones) is grouped by region.
+private struct SuggestionMenu: View {
+    let values: [String]
+    let current: String
+    let pick: (String) -> Void
+
+    private var regions: [(region: String, values: [String])]? {
+        guard values.count > 40, values.allSatisfy({ $0.contains("/") }) else { return nil }
+        return values.reduce(into: []) { regions, value in
+            let region = String(value.prefix { $0 != "/" })
+            if regions.last?.region == region {
+                regions[regions.count - 1].values.append(value)
+            } else {
+                regions.append((region, [value]))
+            }
+        }
+    }
+
+    var body: some View {
+        Menu {
+            if let regions {
+                ForEach(regions, id: \.region) { region in
+                    Menu(region.region) {
+                        ForEach(region.values, id: \.self) { value in
+                            item(value, title: String(value.dropFirst(region.region.count + 1)))
+                        }
+                    }
+                }
+            } else {
+                ForEach(values, id: \.self) { item($0, title: $0) }
+            }
+        } label: {
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .padding(.trailing, 4)
+        .help("Choose one, or type your own")
+    }
+
+    @ViewBuilder
+    private func item(_ value: String, title: String) -> some View {
+        Button { pick(value) } label: {
+            if value == current { Label(title, systemImage: "checkmark") } else { Text(title) }
+        }
     }
 }
 
@@ -328,6 +412,7 @@ private struct StatusBar: View {
     let busy: Bool
     let failed: Bool
     let message: String
+    var idle = "Changes restart the affected local services."
 
     var body: some View {
         HStack(spacing: 8) {
@@ -338,7 +423,7 @@ private struct StatusBar: View {
             } else if !message.isEmpty {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.accent)
             }
-            Text(message.isEmpty ? "Changes restart the affected local services." : message)
+            Text(message.isEmpty ? idle : message)
                 .font(Typeface.detail)
                 .foregroundStyle(failed ? Palette.problem : Color.secondary)
                 .lineLimit(2)
@@ -352,6 +437,7 @@ private struct StatusBar: View {
 private struct SettingsView: View {
     @ObservedObject var preferences: Preferences
     @ObservedObject var servers: MCPModel
+    @ObservedObject var memory: MemoryModel
     @State private var group = "General"
 
     var body: some View {
@@ -400,6 +486,8 @@ private struct SettingsView: View {
                 }
                 if group == MCPPane.title {
                     MCPPane(model: servers).disabled(!catalog.service_here)
+                } else if group == MemoryPane.title {
+                    MemoryPane(model: memory)
                 } else {
                     settings(catalog)
                 }
@@ -432,6 +520,10 @@ private struct SettingsView: View {
     private var status: some View {
         if group == MCPPane.title {
             StatusBar(busy: servers.busy || servers.testing != nil, failed: servers.failed, message: servers.message)
+        } else if group == MemoryPane.title {
+            StatusBar(
+                busy: memory.busy, failed: memory.failed, message: memory.message,
+                idle: "What you add here applies from the next question.")
         } else {
             StatusBar(busy: preferences.busy, failed: preferences.failed, message: preferences.message)
         }
@@ -443,13 +535,14 @@ final class SettingsWindow {
     private let window: NSWindow
     private let preferences: Preferences
     private let servers: MCPModel
+    private let memory = MemoryModel()
 
     init(apply: @escaping (String, String) async -> Void) {
         preferences = Preferences(apply: apply)
         // A server change is a service change: the same restart as a service setting.
         servers = MCPModel { await apply("service", "mcp_servers") }
         window = NSWindow(contentViewController: NSHostingController(
-            rootView: SettingsView(preferences: preferences, servers: servers)))
+            rootView: SettingsView(preferences: preferences, servers: servers, memory: memory)))
         window.title = "Groot Settings"
         // The sidebar runs up under the window's buttons.
         window.styleMask.insert(.fullSizeContentView)
@@ -465,6 +558,8 @@ final class SettingsWindow {
             preferences.message = ""
             preferences.failed = false
             Task { await preferences.reload() }
+            // Slower (it may ask the model provider): fills in the menus when it arrives.
+            Task { await preferences.askSuggestions() }
         }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)

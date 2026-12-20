@@ -270,6 +270,31 @@ def cmd_todo_done(settings: Settings, args: argparse.Namespace) -> None:
     print("Done.")
 
 
+def cmd_memory(settings: Settings, args: argparse.Namespace) -> None:
+    if args.action == "add":
+        # Read from stdin: what you tell Groot about yourself stays out of process lists.
+        fact = (args.fact or sys.stdin.readline()).strip()
+        if not fact:
+            raise GrootError("expected a fact, as an argument or on stdin")
+        result = client.request(settings, "POST", "/memory", {"fact": fact})
+        print("Already remembered." if "already_remembered" in result else "Noted.")
+        return
+    if args.action == "forget":
+        client.request(settings, "DELETE", f"/memory/{args.fact_id}")
+        print("Forgotten.")
+        return
+    facts: list[dict[str, str]] = client.request(settings, "GET", "/memory")
+    if args.json:
+        # The profile file only when it is on this machine, for the helper to open.
+        profile = None if settings.service_url else str(settings.profile_path)
+        print(json.dumps({"facts": facts, "profile": profile}))
+        return
+    if not facts:
+        print("Groot hasn't learned anything about you yet.")
+    for fact in facts:
+        print(f"[{fact['id']}] {fact['fact']}")
+
+
 def cmd_run_job(settings: Settings, args: argparse.Namespace) -> None:
     body = client.request(settings, "POST", f"/jobs/{args.job}/run")
     print(body["answer"])
@@ -351,6 +376,11 @@ def cmd_settings(settings: Settings, args: argparse.Namespace) -> None:
     if args.action == "unset":
         change(path, args.name, None)
         print(f"{args.name} is back to its default.")
+        return
+    if args.action == "suggest":
+        from groot.settings_catalog import live_suggestions
+
+        print(json.dumps(asyncio.run(live_suggestions(settings))))
         return
     listing = catalog(settings, path)
     if args.json:
@@ -631,6 +661,13 @@ def _parser() -> argparse.ArgumentParser:
     todos.add_argument("--json", action="store_true", help="machine-readable, for the helper")
     todo_done = sub.add_parser("todo-done", help="mark a to-do done")
     todo_done.add_argument("todo_id")
+    memory = sub.add_parser("memory", help="what Groot has learned about you")
+    memory.add_argument("--json", action="store_true", help="machine-readable")
+    memory_sub = memory.add_subparsers(dest="action")
+    memory_add = memory_sub.add_parser("add", help="tell Groot a fact (from stdin if left out)")
+    memory_add.add_argument("fact", nargs="?")
+    memory_forget = memory_sub.add_parser("forget", help="forget one fact, by its id")
+    memory_forget.add_argument("fact_id")
     run_job = sub.add_parser("run-job", help="run a scheduled job now")
     run_job.add_argument("job", choices=JOBS)
 
@@ -653,6 +690,9 @@ def _parser() -> argparse.ArgumentParser:
     setter.add_argument("value", nargs="?")
     unsetter = settings_sub.add_parser("unset", help="back to the default")
     unsetter.add_argument("name")
+    settings_sub.add_parser(
+        "suggest", help="values worth offering that take asking: models, voices, devices (JSON)"
+    )
 
     mcp = sub.add_parser("mcp", help="MCP servers: Groot's own and the ones you add")
     mcp_sub = mcp.add_subparsers(dest="action")
@@ -714,6 +754,7 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "reject": cmd_reject,
     "todos": cmd_todos,
     "todo-done": cmd_todo_done,
+    "memory": cmd_memory,
     "run-job": cmd_run_job,
     "voice": cmd_voice,
     "voice-ctl": cmd_voice_ctl,

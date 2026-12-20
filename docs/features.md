@@ -60,7 +60,7 @@ The helper runs `groot` commands from this repo.
 | --- | --- |
 | **Hold to talk (⌥/)** | Listens only while you hold the keys. If another app owns ⌥/, it uses ⌃⌥/. The menu shows which one it got. |
 | **Conversation mode (⌥⇧/)** | Arm or disarm wake-word listening. “Hey Groot” wakes it. “Thanks Groot” puts it back to sleep. It keeps the conversation while armed. Esc interrupts a reply. |
-| **Settings…** | The same settings as `groot settings`, one page per topic, plus the helper's own **Appearance** (Match System, Light or Dark) under General, kept on this Mac. A switch or a menu applies at once; a field applies on Return (Esc puts it back), and the round arrow restores the default. Each change restarts the affected local processes managed by the helper. |
+| **Settings…** | The same settings as `groot settings`, one page per topic, plus the helper's own **Appearance** (Match System, Light or Dark) under General, kept on this Mac. A switch or a menu applies at once; a field applies on Return (Esc puts it back), and the round arrow restores the default. Model names, the time zone, Whisper and Vosk models, the hold calendar, audio devices and `say` voices have a menu beside the field: models the provider lists for your key or server (`groot settings suggest`), the devices and voices on this Mac, or known values; you can still type any other. Each change restarts the affected local processes managed by the helper. |
 | **Talk about your screen (⌥⇧S)** | The same, and the front window is captured the moment you press: its text (password fields skipped) and a screenshot. |
 | **Shortcuts** | ⌥⇧T to-do list, ⌥⇧B buddy, Esc stops an answer. Any that another app owns gets ⌃ added; the menu shows the real keys. Hotkeys go through Carbon, so no other key you press is ever seen. |
 | **On-device speech recognition** | Apple speech on Mac, Vosk or faster-whisper. Only the recognized question goes to the service. The [Pi client](raspberry-pi.md) shares these engines where supported. |
@@ -171,6 +171,7 @@ The helper runs `groot` commands from this repo.
 | **Your profile** | `~/.groot/profile.md`: who you are, your people and your preferences. You write it; it is read on every question, briefing and triage. |
 | **Remembers as you talk** | When you state a lasting fact about yourself, your people, places, habits or preferences ("Ariel is my manager"), Groot saves it under "Learned", dated, and the answer says "Noted: …". No confirmation. |
 | **Forget and list** | "Forget that Ariel is my manager" removes the closest learned fact; "what do you remember about me?" lists them. What you wrote yourself in `profile.md` is never changed. |
+| **Settings → Memory** | Lists what Groot has learned, adds a fact in your own words and forgets one (with a few seconds to undo), or opens `profile.md`. The same from a terminal: `groot memory`, `groot memory add "…"`, `groot memory forget <id>`. Forgetting here removes exactly that fact, never a similar one. |
 | **Only from you** | It only remembers facts you state yourself, up to 300 characters, links removed, never the same fact twice, at most 200 learned facts. |
 | **Others' text can never become memory** | Once a conversation has read mail, calendar or your screen, every memory tool is refused outright. |
 

@@ -118,6 +118,18 @@ class StructuredResult:
 
 class BaseLLMProvider(ABC):
     name: ClassVar[str]
+    #: The setting naming this provider's model, so Settings can offer a menu for it.
+    model_setting: ClassVar[str]
+    #: Models to offer before the provider has been asked, newest first.
+    known_models: ClassVar[tuple[str, ...]] = ()
+
+    @classmethod
+    async def list_models(cls, settings: Settings) -> list[str]:
+        """The models the provider offers right now, for Settings' menu.
+
+        Empty when it has no way to list them. Raises LLMError when it can't be reached.
+        """
+        return []
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings

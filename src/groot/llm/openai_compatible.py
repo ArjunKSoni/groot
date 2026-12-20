@@ -54,8 +54,21 @@ TOO_LONG = (
 )
 
 
+def _client(settings: Settings) -> openai.AsyncOpenAI:
+    key = settings.compat_api_key.get_secret_value() or NO_KEY
+    return openai.AsyncOpenAI(base_url=settings.compat_base_url, api_key=key)
+
+
 class OpenAICompatibleProvider(BaseLLMProvider):
     name = "openai_compatible"
+    model_setting = "compat_model"
+
+    @classmethod
+    async def list_models(cls, settings: Settings) -> list[str]:
+        """The models the server lists at /models, as OCP and most such servers do."""
+        with mapped_errors(SERVICE, credentials_hint=CREDENTIALS_HINT):
+            async with _client(settings) as client:
+                return sorted([model.id async for model in client.models.list()])
 
     def __init__(self, settings: Settings, client: openai.AsyncOpenAI | None = None) -> None:
         super().__init__(settings)
@@ -67,8 +80,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
 
     def client(self) -> openai.AsyncOpenAI:
         if self._client is None:
-            key = self.settings.compat_api_key.get_secret_value() or NO_KEY
-            self._client = openai.AsyncOpenAI(base_url=self.settings.compat_base_url, api_key=key)
+            self._client = _client(self.settings)
         return self._client
 
     def open_session(self, *, system: str, tools: Sequence[ToolSpec]) -> LLMSession:

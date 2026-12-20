@@ -39,6 +39,18 @@ MAX_OUTPUT_TOKENS = 16_000
 
 class OpenAIProvider(BaseLLMProvider):
     name = "openai"
+    model_setting = "openai_model"
+
+    @classmethod
+    async def list_models(cls, settings: Settings) -> list[str]:
+        """Every model the API key can use, by name."""
+        with mapped_errors("OpenAI", credentials_hint="check OPENAI_API_KEY"):
+            try:
+                client = openai.AsyncOpenAI()
+            except openai.OpenAIError as exc:
+                raise LLMError(f"OpenAI client could not start: {exc}") from exc
+            async with client:
+                return sorted([model.id async for model in client.models.list()])
 
     def __init__(self, settings: Settings, client: openai.AsyncOpenAI | None = None) -> None:
         super().__init__(settings)
