@@ -54,6 +54,37 @@ enum Palette {
     }
 }
 
+/// Light, dark, or as the Mac is: the helper's own choice, kept on this Mac
+/// only (not in the service's settings). Every colour above follows it.
+enum Appearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+
+    static let key = "appearance"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: "Match System"
+        case .light: "Light"
+        case .dark: "Dark"
+        }
+    }
+
+    static var saved: Appearance {
+        UserDefaults.standard.string(forKey: key).flatMap(Appearance.init(rawValue:)) ?? .system
+    }
+
+    /// Every Groot window, at once: the panel, the buddy, Settings.
+    @MainActor func apply() {
+        switch self {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
 /// Rounded for Groot's own voice (the field, titles, buttons); the plain system
 /// face for what is read at length (answers, arguments).
 enum Typeface {

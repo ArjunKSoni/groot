@@ -51,6 +51,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Appearance.saved.apply()
         panel.model.actions = PanelActions(
             ask: { [weak self] question, includeWindow in self?.submitTyped(question, includeWindow: includeWindow) },
             review: { [weak self] proposal in self?.panel.show(.review(proposal)) },

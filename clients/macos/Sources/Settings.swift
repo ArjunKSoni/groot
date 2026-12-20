@@ -48,7 +48,7 @@ private struct Section: Identifiable {
     var id: String { title }
 
     static let known = [
-        Section(title: "General", symbol: "gearshape", about: "Your time zone, and when a question follows up."),
+        Section(title: "General", symbol: "gearshape", about: "How Groot looks, your time zone, and when a question follows up."),
         Section(title: "Model", symbol: "sparkles", about: "Which model answers, and how hard it works."),
         Section(title: "Google", symbol: "calendar", about: "The assistant's Google account: calendars and mail."),
         Section(title: "Holds", symbol: "calendar.badge.clock", about: "Time Groot proposes to keep free on your calendar."),
@@ -207,6 +207,35 @@ private struct SettingRow: View {
     /// A field keeps what was typed when the CLI refuses it, to be corrected.
     private func commit() {
         if edited { Task { await preferences.save(entry, draft) } }
+    }
+}
+
+/// Light, dark or as the Mac is. Kept on this Mac and applied at once: no restart.
+private struct AppearanceRow: View {
+    @AppStorage(Appearance.key) private var choice = Appearance.system
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Appearance").font(Typeface.body)
+                Text("How Groot's panel, buddy and windows look. Kept on this Mac.")
+                    .font(Typeface.detail)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Picker("Appearance", selection: $choice) {
+                ForEach(Appearance.allCases) { Text($0.title).tag($0) }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .fixedSize()
+            // The same trailing slot as every setting row.
+            Color.clear.frame(width: 22, height: 22)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .onChange(of: choice) { choice.apply() }
     }
 }
 
@@ -384,9 +413,12 @@ private struct SettingsView: View {
 
     private func settings(_ catalog: Catalog) -> some View {
         let entries = catalog.settings.filter { $0.group == group }
+        // The helper's own settings come first; they never touch the service.
+        let local = group == "General"
         return Card {
+            if local { AppearanceRow() }
             ForEach(entries) { entry in
-                if entry.id != entries.first?.id { Divider().padding(.leading, 14) }
+                if local || entry.id != entries.first?.id { Divider().padding(.leading, 14) }
                 SettingRow(entry: entry, preferences: preferences)
                     .disabled(!catalog.service_here && entry.scope == "service")
             }
