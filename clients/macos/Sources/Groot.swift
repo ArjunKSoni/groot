@@ -139,10 +139,27 @@ struct Proposal: Decodable {
         }
     }
 
-    /// Every argument, in a fixed order, shown in full.
-    var rows: [(name: String, value: String)] {
-        arguments.keys.sorted().map { (Self.words($0), arguments[$0]!.text) }
+    /// One argument: its value exactly as stored, and for a date-time also in words.
+    struct Row {
+        let name: String
+        let value: String
+        /// "Tue 22 Dec 2026, 14:00" for an ISO date-time; the stored value still shows below it.
+        let readable: String?
     }
+
+    /// Every argument, in a fixed order, shown in full: what it is first, then
+    /// when (start before end), then the rest alphabetically.
+    var rows: [Row] {
+        arguments.keys.sorted { Self.rank($0) == Self.rank($1) ? $0 < $1 : Self.rank($0) < Self.rank($1) }
+            .map { key in
+                let value = arguments[key]!.text
+                return Row(name: Self.words(key), value: value, readable: ISODate.parse(value).map(ISODate.words))
+            }
+    }
+
+    private static let leading = ["title", "summary", "subject", "to", "text", "start", "end", "due"]
+
+    private static func rank(_ key: String) -> Int { leading.firstIndex(of: key) ?? leading.count }
 
     private static func words(_ name: String) -> String {
         let spaced = name.replacingOccurrences(of: "_", with: " ")
@@ -159,21 +176,42 @@ struct HistoryEntry: Decodable, Identifiable {
 
     var id: String { at + what + detail }
 
-    /// "14:05" today, "Fri 14:05" before.
+    var date: Date? { ISODate.parse(at) }
+
+    /// "14:05": the day is the list's heading.
     var time: String {
-        guard let date = Self.parse(at) else { return at }
-        let format = Calendar.current.isDateInToday(date) ? "HH:mm" : "EEE HH:mm"
+        guard let date else { return at }
         let formatter = DateFormatter()
-        formatter.dateFormat = format
+        formatter.dateFormat = "HH:mm"
         return formatter.string(from: date)
     }
+}
 
-    private static func parse(_ text: String) -> Date? {
+/// The date-times the service sends (ISO 8601, with or without fractions of a second).
+enum ISODate {
+    static func parse(_ text: String) -> Date? {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         if let date = formatter.date(from: text) { return date }
         formatter.formatOptions = [.withInternetDateTime]
         return formatter.date(from: text)
+    }
+
+    /// "Tue 22 Dec 2026, 14:00", in this Mac's time zone.
+    static func words(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "EEE d MMM yyyy, HH:mm"
+        return formatter.string(from: date)
+    }
+
+    /// "Today", "Yesterday", or "Friday 18 Dec".
+    static func day(_ date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return "Today" }
+        if calendar.isDateInYesterday(date) { return "Yesterday" }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "EEEE d MMM"
+        return formatter.string(from: date)
     }
 }
 

@@ -32,6 +32,10 @@ struct PanelView: View {
             SeedlingView(model: model.seedling, size: Metrics.seedlingInHeader)
             if model.mode.hasField {
                 field
+            } else if case .todos = model.mode {
+                TodoTitle(model: model.todos)
+                    .font(Typeface.title)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 Text(title)
                     .font(Typeface.title)
@@ -69,7 +73,6 @@ struct PanelView: View {
         case .review: "Review before it runs"
         case .result(let title, _, _): title
         case .confirm: "Should Groot do this?"
-        case .todos: "To-dos"
         case .history: "Changes in the last day"
         default: ""
         }
@@ -259,10 +262,18 @@ private struct ReviewBody: View {
                             .font(Typeface.detail)
                             .foregroundStyle(.secondary)
                             .gridColumnAlignment(.trailing)
-                        Text(row.value)
-                            .font(Typeface.body)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.readable ?? row.value)
+                                .font(Typeface.body)
+                            // A date in words, with the value that runs right under it.
+                            if row.readable != nil {
+                                Text(row.value)
+                                    .font(Typeface.detail.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -302,30 +313,41 @@ private struct ConfirmBody: View {
 private struct HistoryList: View {
     let entries: [HistoryEntry]?
 
+    /// Newest first, under a heading for each day.
+    private var days: [(day: String, entries: [HistoryEntry])] {
+        let newest = (entries ?? []).sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
+        return newest.reduce(into: []) { days, entry in
+            let day = entry.date.map(ISODate.day) ?? ""
+            if days.last?.day == day {
+                days[days.count - 1].entries.append(entry)
+            } else {
+                days.append((day, [entry]))
+            }
+        }
+    }
+
     var body: some View {
         if let entries {
             if entries.isEmpty {
                 Text("Groot changed nothing in the last day.").font(Typeface.body).foregroundStyle(.secondary)
             } else {
                 FittedScroll {
-                    Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 16, verticalSpacing: 10) {
-                        ForEach(entries) { entry in
-                            GridRow {
-                                Text(entry.time)
-                                    .font(Typeface.detail.monospacedDigit())
+                    VStack(alignment: .leading, spacing: 16) {
+                        ForEach(days, id: \.day) { day in
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(day.day)
+                                    .font(Typeface.key)
                                     .foregroundStyle(.secondary)
-                                    .gridColumnAlignment(.trailing)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(entry.what + (entry.confirmed ? ", you confirmed" : ""))
-                                        .font(Typeface.body)
-                                    if !entry.detail.isEmpty {
-                                        Text(entry.detail)
-                                            .font(Typeface.detail)
-                                            .foregroundStyle(.secondary)
-                                            .textSelection(.enabled)
+                                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 16, verticalSpacing: 10) {
+                                    ForEach(day.entries) { entry in
+                                        GridRow {
+                                            Text(entry.time)
+                                                .font(Typeface.detail.monospacedDigit())
+                                                .foregroundStyle(.secondary)
+                                            HistoryRow(entry: entry)
+                                        }
                                     }
                                 }
-                                .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                     }
@@ -334,5 +356,25 @@ private struct HistoryList: View {
         } else {
             ProgressView().controlSize(.small)
         }
+    }
+}
+
+private struct HistoryRow: View {
+    let entry: HistoryEntry
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Text(entry.what).font(Typeface.body)
+                if entry.confirmed { Tag("You confirmed") }
+            }
+            if !entry.detail.isEmpty {
+                Text(entry.detail)
+                    .font(Typeface.detail)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
