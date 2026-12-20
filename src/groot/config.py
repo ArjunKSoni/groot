@@ -222,6 +222,13 @@ class Settings(BaseSettings):
         help="What puts Groot back to sleep, comma separated.",
         scope="client",
     )
+    voice_interrupt_phrases: str = setting(
+        "stop, wait, hold on, hang on, groot",
+        group="Voice",
+        help="What stops Groot mid-answer to listen, comma separated. The wake phrase does "
+        "too; other speech and noise never do.",
+        scope="client",
+    )
     voice_awake_seconds: int = setting(
         20,
         group="Voice",

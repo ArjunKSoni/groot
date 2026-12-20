@@ -50,12 +50,16 @@ which. ⌥⇧Space opens the Groot panel for a typed question.
    voice, since recognizers report words late and in bursts. Sound with no
    new words for two seconds more (a TV) ends it anyway.
 3. Ask **“And Friday?”** without repeating the wake phrase. The microphone
-   closes while Groot works out an answer and stays open while it speaks:
-   talk over it (“actually, what about Friday?”) and it stops and listens.
-   Its own voice from the speakers doesn't stop it: it stops when most of
-   the latest words it hears are ones it isn't saying, or at “Hey Groot”.
-   With Whisper, which only transcribes at the end, only “Hey Groot” stops
-   it. **Esc** also stops the answer.
+   closes while Groot works out an answer and stays open while it speaks.
+   Groot keeps speaking through noise, other people and its own voice from
+   the speakers; it stops and listens only when you say a stop phrase
+   (`voice_interrupt_phrases`: “stop”, “wait”, “hold on”, “hang on”,
+   “Groot”) or the wake phrase. “Wait, what about Friday?” asks what
+   follows; “stop” alone just listens. With Whisper, which only transcribes
+   at the end, only “Hey Groot” stops it. **Esc** always stops the answer.
+   Without headphones the microphone also hears Groot's own voice, and the
+   recognizer can miss a short stop word said under it: say it clearly,
+   or use Esc.
 4. Say **“that’s all”** or **“thanks Groot”**, or stay quiet for 20 seconds.
    Groot waits for the wake phrase again, keeping the conversation.
 5. Press **⌥⇧/** again or choose **Disarm Groot** to close the microphone.
@@ -93,7 +97,7 @@ groot voice-ctl status
 | `voice_tts` | `say` on Mac, `piper`, `espeak` with eSpeak NG installed |
 | `voice_wake` | `phrase` uses the selected transcriber, `vosk` uses a limited vocabulary |
 | `voice_chimes` | `system` on Mac, `tones`, `off` |
-| `voice_wake_phrases`, `voice_sleep_phrases` | Comma-separated phrases |
+| `voice_wake_phrases`, `voice_sleep_phrases`, `voice_interrupt_phrases` | Comma-separated phrases |
 | `voice_pause_seconds`, `voice_awake_seconds` | End-of-turn pause and silent time before sleep |
 | `voice_arm_at_start` | Defaults to false on the Mac. The Pi installer sets true. |
 

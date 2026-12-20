@@ -31,6 +31,11 @@ def contains(text: str, wanted: list[list[str]]) -> bool:
     return any(f" {' '.join(phrase)} " in spaced for phrase in wanted)
 
 
+def occurrences(said: list[str], phrase: list[str]) -> int:
+    """How many times the phrase appears, as whole words, in words from `words`."""
+    return sum(said[at : at + len(phrase)] == phrase for at in range(len(said) - len(phrase) + 1))
+
+
 def is_only(text: str, wanted: list[list[str]]) -> bool:
     """Whether the text is just one of the phrases, and nothing else."""
     said = words(text)

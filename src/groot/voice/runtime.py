@@ -12,8 +12,9 @@ stdout; on a Raspberry Pi it runs on its own and `groot voice-ctl` drives it.
   or a sleep phrase is said; then it waits for the wake phrase again. Every
   question while armed is one conversation; `disarm` closes the microphone.
 - The microphone is closed while Groot works out an answer, and while it
-  speaks one to a held question. While an awake Groot speaks, it stays open
-  so you can talk over it (`barge.py`): Groot stops and listens.
+  speaks one to a held question. While an awake Groot speaks, it stays open:
+  Groot keeps speaking through noise and other speech, and stops to listen
+  only at a stop phrase or the wake phrase (`barge.py`).
 """
 
 import contextlib
@@ -28,7 +29,7 @@ from groot import client
 from groot.config import Settings
 from groot.errors import GrootError, VoiceError
 from groot.voice.audio import FRAME_SECONDS, AudioInput, FrameSource, loudness
-from groot.voice.barge import listen_over, without_echo
+from groot.voice.barge import after_interrupt, listen_over
 from groot.voice.base import Synthesizer, Transcriber, WakeDetector
 from groot.voice.chimes import Chimes, Cue
 from groot.voice.endpoint import Endpointer
@@ -37,9 +38,10 @@ from groot.voice.phrases import after_wake, is_only, phrases
 # Audio kept from before the wake phrase was noticed, so "Hey Groot, what's on
 # tomorrow?" said in one breath keeps its question.
 PREROLL_SECONDS = 1.5
-# Audio kept from while Groot spoke, so the words that talked over it reach the
-# question: words are reported about a second late, and it waits for a few.
-TALK_OVER_SECONDS = 3.0
+# Audio kept from while Groot spoke, so the stop phrase and what follows it
+# reach the question: words are reported a second or two late, and a stop
+# word counts only once the next word has settled it.
+TALK_OVER_SECONDS = 5.0
 READ_TIMEOUT = 0.2
 JOIN_SECONDS = 5.0
 
@@ -108,6 +110,7 @@ class VoiceRuntime:
         self._abilities = abilities
         self._wake_phrases = phrases(settings.voice_wake_phrases)
         self._sleep_phrases = phrases(settings.voice_sleep_phrases)
+        self._stop_phrases = phrases(settings.voice_interrupt_phrases) + self._wake_phrases
         self._lock = threading.Lock()
         self._activity: threading.Thread | None = None
         self._cancel = threading.Event()
@@ -344,7 +347,7 @@ class VoiceRuntime:
                 self._set("listening")
                 said = self._hear(source, over)
             if said and over and spoken:
-                said = without_echo(said, spoken, self._wake_phrases)
+                said = after_interrupt(said, spoken, self._stop_phrases, self._sleep_phrases)
 
     # Listening
 
@@ -506,9 +509,9 @@ class VoiceRuntime:
                 self._engines.synthesizer.speak(text)
 
     def _speak_over(self, source: FrameSource, text: str) -> list[bytes]:
-        """Says the text with the microphone open. When someone talks over it,
-        it stops and returns the audio heard while it spoke, for `_hear` to
-        start the question from; otherwise nothing."""
+        """Says the text with the microphone open. When someone stops it, it
+        stops and returns the audio heard while it spoke, for `_hear` to start
+        the question from; otherwise nothing."""
         if self._stop_answer.is_set():
             return []
         self._set("speaking")
@@ -524,7 +527,7 @@ class VoiceRuntime:
             finally:
                 done.set()
 
-        over = listen_over(text, self._engines.transcriber, self._engines.wake, self._wake_phrases)
+        over = listen_over(text, self._engines.transcriber, self._engines.wake, self._stop_phrases)
         threading.Thread(target=speak, daemon=True).start()
         try:
             while not done.is_set() and not self._stop_answer.is_set():

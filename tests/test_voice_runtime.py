@@ -11,7 +11,7 @@ import pytest
 from groot.config import Settings
 from groot.errors import VoiceError
 from groot.voice.audio import FRAME_SECONDS, AudioInput, FrameSource
-from groot.voice.barge import talks_over, without_echo
+from groot.voice.barge import after_interrupt, talks_over
 from groot.voice.base import Synthesizer, Transcriber, TranscriptStream
 from groot.voice.chimes import Chimes
 from groot.voice.endpoint import Endpointer
@@ -198,13 +198,35 @@ def test_only_the_question_after_wake_and_awake_followups_leave_the_device(
     assert device.resets == 1
 
 
-def test_talking_over_an_answer_stops_it_and_asks_what_was_said(device: Device) -> None:
+def test_unrelated_speech_over_an_answer_does_not_stop_it(device: Device) -> None:
+    # Arrange
+    device.reply = {"answer": "You have three meetings tomorrow.", "proposals": []}
+    device.speaker.lasting = 1
+    device.mic.say("Hey Groot, what is on tomorrow?")
+    device.mic.say("You have", silence=0)
+    device.mic.say("actually what about Friday instead", silence=0)
+    device.mic.say("three meetings tomorrow", silence=0)
+    device.mic.after_answer("Thanks Groot.")
+
+    # Act
+    device.command("arm")
+    device.wait("armed")
+    device.wait("armed")
+
+    # Assert
+    assert device.speaker.cut == []
+    assert [request["text"] for request in device.requests] == ["what is on tomorrow?"]
+
+
+def test_saying_wait_over_an_answer_stops_it_and_asks_what_follows(device: Device) -> None:
     # Arrange
     device.reply = {"answer": "You have three meetings tomorrow.", "proposals": []}
     device.speaker.lasting = 3
     device.mic.say("Hey Groot, what is on tomorrow?")
     device.mic.say("You have", silence=0)
-    device.mic.say("actually what about Friday instead")
+    device.mic.say("wait", silence=0)
+    device.mic.say("three meetings", silence=0)
+    device.mic.say("what about Friday")
 
     # Act
     device.command("arm")
@@ -215,7 +237,32 @@ def test_talking_over_an_answer_stops_it_and_asks_what_was_said(device: Device) 
     assert device.speaker.cut == ["You have three meetings tomorrow."]
     assert [request["text"] for request in device.requests] == [
         "what is on tomorrow?",
-        "actually what about Friday instead",
+        "what about Friday",
+    ]
+
+
+def test_saying_stop_over_an_answer_stops_it_and_waits_for_the_next_question(
+    device: Device,
+) -> None:
+    # Arrange
+    device.reply = {"answer": "You have three meetings tomorrow.", "proposals": []}
+    device.speaker.lasting = 3
+    device.mic.say("Hey Groot, what is on tomorrow?")
+    device.mic.say("You have", silence=0)
+    device.mic.say("stop", silence=0)
+    device.mic.say("three meetings")
+    device.mic.after_answer("And Friday?")
+
+    # Act
+    device.command("arm")
+    device.wait("reply")
+    device.wait("reply")
+
+    # Assert
+    assert device.speaker.cut == ["You have three meetings tomorrow."]
+    assert [request["text"] for request in device.requests] == [
+        "what is on tomorrow?",
+        "And Friday?",
     ]
 
 
@@ -530,13 +577,39 @@ def test_sound_alone_never_starts_a_turn() -> None:
     [
         ("You have three meetings", False),
         ("You have three Kwali meetings tomor", False),
-        ("You have three meetings actually what about Friday", True),
-        ("You have hey Groot", True),
+        ("You have three meetings actually what about Friday instead", False),
+        ("You have wait three", True),
+        ("You have hold on three", True),
+        ("You have hey Groot three", True),
+        ("You have Groot, three", True),
+        ("You have three stop", False),
     ],
 )
-def test_only_words_groot_is_not_saying_talk_over_it(heard: str, interrupts: bool) -> None:
+def test_only_a_stop_phrase_or_the_wake_phrase_talks_over_groot(
+    heard: str, interrupts: bool, settings: Settings
+) -> None:
+    # Arrange
+    stops = phrases(settings.voice_interrupt_phrases) + phrases(settings.voice_wake_phrases)
+
     # Act
-    result = talks_over(heard, "You have three meetings tomorrow.", phrases("hey groot"))
+    result = talks_over(heard, "You have three meetings tomorrow.", stops)
+
+    # Assert
+    assert result is interrupts
+
+
+@pytest.mark.parametrize(
+    ("heard", "interrupts"),
+    [
+        ("Please wait for the", False),
+        ("Please wait for the bus wait and", True),
+    ],
+)
+def test_a_stop_phrase_groot_says_itself_needs_saying_once_more(
+    heard: str, interrupts: bool
+) -> None:
+    # Act
+    result = talks_over(heard, "Please wait for the bus.", phrases("wait"))
 
     # Assert
     assert result is interrupts
@@ -545,19 +618,40 @@ def test_only_words_groot_is_not_saying_talk_over_it(heard: str, interrupts: boo
 @pytest.mark.parametrize(
     ("question", "asked"),
     [
-        ("meetings tomorrow. Actually, what about Friday?", "Actually, what about Friday?"),
-        ("tomorrow hey Groot, and Friday?", "and Friday?"),
-        ("meetings tomorrow", ""),
+        ("You have wait three meetings what about Friday?", "what about Friday?"),
+        ("meetings stop three meetings", ""),
+        ("tomorrow Groot, and Friday?", "and Friday?"),
+        ("meetings hey Groot three and Friday", "and Friday"),
+        ("meetings thanks Groot three", "thanks Groot"),
+        ("You have three meetings", ""),
     ],
 )
-def test_the_end_of_groots_answer_is_dropped_from_what_was_said_over_it(
-    question: str, asked: str
+def test_what_was_asked_over_groot_starts_after_the_stop_phrase(
+    question: str, asked: str, settings: Settings
 ) -> None:
+    # Arrange
+    stops = phrases(settings.voice_interrupt_phrases) + phrases(settings.voice_wake_phrases)
+    sleeps = phrases(settings.voice_sleep_phrases)
+
     # Act
-    result = without_echo(question, "You have three meetings tomorrow.", phrases("hey groot"))
+    result = after_interrupt(question, "You have three meetings tomorrow.", stops, sleeps)
 
     # Assert
     assert result == asked
+
+
+def test_a_stop_phrase_in_groots_own_answer_is_not_where_the_question_starts(
+    settings: Settings,
+) -> None:
+    # Arrange
+    stops = phrases(settings.voice_interrupt_phrases) + phrases(settings.voice_wake_phrases)
+    heard = "wait for the buzz Groot, and Friday?"
+
+    # Act
+    result = after_interrupt(heard, "Please wait for the bus.", stops, [])
+
+    # Assert
+    assert result == "and Friday?"
 
 
 def test_journal_never_includes_spoken_text_or_error_details(
