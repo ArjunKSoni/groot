@@ -13,6 +13,7 @@ Contents:
 [Calendar](#3-calendar) ·
 [Mail](#4-mail-and-your-rulebook) ·
 [Reminders and to-dos](#5-reminders-and-to-dos) ·
+[Notebook and background runs](workspace.md) ·
 [Holds](#6-calendar-holds) ·
 [Memory](#7-memory-profilemd) ·
 [Confirmations](#8-confirmations-writes-are-proposals) ·
@@ -124,6 +125,12 @@ The helper runs `groot` commands from this repo.
 
 ## 5. Reminders and to-dos
 
+For work across conversations, use the [notebook](workspace.md). Keep Markdown
+documents, searchable sections and dependent items in spaces. Ask Claude Code
+or Codex to research a question or draft a patch in the background. Confirm
+the brief and files before it starts. Find the finished report in its space.
+To-dos and reminders can link to notebook items by id.
+
 | Feature | Description |
 | --- | --- |
 | **Set by asking** | "Remind me to call the bank tomorrow at 5" sets it straight away. No confirmation: reminders are Groot's own list on your Mac. |
@@ -194,7 +201,7 @@ The helper runs `groot` commands from this repo.
 
 | Feature | Description |
 | --- | --- |
-| **One list** | Settings → **MCP Servers** shows every server Groot uses: its own (rules, memory, reminders, to-dos, desk, computer) and the ones you added. Turn any of them off. |
+| **One list** | Settings → **MCP Servers** shows every server Groot uses: its own (rules, memory, reminders, to-dos, workspace, desk, computer) and the ones you added. Turn any of them off. |
 | **Add any MCP server** | **Add Server** → a preset (Jira and Confluence, Slack, GitHub) or **Custom**: a command on this Mac or an https web address, with tokens as environment values or headers. |
 | **Asks first by default** | Every tool of a server you add is a proposal until you mark it. **Test** starts the server and lists its tools; choose **Runs at once (only reads)** for the ones that only read. |
 | **Always untrusted** | Results from servers you add count as other people's text: memory and to-dos are refused after reading them. Long results are cut at 20,000 characters. |
@@ -324,6 +331,7 @@ readable only by you.
 | `groot.db` | Usage log, pending proposals, history (kinds and ids only), alert records, briefing records. |
 | `reminders.db` | Your reminders. |
 | `todos.db` | Your to-dos. |
+| `workspace.db` | Notebook entries, revision history, full-text search and agent runs. |
 | `profile.md` | Your memory: what you wrote, then what Groot learned. |
 | `rulebook.toml` | Your mail rules. |
 | `api-token`, `google-token.json`, `chatgpt-auth.json` | Secrets. |
@@ -364,6 +372,7 @@ All in `.env` (see `.env.example`).
 | `GROOT_HOST` / `GROOT_PORT` | `127.0.0.1` / `8765` | Where the service listens (local addresses only). |
 | `GROOT_SERVICE_URL` | empty | Use a Groot on another machine (https). The helper then doesn't start a local one. |
 | `GROOT_DATA_DIR` | `~/.groot` | Where your data lives. |
+| `GROOT_AGENT_ROOT` | empty | Absolute source folder for confirmed agent file inputs. Empty disables files. |
 | `GROOT_SERVERS_FILE` | `config/servers.toml` | The tool server registry. |
 | `GROOT_LLM_PROVIDER` | `anthropic` | `anthropic`, `chatgpt`, `openai` or `openai_compatible`. |
 | `GROOT_ANTHROPIC_MODEL` | `claude-opus-5-5` | Anthropic model. |
@@ -416,5 +425,5 @@ All in `.env` (see `.env.example`).
 - Devices (lights, locks): later, as a separate server marked `physical`.
 - Steps on a Mac other than the one running the helper, or on a second display (the main display only).
 - Looking at the screen on its own: always-on perception is out for good.
-- Web browsing or fetching links.
+- Direct web fetching by Groot. Confirmed background runs can use public search.
 - Reconnecting a crashed tool server without restarting the service.

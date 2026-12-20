@@ -20,6 +20,7 @@ those.
                                                                         ├──▶ servers/memory/  → profile.md
                                                                         ├──▶ servers/reminders/ → reminders.db
                                                                         ├──▶ servers/todos/  → todos.db
+                                                                        ├──▶ servers/workspace/ → workspace.db, confirmed CLI agents
                                                                         ├──▶ servers/desk/   (fill text, typed by the helper)
                                                                         └──▶ servers/computer/ ──loopback──▶ the helper (steps on the Mac)
 ```
@@ -38,7 +39,7 @@ those.
 | `agent/` | The loop, prompts, mail triage | domain, llm, tools, storage |
 | `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, evals | agent and everything below it |
 | `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP | domain, errors, tools.connect |
-| `servers/` | First-party MCP servers (`rules`, `memory`, `reminders`, `todos`, `desk`), each runnable as `python -m` | domain, integrations, tools.registry |
+| `servers/` | First-party MCP servers (`rules`, `memory`, `reminders`, `todos`, `workspace`, `computer`, `desk`), each runnable as `python -m` | domain, integrations, tools.registry |
 | `voice/` | Shared microphone, wake detection, endpointing, transcription, speech engines and client commands | client, config, errors |
 | `client.py` | Authenticated service requests for CLI and voice | api.auth, config, domain, errors |
 | `settings_catalog.py`, `envfile.py` | Settings schema and validated atomic edits for CLI and Mac | config, registries, errors |
@@ -114,6 +115,13 @@ stripped of links, to the one recipient you configured. Mail alerts involve no
 model: sender and subject, when an `alert` rule fires.
 
 ## A write, end to end
+
+The [workspace server](workspace.md) owns the notebook and its background
+workers. A report and its completed run state commit together. The registry
+marks every result untrusted. Edits are local, revisioned private writes.
+Starting and cancelling workers require confirmation. The action executor
+atomically claims the proposal before calling MCP so concurrent confirmations
+cannot launch the same run twice.
 
 The model calls `rules__create_hold`. The registry says `reversible_write`, so
 the loop stores a `PendingAction` with the exact arguments and tells the model

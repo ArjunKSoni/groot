@@ -13,6 +13,7 @@ from groot.domain.permissions import PermissionLevel
 
 class ActionStatus(StrEnum):
     PENDING = "pending"
+    EXECUTING = "executing"
     EXECUTED = "executed"
     FAILED = "failed"
     REJECTED = "rejected"
@@ -102,14 +103,20 @@ class ActionStore:
         return [_from_row(r) for r in rows]
 
     def decide(
-        self, action_id: str, status: ActionStatus, now: datetime, result: str | None = None
+        self,
+        action_id: str,
+        status: ActionStatus,
+        now: datetime,
+        result: str | None = None,
+        *,
+        expected: ActionStatus = ActionStatus.PENDING,
     ) -> bool:
-        """Move a pending action to a final status. False if it was not pending."""
+        """Claim or finish an action only if its status still matches."""
         with self._conn:
             cursor = self._conn.execute(
                 "UPDATE pending_actions SET status = ?, decided_at = ?, result = ? "
                 "WHERE id = ? AND status = ?",
-                (status.value, now.isoformat(), result, action_id, ActionStatus.PENDING.value),
+                (status.value, now.isoformat(), result, action_id, expected.value),
             )
         return cursor.rowcount == 1
 

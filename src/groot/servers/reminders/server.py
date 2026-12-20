@@ -13,6 +13,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from groot.domain.text import strip_links, truncate
+from groot.domain.workspace import WorkspaceRef
 from groot.servers.reminders.recurrence import describe_repeat, next_occurrence, parse_repeat
 from groot.servers.reminders.store import Reminder, ReminderStore
 from groot.servers.timeutil import parse_local
@@ -31,6 +32,8 @@ def build_server(store: ReminderStore, *, tz: ZoneInfo, retention: timedelta) ->
             "text": reminder.text,
             "at": f"{reminder.due_at.astimezone(tz):%a %d %b %Y %H:%M}",
         }
+        if reminder.workspace_ref:
+            item["workspace_ref"] = reminder.workspace_ref
         if reminder.repeat:
             rule = parse_repeat(reminder.repeat, reminder.between)
             item["repeats"] = describe_repeat(rule, reminder.first_at, tz)
@@ -55,12 +58,14 @@ def build_server(store: ReminderStore, *, tz: ZoneInfo, retention: timedelta) ->
         repeat: str | None = None,
         until: str | None = None,
         between: str | None = None,
+        workspace_ref: WorkspaceRef | None = None,
     ) -> dict[str, Any]:
         """Remind the user of something at a local date-time. Runs straight away.
 
         `text` is what they will be reminded of, in their words ("send the budget
         to Ariel"). `at` is a local ISO 8601 date-time with no offset, within a
         year from now: the first time it fires.
+        workspace_ref optionally links a notebook item by id.
 
         To repeat, set `repeat` to one of: daily, weekdays, weekly:<days> (e.g.
         weekly:mon,thu), every:<N>m or every:<N>h (at least 15 minutes). `until` is an optional last
@@ -83,7 +88,15 @@ def build_server(store: ReminderStore, *, tz: ZoneInfo, retention: timedelta) ->
             raise ToolError("until and between apply only to repeating reminders")
         if last and last < moment.date():
             raise ToolError("until must not be before the first reminder")
-        created = store.add(clean, moment, now, repeat=repeat, between=between, until=last)
+        created = store.add(
+            clean,
+            moment,
+            now,
+            repeat=repeat,
+            between=between,
+            until=last,
+            workspace_ref=workspace_ref,
+        )
         return {"created": shown(created)}
 
     @server.tool()

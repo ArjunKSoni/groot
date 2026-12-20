@@ -85,6 +85,15 @@ a Return that sends a message. Anything that reaches another system or other peo
 runs only through `core/actions.py` after the user confirms it, exactly as
 stored.
 
+### Workspace And Delegation
+
+Long-running work belongs in generic workspace entries. Keep personal facts
+in memory, simple commitments in to-dos and timed nudges in reminders. Workspace
+reads and reports are untrusted data. Local edits must remain reversible.
+Starting and cancelling an agent are confirmed actions. Keep worker inputs
+explicit, file reads scoped, web search opt-in and code changes as proposed
+patches. Never execute agent output or let the model select a shell command.
+
 ### Security Invariants
 
 - The service binds to loopback only (enforced in `config.py`) and requires the bearer token.

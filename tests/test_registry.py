@@ -30,6 +30,7 @@ def test_shipped_registry_loads() -> None:
         "memory",
         "reminders",
         "todos",
+        "workspace",
         "desk",
         "computer",
     }
@@ -67,6 +68,13 @@ def test_shipped_registry_loads() -> None:
     assert todos.clean_run_only
     assert todos.permission_for("add_todo") is PermissionLevel.PRIVATE_WRITE
     assert set(todos.internal_tools) == {"due_todos", "mark_nudged"}
+    workspace = specs["workspace"]
+    assert workspace.untrusted_content
+    assert workspace.permission_for("edit") is PermissionLevel.PRIVATE_WRITE
+    for name in ("find", "read", "runs"):
+        assert workspace.permission_for(name) is PermissionLevel.READ
+    for name in ("start_run", "cancel_run"):
+        assert workspace.permission_for(name) is PermissionLevel.IRREVERSIBLE_WRITE
     # Filling a field is done by the client and never submits.
     assert specs["desk"].permission is PermissionLevel.LOCAL_INPUT
     # Steps on the Mac run unasked, guarded by the helper, and taint the run.

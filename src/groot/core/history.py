@@ -17,6 +17,9 @@ from groot.storage.writes import Write, WriteLog
 from groot.tools.hub import ToolHub
 
 LABELS = {
+    "workspace__edit": "Updated notebook",
+    "workspace__start_run": "Started agent",
+    "workspace__cancel_run": "Stopped agent",
     "reminders__create_reminder": "Set a reminder",
     "reminders__cancel_reminder": "Cancelled a reminder",
     "todos__add_todo": "Added a to-do",
@@ -83,6 +86,8 @@ class History:
     @staticmethod
     def _unasked(write: Write, texts: dict[str, str]) -> HistoryEntry:
         detail = "" if write.ref is None else texts.get(write.ref, GONE)
+        if write.tool == "workspace__edit":
+            detail = write.ref or ""
         return HistoryEntry(write.created_at, label(write.tool), detail, confirmed=False)
 
     @staticmethod

@@ -1,0 +1,161 @@
+"""MCP surface for the private notebook and its background workers."""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import date
+from pathlib import Path
+from typing import Annotated, Any
+
+from mcp.server.mcpserver import MCPServer
+from pydantic import Field
+
+from groot.domain.workspace import WorkspaceRef
+from groot.servers.workspace.agents import Agent, Runs
+from groot.servers.workspace.store import Kind, Label, Notebook, View
+
+Offset = Annotated[int, Field(ge=0, le=10_000_000)]
+Page = Annotated[int, Field(ge=1, le=25)]
+
+
+def build_server(book: Notebook, root: Path | None = None) -> MCPServer:
+    workers = Runs(book, root)
+
+    @asynccontextmanager
+    async def lifespan(server: MCPServer) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            await workers.close()
+
+    server = MCPServer("workspace", lifespan=lifespan)
+
+    @server.tool()
+    async def find(
+        kind: Kind | None = None,
+        space: WorkspaceRef | None = None,
+        document: WorkspaceRef | None = None,
+        query: str | None = None,
+        entry_type: str | None = None,
+        status: str | None = None,
+        tag: str | None = None,
+        parent: WorkspaceRef | None = None,
+        linked_to: WorkspaceRef | None = None,
+        due_from: date | None = None,
+        due_to: date | None = None,
+        view: View = "all",
+        limit: Page = 10,
+        offset: Offset = 0,
+    ) -> dict[str, Any]:
+        """Browse summaries and ids. Start with kind=space for the index.
+        Filter by space or document id, all query words, metadata or inclusive local
+        YYYY-MM-DD due dates. Item views exclude done/cancelled/archived except all.
+        Blocked means explicit blocked or unfinished dependencies. Follow next_offset.
+        """
+        return book.find(
+            kind,
+            space=space,
+            document=document,
+            query=query,
+            entry_type=entry_type,
+            status=status,
+            tag=tag,
+            parent=parent,
+            linked_to=linked_to,
+            due_from=due_from,
+            due_to=due_to,
+            view=view,
+            limit=limit,
+            offset=offset,
+        )
+
+    @server.tool()
+    async def read(
+        ref: WorkspaceRef, offset: Offset = 0, limit: Annotated[int, Field(ge=1, le=16000)] = 6000
+    ) -> dict[str, Any]:
+        """Read one entry by id, including one section or agent report. Page by character."""
+        return book.read(ref, offset, limit)
+
+    @server.tool()
+    async def edit(
+        ref: WorkspaceRef | None = None,
+        kind: Kind | None = None,
+        title: Label | None = None,
+        container: WorkspaceRef | None = None,
+        summary: str | None = None,
+        body: str | None = None,
+        append: str | None = None,
+        entry_type: Label | None = None,
+        status: Label | None = None,
+        tags: list[Label] | None = None,
+        due: date | None = None,
+        links: list[WorkspaceRef] | None = None,
+        parent: WorkspaceRef | None = None,
+        dependencies: list[WorkspaceRef] | None = None,
+        clear_due: bool = False,
+        clear_parent: bool = False,
+        expected_revision: int | None = None,
+        restore: int | None = None,
+    ) -> dict[str, Any]:
+        """Save immediately. Create with kind and title, or patch only supplied fields by ref.
+        container is the space id for documents, document id for sections/items.
+        Use short summaries (320 chars), Markdown body OR append a log line. entry_type is
+        free text. links are document ids, parent and dependencies are item ids. Lists replace.
+        Use status done, cancelled or archived to close. Supply expected_revision to guard
+        edits. Undo with ref and restore=<prior revision>. Archive unwanted creations.
+        """
+        fields = {
+            "kind": kind,
+            "title": title,
+            "container": container,
+            "summary": summary,
+            "body": body,
+            "type": entry_type,
+            "status": status,
+            "tags": tags,
+            "due": due,
+            "links": links,
+            "parent": parent,
+            "dependencies": dependencies,
+        }
+        changes: dict[str, Any] = {key: value for key, value in fields.items() if value is not None}
+        if clear_due:
+            changes["due"] = None
+        if clear_parent:
+            changes["parent"] = None
+        return book.edit(
+            changes, ref, append=append, restore=restore, expected_revision=expected_revision
+        )
+
+    @server.tool()
+    async def start_run(
+        agent: Agent,
+        title: Label,
+        space: WorkspaceRef,
+        brief: Annotated[str, Field(min_length=1, max_length=12000, pattern=r"\S")],
+        web: bool = False,
+        directory: str = ".",
+        files: Annotated[list[str], Field(max_length=40)] | None = None,
+    ) -> dict[str, str]:
+        """Propose a potentially billable background run. Confirmation sends the brief and
+        named UTF-8 files (256 KB total, relative to directory under GROOT_AGENT_ROOT) to
+        the agent. Set web for public search only. No repository edits, returns a report
+        or patch in the given space id. Name the goal, evidence, constraints and deliverable.
+        """
+        return await workers.start(agent, title, space, brief, web, directory, files or [])
+
+    @server.tool()
+    async def runs(
+        run_id: WorkspaceRef | None = None,
+        space: WorkspaceRef | None = None,
+        limit: Page = 10,
+        offset: Offset = 0,
+    ) -> dict[str, Any]:
+        """List recent runs or check one by id. Use read(ref=report) for completed output."""
+        return workers.list(run_id, space, limit, offset)
+
+    @server.tool()
+    async def cancel_run(run_id: WorkspaceRef) -> dict[str, str]:
+        """Propose stopping an active run. Already incurred usage cannot be undone."""
+        return await workers.cancel(run_id)
+
+    return server

@@ -54,12 +54,16 @@ class ActionExecutor:
             return self._close(
                 action, ActionStatus.REJECTED, now, "not allowed after untrusted content"
             )
+        if not self._store.decide(action.id, ActionStatus.EXECUTING, now):
+            raise ActionError(f"action {action.id} was decided by another request")
         try:
             result = await self._hub.call(tool, action.arguments)
         except ToolError as exc:
-            return self._close(action, ActionStatus.FAILED, now, str(exc))
-        status = ActionStatus.FAILED if result.is_error else ActionStatus.EXECUTED
-        return self._close(action, status, now, result.content)
+            status, output = ActionStatus.FAILED, str(exc)
+        else:
+            status = ActionStatus.FAILED if result.is_error else ActionStatus.EXECUTED
+            output = result.content
+        return self._close(action, status, now, output, expected=ActionStatus.EXECUTING)
 
     def reject(self, action_id: str, now: datetime) -> ActionResult:
         action = self._pending_action(action_id, now)
@@ -77,8 +81,14 @@ class ActionExecutor:
         return action
 
     def _close(
-        self, action: PendingAction, status: ActionStatus, now: datetime, output: str
+        self,
+        action: PendingAction,
+        status: ActionStatus,
+        now: datetime,
+        output: str,
+        *,
+        expected: ActionStatus = ActionStatus.PENDING,
     ) -> ActionResult:
-        if not self._store.decide(action.id, status, now, output):
+        if not self._store.decide(action.id, status, now, output, expected=expected):
             raise ActionError(f"action {action.id} was decided by another request")
         return ActionResult(action=action, status=status, output=output)

@@ -22,6 +22,7 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX todos_open ON todos (due_at) WHERE done_at IS NULL;
     """,
+    "ALTER TABLE todos ADD COLUMN workspace_ref TEXT;",
 )
 
 
@@ -31,6 +32,7 @@ class Todo:
     text: str
     due_at: datetime | None
     created_at: datetime
+    workspace_ref: str | None = None
 
 
 class TodoStore:
@@ -45,12 +47,21 @@ class TodoStore:
                 self._conn.executescript(script)
                 self._conn.execute(f"PRAGMA user_version = {number}")
 
-    def add(self, text: str, due_at: datetime | None, now: datetime) -> Todo:
-        todo = Todo(id=secrets.token_hex(4), text=text, due_at=due_at, created_at=now)
+    def add(
+        self, text: str, due_at: datetime | None, now: datetime, *, workspace_ref: str | None = None
+    ) -> Todo:
+        todo = Todo(
+            id=secrets.token_hex(4),
+            text=text,
+            due_at=due_at,
+            created_at=now,
+            workspace_ref=workspace_ref,
+        )
         with self._conn:
             self._conn.execute(
-                "INSERT INTO todos (id, text, due_at, created_at) VALUES (?, ?, ?, ?)",
-                (todo.id, text, _utc(due_at) if due_at else None, _utc(now)),
+                "INSERT INTO todos (id, text, due_at, created_at, workspace_ref)"
+                " VALUES (?,?,?,?,?)",
+                (todo.id, text, _utc(due_at) if due_at else None, _utc(now), workspace_ref),
             )
         return todo
 
@@ -92,13 +103,16 @@ class TodoStore:
         return cursor.rowcount == 1
 
     def _select(self, where: str, *params: str) -> list[Todo]:
-        rows = self._conn.execute(f"SELECT id, text, due_at, created_at FROM todos {where}", params)
+        rows = self._conn.execute(
+            f"SELECT id, text, due_at, created_at, workspace_ref FROM todos {where}", params
+        )
         return [
             Todo(
                 id=r["id"],
                 text=r["text"],
                 due_at=datetime.fromisoformat(r["due_at"]) if r["due_at"] else None,
                 created_at=datetime.fromisoformat(r["created_at"]),
+                workspace_ref=r["workspace_ref"],
             )
             for r in rows
         ]

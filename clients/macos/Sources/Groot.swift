@@ -131,7 +131,13 @@ struct Proposal: Decodable {
 
     /// What running it means, by its permission level.
     var consequence: String {
-        switch permission {
+        if tool == "workspace__start_run" {
+            return "Shares the brief and listed files with the agent provider. Usage may cost money."
+        }
+        if tool == "workspace__cancel_run" {
+            return "Stops the run. Any usage so far still counts."
+        }
+        return switch permission {
         case "reversible_write": "Changes something outside Groot. You can undo it."
         case "irreversible_write": "Changes something outside Groot. It can't be undone."
         case "physical": "Acts on something in the physical world."

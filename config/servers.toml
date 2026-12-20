@@ -78,6 +78,12 @@ clean_run_only = true
 tool_permissions = { add_todo = "private_write", complete_todo = "private_write", remove_todo = "private_write", mark_nudged = "private_write" }
 internal_tools = ["due_todos", "mark_nudged"]
 
+[servers.workspace]
+module = "groot.servers.workspace"
+permission = "irreversible_write"
+untrusted_content = true
+tool_permissions = { find = "read", read = "read", edit = "private_write", runs = "read", start_run = "irreversible_write", cancel_run = "irreversible_write" }
+
 [servers.desk]
 module = "groot.servers.desk"
 # The helper types the text into the field you had focused. It never submits

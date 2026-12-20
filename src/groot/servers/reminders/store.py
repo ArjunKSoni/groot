@@ -31,9 +31,10 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE reminders ADD COLUMN first_at TEXT;
     UPDATE reminders SET first_at = due_at;
     """,
+    "ALTER TABLE reminders ADD COLUMN workspace_ref TEXT;",
 )
 
-_COLUMNS = "id, text, due_at, first_at, repeat, between_hours, until"
+_COLUMNS = "id, text, due_at, first_at, repeat, between_hours, until, workspace_ref"
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,7 @@ class Reminder:
     repeat: str | None = None
     between: str | None = None
     until: date | None = None
+    workspace_ref: str | None = None
 
 
 class ReminderStore:
@@ -71,6 +73,7 @@ class ReminderStore:
         repeat: str | None = None,
         between: str | None = None,
         until: date | None = None,
+        workspace_ref: str | None = None,
     ) -> Reminder:
         reminder = Reminder(
             id=secrets.token_hex(4),
@@ -80,11 +83,12 @@ class ReminderStore:
             repeat=repeat,
             between=between,
             until=until,
+            workspace_ref=workspace_ref,
         )
         with self._conn:
             self._conn.execute(
                 "INSERT INTO reminders (id, text, due_at, first_at, created_at, repeat,"
-                " between_hours, until) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                " between_hours, until, workspace_ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     reminder.id,
                     text,
@@ -94,6 +98,7 @@ class ReminderStore:
                     repeat,
                     between,
                     until.isoformat() if until else None,
+                    workspace_ref,
                 ),
             )
         return reminder
@@ -147,6 +152,7 @@ class ReminderStore:
                 repeat=r["repeat"],
                 between=r["between_hours"],
                 until=date.fromisoformat(r["until"]) if r["until"] else None,
+                workspace_ref=r["workspace_ref"],
             )
             for r in rows
         ]

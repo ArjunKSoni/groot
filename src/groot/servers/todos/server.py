@@ -15,6 +15,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from groot.domain.text import strip_links, truncate
+from groot.domain.workspace import WorkspaceRef
 from groot.servers.timeutil import parse_local
 from groot.servers.todos.store import Todo, TodoStore
 
@@ -30,17 +31,21 @@ def build_server(store: TodoStore, *, tz: ZoneInfo, retention: timedelta) -> MCP
         due = todo.due_at
         return {
             "id": todo.id,
+            **({"workspace_ref": todo.workspace_ref} if todo.workspace_ref else {}),
             "text": todo.text,
             "due": f"{due.astimezone(tz):%a %d %b %Y %H:%M}" if due else None,
             "overdue": due is not None and due <= now,
         }
 
     @server.tool()
-    def add_todo(text: str, due: str | None = None) -> dict[str, Any]:
+    def add_todo(
+        text: str, due: str | None = None, workspace_ref: WorkspaceRef | None = None
+    ) -> dict[str, Any]:
         """Add something the user said they would do to their to-do list. Runs straight away.
 
         `text` is the task in their words ("send Ariel the deck"). `due` is a
         local ISO 8601 date-time with no offset, only if they said when.
+        workspace_ref optionally links a notebook item by id.
         """
         clean = truncate(strip_links(" ".join(text.split())), TEXT_LIMIT)
         if not clean:
@@ -51,7 +56,7 @@ def build_server(store: TodoStore, *, tz: ZoneInfo, retention: timedelta) -> MCP
             raise ToolError("a due time cannot be in the past")
         if moment is not None and moment > now + MAX_AHEAD:
             raise ToolError("a due time can be at most a year ahead")
-        return {"added": shown(store.add(clean, moment, now), now)}
+        return {"added": shown(store.add(clean, moment, now, workspace_ref=workspace_ref), now)}
 
     @server.tool()
     def list_todos() -> dict[str, Any]:

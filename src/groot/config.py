@@ -136,6 +136,11 @@ class Settings(BaseSettings):
         help="Groot's data: token, profile, rulebook, databases, logs, voice models.",
         scope="both",
     )
+    agent_root: str = setting(
+        "",
+        group="Advanced",
+        help="Absolute folder for files shared with confirmed agent runs. Empty disables files.",
+    )
     servers_file: Path = setting(
         REPO_ROOT / "config" / "servers.toml", group="Advanced", help="The tool server registry."
     )
@@ -422,6 +427,10 @@ class Settings(BaseSettings):
     @property
     def todos_path(self) -> Path:
         return self.data_dir / "todos.db"
+
+    @property
+    def workspace_path(self) -> Path:
+        return self.data_dir / "workspace.db"
 
     @property
     def mail_labels_path(self) -> Path:

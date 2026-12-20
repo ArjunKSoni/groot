@@ -21,7 +21,7 @@ cp "$HERE/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 # Apps opened at login get a bare PATH; OCP needs node and claude, so record
 # where they are now. Rebuild after moving them (a new nvm version, say).
 TOOL_PATH="/usr/bin:/bin:/usr/sbin:/sbin"
-for tool in claude node espeak-ng espeak; do
+for tool in claude codex node espeak-ng espeak; do
   if found="$(command -v "$tool")"; then TOOL_PATH="$(dirname "$found"):$TOOL_PATH"; fi
 done
 sed -e "s|__GROOT_REPO__|$REPO|" -e "s|__GROOT_TOOL_PATH__|$TOOL_PATH|" \
