@@ -26,7 +26,8 @@ class _PhraseStream(WakeStream):
         self._detector = detector
         self._wake = phrases(detector.settings.voice_wake_phrases)
         self._pause = detector.settings.voice_pause_seconds
-        self._stream: TranscriptStream = detector.transcriber.open()
+        self._taken = False
+        self._stream = detector.transcriber.open_wake()
         self._endpointer = Endpointer(self._pause, LONGEST_SECONDS)
         self._at = 0.0
 
@@ -44,20 +45,28 @@ class _PhraseStream(WakeStream):
             self.utterance = None
             self._restart()
         elif (
-            not self._endpointer.started
+            not self._detector.transcriber.streams_words
+            and not self._endpointer.started
             and self._at >= LONGEST_SECONDS
             and not self._stream.partial()
         ):
-            # Silence must not grow a batch recognizer's audio buffer forever.
+            # Bound batch audio, but keep streaming recognizers warm. A quiet
+            # stream may still be decoding the start of the wake phrase.
             self._stream.cancel()
             self._restart()
         return False
 
     def _restart(self) -> None:
-        self._stream = self._detector.transcriber.open()
+        self._stream = self._detector.transcriber.open_wake()
         self._endpointer = Endpointer(self._pause, LONGEST_SECONDS)
         self._at = 0.0
 
+    def take_stream(self) -> TranscriptStream | None:
+        if self.utterance is not None or self._taken:
+            return None
+        self._taken = True
+        return self._stream
+
     def close(self) -> None:
-        if self.utterance is None:
+        if self.utterance is None and not self._taken:
             self._stream.cancel()

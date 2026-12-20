@@ -591,7 +591,7 @@ enum Main {
         if arguments.count >= 3, arguments[1] == "--listen" {
             Task {
                 do {
-                    try await listen(locale: Locale(identifier: arguments[2]))
+                    try await listen(locale: Locale(identifier: arguments[2]), wake: arguments.contains("--wake"))
                     exit(0)
                 } catch {
                     speechLine("error", String(describing: error))

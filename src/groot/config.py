@@ -211,12 +211,12 @@ class Settings(BaseSettings):
     )
     voice_wake: str = setting(
         group="Voice",
-        help="How 'Hey Groot' is heard: phrase (the transcriber) or vosk (a light listener).",
+        help="How wake phrases are heard: phrase (the transcriber) or vosk (a light listener).",
         scope="client",
         default_factory=_on_mac("phrase", "vosk"),
     )
     voice_wake_phrases: str = setting(
-        "hey groot",
+        "hey groot, groot",
         group="Voice",
         help="What wakes Groot while armed, comma separated.",
         scope="client",
@@ -253,7 +253,7 @@ class Settings(BaseSettings):
     voice_arm_at_start: bool = setting(
         False,
         group="Voice",
-        help="Listen for 'Hey Groot' as soon as the voice runtime starts (the Pi).",
+        help="Listen for wake phrases as soon as the voice runtime starts (the Pi).",
         scope="client",
     )
     voice_chimes: Literal["system", "tones", "off"] = setting(

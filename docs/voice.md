@@ -43,8 +43,8 @@ which. ⌥⇧Space opens the Groot panel for a typed question.
 
 1. Press **⌥⇧/** or choose **Arm Groot**. The microphone opens and
    unrelated speech is discarded on the device.
-2. Say **“Hey Groot, what’s on tomorrow?”** in one breath or wait for the
-   listening sound before your question. A 1.2-second pause in your voice
+2. Say **“Groot”** or **“Hey Groot”** and wait for the listening sound, or
+   ask **“Groot, what’s on tomorrow?”** in one breath. A 1.2-second pause
    ends a turn (`voice_pause_seconds`), with a 30-second limit after speech
    begins. Words start a turn; once started, the pause is timed from your
    voice, since recognizers report words late and in bursts. Sound with no
@@ -56,7 +56,7 @@ which. ⌥⇧Space opens the Groot panel for a typed question.
    (`voice_interrupt_phrases`: “stop”, “wait”, “hold on”, “hang on”,
    “Groot”) or the wake phrase. “Wait, what about Friday?” asks what
    follows; “stop” alone just listens. With Whisper, which only transcribes
-   at the end, only “Hey Groot” stops it. **Esc** always stops the answer.
+   at the end, either wake phrase stops it. **Esc** always stops the answer.
    Without headphones the microphone also hears Groot's own voice, and the
    recognizer can miss a short stop word said under it: say it clearly,
    or use Esc.
@@ -64,6 +64,13 @@ which. ⌥⇧Space opens the Groot panel for a typed question.
    Groot waits for the wake phrase again, keeping the conversation.
 5. Press **⌥⇧/** again or choose **Disarm Groot** to close the microphone.
    Arming and disarming clear the conversation. Hold keys wait until disarm.
+
+With Apple speech and the default English wake phrases, Groot uses on-device
+US English short dictation with hints for its name. It keeps the same
+recognizer for a question spoken in the same breath. Follow-ups and
+hold-to-talk use your configured locale, as do custom wake names. If the
+dictation model is unavailable, Groot falls back to your usual recognizer.
+To require “Hey Groot” again, set `voice_wake_phrases` to `hey groot`.
 
 Armed sessions and explicit `groot ask --session` requests have no fixed
 question count. Long sessions can use more tokens and still depend on the

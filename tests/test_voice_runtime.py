@@ -76,6 +76,13 @@ class Words(TranscriptStream):
         self.heard.clear()
 
 
+class WakeWords(Words):
+    """Only the wake recognizer knows the name in this audio sample."""
+
+    def feed(self, frame: bytes) -> bool:
+        return super().feed(frame.replace(b"<name>", b"Groot"))
+
+
 class Listener(Transcriber):
     streams_words = True
 
@@ -84,6 +91,9 @@ class Listener(Transcriber):
 
     def open(self) -> TranscriptStream:
         return Words(self.streams_words)
+
+    def open_wake(self) -> TranscriptStream:
+        return WakeWords(self.streams_words)
 
 
 class Speaker(Synthesizer):
@@ -170,13 +180,14 @@ def device(settings: Settings) -> Iterator[Device]:
 
 
 @pytest.mark.parametrize("streams_words", [True, False])
+@pytest.mark.parametrize("wake", ["Hey Groot", "Groot"])
 def test_only_the_question_after_wake_and_awake_followups_leave_the_device(
-    device: Device, streams_words: bool
+    device: Device, streams_words: bool, wake: str
 ) -> None:
     # Arrange
     device.listener.streams_words = streams_words
     device.mic.say("unrelated speech")
-    device.mic.say("Hey Groot, what is on tomorrow?")
+    device.mic.say(f"{wake}, what is on tomorrow?")
     device.mic.after_answer("And Friday?")
     device.mic.after_answer("Thanks Groot.", "private background words")
 
@@ -196,6 +207,61 @@ def test_only_the_question_after_wake_and_awake_followups_leave_the_device(
     # The microphone stays open while an awake Groot speaks, so it can be talked over.
     assert device.speaker.speech == [("Done\nNothing has run yet: it waits for your OK.", True)] * 2
     assert device.resets == 1
+
+
+@pytest.mark.parametrize("wake", ["Hey Groot", "Groot"])
+def test_wake_alone_listens_for_the_next_question(device: Device, wake: str) -> None:
+    # Arrange
+    device.mic.say(wake)
+    device.mic.say("What's next?")
+
+    # Act
+    device.command("arm")
+    device.wait("reply")
+
+    # Assert
+    assert [request["text"] for request in device.requests] == ["What's next?"]
+
+
+class DelayedWords(Words):
+    """A streaming recognizer that reports each word two frames late."""
+
+    def partial(self) -> str:
+        return " ".join(self.heard[:-2]).strip()
+
+    def feed(self, frame: bytes) -> bool:
+        self.heard.append(frame.decode())
+        return bool(self.partial())
+
+
+class DelayedListener(Listener):
+    def open_wake(self) -> TranscriptStream:
+        return DelayedWords(True)
+
+
+def test_wake_in_progress_survives_the_silence_timeout(settings: Settings) -> None:
+    # Arrange
+    wake = PhraseWake(settings, DelayedListener(settings)).open()
+    frames = [b""] * 79 + [b"Groot", b"", b"", b""]
+
+    # Act
+    woke = any(wake.feed(frame) for frame in frames)
+
+    # Assert
+    assert woke
+
+
+def test_wake_recognizer_keeps_the_question_in_the_same_breath(device: Device) -> None:
+    # Arrange
+    device.mic.say("private background words <name>, what time", silence=0)
+    device.mic.say("is it?")
+
+    # Act
+    device.command("arm")
+    device.wait("reply")
+
+    # Assert
+    assert [request["text"] for request in device.requests] == ["what time is it?"]
 
 
 def test_unrelated_speech_over_an_answer_does_not_stop_it(device: Device) -> None:

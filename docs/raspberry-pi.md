@@ -2,7 +2,7 @@
 
 Use 64-bit Raspberry Pi OS, a microphone and a speaker. Run the installer
 as the user who will talk to Groot. It sets up systemd user services and
-starts listening for “Hey Groot” unless you explicitly set
+starts listening for “Groot” or “Hey Groot” unless you explicitly set
 `GROOT_VOICE_ARM_AT_START=false`. Raw audio stays on the Pi. After wake-up,
 the recognized question goes to the same service as a typed request.
 

@@ -42,7 +42,7 @@ own**, with **every outside write confirmed by you**.
 | | |
 | --- | --- |
 | **Ask** | "What's on tomorrow?", "Anything from Ariel since this morning?" By voice (hold ⌥/) or by typing (⌥⇧Space). |
-| **Talk it through** | Press ⌥⇧/ to arm, say “Hey Groot” and ask your question. Follow up without the wake phrase until Groot sleeps. Press again to disarm. |
+| **Talk it through** | Press ⌥⇧/ to arm, say “Groot” or “Hey Groot” and ask your question. Follow up without the wake phrase until Groot sleeps. Press again to disarm. |
 | **See your screen** | Hold ⌥⇧S and Groot gets your front window's text and a screenshot: "what does this error mean?" Only when you ask. |
 | **Fill a field** | "Fill this with my free slots on Thursday" types the answer where your cursor is. Never submits. |
 | **Remind** | One-off or repeating: "every weekday at 9", "every 2 hours from 9 to 6". A chime and the reminder read aloud. |
@@ -125,7 +125,7 @@ open clients/macos/build/Groot.app
 | --- | --- |
 | Hold **⌥/** | Speak, let go: the answer is spoken. Speech is recognized on your Mac. |
 | Hold **⌥⇧S** | The same, with your front window's text and a screenshot. |
-| Press **⌥⇧/** | Arm “Hey Groot”. Say “thanks Groot” to sleep, or press again to disarm. |
+| Press **⌥⇧/** | Listen for “Groot” or “Hey Groot”. Say “thanks Groot” to sleep, or press again to disarm. |
 | **⌥⇧Space** | Type a question in the Groot panel; tick "Include the … window" to send the window you were in. |
 | **⌥⇧T** | Your to-do list, in the panel; tick one off to finish it. |
 | **⌥⇧B** | Turn the buddy off or on. |

@@ -30,7 +30,7 @@ from groot.config import Settings
 from groot.errors import GrootError, VoiceError
 from groot.voice.audio import FRAME_SECONDS, AudioInput, FrameSource, loudness
 from groot.voice.barge import after_interrupt, listen_over
-from groot.voice.base import Synthesizer, Transcriber, WakeDetector
+from groot.voice.base import Synthesizer, Transcriber, TranscriptStream, WakeDetector
 from groot.voice.chimes import Chimes, Cue
 from groot.voice.endpoint import Endpointer
 from groot.voice.phrases import after_wake, is_only, phrases
@@ -307,16 +307,12 @@ class VoiceRuntime:
             # Keep the same microphone open across wake-up so a question
             # started in the same breath loses no frames.
             with self._microphone() as source:
-                recent, said = self._wait_for_wake(source)
-                self._engines.chimes.play(Cue.LISTEN)
-                self._set("listening")
-                if said is None:
-                    said = self._hear(source, recent)
+                said = self._wait_for_wake(source)
             if said is not None:
                 self._awake(after_wake(said, self._wake_phrases))
             self._engines.chimes.play(Cue.ASLEEP)
 
-    def _wait_for_wake(self, source: FrameSource) -> tuple[list[bytes], str | None]:
+    def _wait_for_wake(self, source: FrameSource) -> str | None:
         recent: deque[bytes] = deque(maxlen=round(PREROLL_SECONDS / FRAME_SECONDS))
         wake = self._engines.wake.open()
         try:
@@ -326,7 +322,11 @@ class VoiceRuntime:
                     continue
                 recent.append(frame)
                 if wake.feed(frame):
-                    return list(recent), wake.utterance
+                    self._engines.chimes.play(Cue.LISTEN)
+                    self._set("listening")
+                    if wake.utterance is not None:
+                        return wake.utterance
+                    return self._hear(source, list(recent), wake.take_stream())
         finally:
             wake.close()
 
@@ -369,17 +369,23 @@ class VoiceRuntime:
         if self._cancel.is_set():
             raise _Stopped
 
-    def _hear(self, source: FrameSource, preroll: list[bytes]) -> str | None:
+    def _hear(
+        self, source: FrameSource, preroll: list[bytes], live: TranscriptStream | None = None
+    ) -> str | None:
         """One thing said, ended by a pause; None after the configured time without words."""
-        stream = self._engines.transcriber.open()
+        stream = live or self._engines.transcriber.open()
         endpointer = Endpointer(self._settings.voice_pause_seconds)
         at = 0.0
         try:
             for frame in preroll:
                 at += FRAME_SECONDS
                 endpointer.sounded(at, loudness(frame))
-                if stream.feed(frame):
+                if live is None and stream.feed(frame):
                     endpointer.heard(at)
+            if live is not None:
+                # The wake stream has already consumed the preroll. Keep its
+                # transcript and time the pause from the detected wake word.
+                endpointer.heard(at)
             while True:
                 fresh = self._read(source)
                 if fresh is None:

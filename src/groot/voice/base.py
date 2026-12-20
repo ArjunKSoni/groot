@@ -50,6 +50,10 @@ class Transcriber(ABC):
     @abstractmethod
     def open(self) -> TranscriptStream: ...
 
+    def open_wake(self) -> TranscriptStream:
+        """Recognize the wake phrase and any question in the same breath."""
+        return self.open()
+
 
 class Synthesizer(ABC):
     """Text to speech, played on this machine's speakers."""
@@ -79,6 +83,10 @@ class WakeStream(ABC):
     def feed(self, frame: bytes) -> bool:
         """Takes one frame. True once a wake phrase has been heard."""
 
+    def take_stream(self) -> TranscriptStream | None:
+        """Hand the live transcript to the question listener, if available."""
+        return None
+
     # Batch detectors may have already transcribed the whole wake utterance.
     utterance: str | None = None
 
@@ -87,7 +95,7 @@ class WakeStream(ABC):
 
 
 class WakeDetector(ABC):
-    """Hears "Hey Groot". It may use the configured transcriber, or its own model."""
+    """Hears wake phrases using the configured transcriber or its own model."""
 
     name: ClassVar[str]
 

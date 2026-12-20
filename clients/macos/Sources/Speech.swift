@@ -62,16 +62,36 @@ func speechLine(_ key: String, _ text: String) {
     FileHandle.standardOutput.write(line)
 }
 
-func listen(locale: Locale) async throws {
-    let (module, text) = try await recognizer(for: locale) { speechLine("partial", $0) }
+/// English short dictation reports names earlier than general transcription.
+/// Use it only for the wake utterance, falling back to the configured recognizer
+/// when the Mac cannot provide that model.
+func listen(locale: Locale, wake: Bool) async throws {
+    let heard: @Sendable (String) -> Void = { speechLine("partial", $0) }
+    if wake, let english = await DictationTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US")) {
+        let module = DictationTranscriber(locale: english, preset: .progressiveShortDictation)
+        if (try? await installAssets(for: module)) != nil {
+            let context = AnalysisContext()
+            context.contextualStrings[.general] = ["Groot", "Hey Groot"]
+            let analyzer = SpeechAnalyzer(modules: [module])
+            if (try? await analyzer.setContext(context)) != nil {
+                let text = finalText(module.results, heard: heard) { $0.text }
+                try await listen(module: module, analyzer: analyzer, text: text)
+                return
+            }
+        }
+    }
+    let (module, text) = try await recognizer(for: locale, heard: heard)
     try await installAssets(for: module)
+    try await listen(module: module, analyzer: SpeechAnalyzer(modules: [module]), text: text)
+}
+
+private func listen(module: any SpeechModule, analyzer: SpeechAnalyzer, text: Task<String, Error>) async throws {
     guard let source = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000,
                                     channels: 1, interleaved: false),
           let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]),
           let converter = AVAudioConverter(from: source, to: format)
     else { throw HelperError("Cannot convert PCM for speech recognition.") }
     let (stream, input) = AsyncStream<AnalyzerInput>.makeStream()
-    let analyzer = SpeechAnalyzer(modules: [module])
     try await analyzer.start(inputSequence: stream)
     var received = false
     var bytes = Data()

@@ -13,7 +13,8 @@ import threading
 
 from groot.config import REPO_ROOT
 from groot.errors import VoiceError
-from groot.voice.base import Transcriber, TranscriptStream
+from groot.voice.base import Transcriber, TranscriptStream, language
+from groot.voice.phrases import phrases
 
 HELPER = REPO_ROOT / "clients" / "macos" / "build" / "Groot.app" / "Contents" / "MacOS" / "Groot"
 FINISH_SECONDS = 15
@@ -31,6 +32,15 @@ class AppleTranscriber(Transcriber):
 
     def open(self) -> TranscriptStream:
         return _AppleStream([str(HELPER), "--listen", self.settings.voice_locale])
+
+    def open_wake(self) -> TranscriptStream:
+        # English dictation with name hints recognizes Groot earlier than
+        # general transcription. Leave other locales and custom names alone.
+        locale = self.settings.voice_locale
+        wake = phrases(self.settings.voice_wake_phrases)
+        if language(locale) == "en" and all(p in (["groot"], ["hey", "groot"]) for p in wake):
+            return _AppleStream([str(HELPER), "--listen", locale, "--wake"])
+        return self.open()
 
 
 class _AppleStream(TranscriptStream):

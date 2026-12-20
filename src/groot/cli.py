@@ -675,7 +675,7 @@ def _parser() -> argparse.ArgumentParser:
     run_job = sub.add_parser("run-job", help="run a scheduled job now")
     run_job.add_argument("job", choices=JOBS)
 
-    voice = sub.add_parser("voice", help="run the voice runtime: hold to talk, or 'Hey Groot'")
+    voice = sub.add_parser("voice", help="hold to talk or listen for a wake phrase")
     voice.add_argument("--stdio", action="store_true", help="commands on stdin (the helper)")
     voice.add_argument("--client", default="voice", help="who is asking, for the request log")
     voice.add_argument("--fill", action="store_true", help="the client can type into a field")
