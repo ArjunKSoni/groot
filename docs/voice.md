@@ -44,10 +44,18 @@ which. ⌥⇧Space opens the Groot panel for a typed question.
 1. Press **⌥⇧/** or choose **Arm Groot**. The microphone opens and
    unrelated speech is discarded on the device.
 2. Say **“Hey Groot, what’s on tomorrow?”** in one breath or wait for the
-   listening sound before your question. A 1.2-second pause ends a turn,
-   with a 30-second limit after speech begins.
+   listening sound before your question. A 1.2-second pause in your voice
+   ends a turn (`voice_pause_seconds`), with a 30-second limit after speech
+   begins. Words start a turn; once started, the pause is timed from your
+   voice, since recognizers report words late and in bursts. Sound with no
+   new words for two seconds more (a TV) ends it anyway.
 3. Ask **“And Friday?”** without repeating the wake phrase. The microphone
-   closes while Groot answers. **Esc** stops the answer.
+   closes while Groot works out an answer and stays open while it speaks:
+   talk over it (“actually, what about Friday?”) and it stops and listens.
+   Its own voice from the speakers doesn't stop it: it stops when most of
+   the latest words it hears are ones it isn't saying, or at “Hey Groot”.
+   With Whisper, which only transcribes at the end, only “Hey Groot” stops
+   it. **Esc** also stops the answer.
 4. Say **“that’s all”** or **“thanks Groot”**, or stay quiet for 20 seconds.
    Groot waits for the wake phrase again, keeping the conversation.
 5. Press **⌥⇧/** again or choose **Disarm Groot** to close the microphone.

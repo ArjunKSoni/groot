@@ -34,6 +34,10 @@ class Transcriber(ABC):
     """Speech to text."""
 
     name: ClassVar[str]
+    # Whether its streams report words as they are spoken (`partial`), not only
+    # at the end: Groot can then be talked over with any words, not just the
+    # wake phrase.
+    streams_words: bool = False
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings

@@ -10,6 +10,16 @@ def words(text: str) -> list[str]:
     return _NOT_WORD.sub(" ", text.lower().replace("'", "").replace("\u2019", "")).split()
 
 
+def tokens(text: str) -> list[tuple[re.Match[str], str]]:
+    """Each word where it stands in the text, with its form from `words`, so a
+    part of the text can be cut out keeping its punctuation and casing. A
+    recognizer can join punctuation to either word ("Groot,what's...")."""
+    return [
+        (token, token.group().lower().replace("'", "").replace("\u2019", ""))
+        for token in re.finditer(r"[\w'\u2019]+", text)
+    ]
+
+
 def phrases(setting: str) -> list[list[str]]:
     """A comma-separated phrases setting, each phrase as its words."""
     return [said for said in (words(part) for part in setting.split(",")) if said]
@@ -32,10 +42,8 @@ def after_wake(text: str, wake: list[list[str]]) -> str:
     last wake phrase, or after the wake words it starts with. The question
     stream hears a moment before the wake was noticed, so it often begins with
     part of the phrase ("groot, what's on...")."""
-    # Keep original punctuation and casing in the question. A recognizer can
-    # join punctuation to either word ("Groot,what's...").
-    tokens = list(re.finditer(r"[\w'\u2019]+", text))
-    normalized = [token.group().lower().replace("'", "").replace("\u2019", "") for token in tokens]
+    found = tokens(text)
+    normalized = [word for _, word in found]
     end = 0
     for phrase in wake:
         for start in range(len(normalized) - len(phrase) + 1):
@@ -49,6 +57,6 @@ def after_wake(text: str, wake: list[list[str]]) -> str:
                 tail = phrase[offset:]
                 if normalized[: len(tail)] == tail:
                     end = max(end, len(tail))
-    if not end or end == len(tokens):
+    if not end or end == len(found):
         return ""
-    return text[tokens[end].start() :].strip()
+    return text[found[end][0].start() :].strip()

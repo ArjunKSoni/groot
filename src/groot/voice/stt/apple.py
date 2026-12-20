@@ -21,6 +21,7 @@ FINISH_SECONDS = 15
 
 class AppleTranscriber(Transcriber):
     name = "apple"
+    streams_words = True
 
     def prepare(self) -> None:
         if sys.platform != "darwin":

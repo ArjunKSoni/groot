@@ -2,7 +2,7 @@
 language it knows. Best with engines that report words as they come (apple,
 vosk); with whisper it checks each thing said once a pause ends it."""
 
-from groot.voice.audio import FRAME_SECONDS
+from groot.voice.audio import FRAME_SECONDS, loudness
 from groot.voice.base import TranscriptStream, WakeDetector, WakeStream
 from groot.voice.endpoint import Endpointer
 from groot.voice.phrases import contains, phrases
@@ -32,6 +32,7 @@ class _PhraseStream(WakeStream):
 
     def feed(self, frame: bytes) -> bool:
         self._at += FRAME_SECONDS
+        self._endpointer.sounded(self._at, loudness(frame))
         if self._stream.feed(frame):
             self._endpointer.heard(self._at)
         if contains(self._stream.partial(), self._wake):

@@ -11,7 +11,9 @@ stdout; on a Raspberry Pi it runs on its own and `groot voice-ctl` drives it.
   and stays awake for follow-ups until `voice_awake_seconds` pass in silence
   or a sleep phrase is said; then it waits for the wake phrase again. Every
   question while armed is one conversation; `disarm` closes the microphone.
-- The microphone is closed while Groot answers, so it never hears itself.
+- The microphone is closed while Groot works out an answer, and while it
+  speaks one to a held question. While an awake Groot speaks, it stays open
+  so you can talk over it (`barge.py`): Groot stops and listens.
 """
 
 import contextlib
@@ -26,6 +28,7 @@ from groot import client
 from groot.config import Settings
 from groot.errors import GrootError, VoiceError
 from groot.voice.audio import FRAME_SECONDS, AudioInput, FrameSource, loudness
+from groot.voice.barge import listen_over, without_echo
 from groot.voice.base import Synthesizer, Transcriber, WakeDetector
 from groot.voice.chimes import Chimes, Cue
 from groot.voice.endpoint import Endpointer
@@ -34,6 +37,9 @@ from groot.voice.phrases import after_wake, is_only, phrases
 # Audio kept from before the wake phrase was noticed, so "Hey Groot, what's on
 # tomorrow?" said in one breath keeps its question.
 PREROLL_SECONDS = 1.5
+# Audio kept from while Groot spoke, so the words that talked over it reach the
+# question: words are reported about a second late, and it waits for a few.
+TALK_OVER_SECONDS = 3.0
 READ_TIMEOUT = 0.2
 JOIN_SECONDS = 5.0
 
@@ -280,7 +286,10 @@ class VoiceRuntime:
         if not question:
             self._speak("I didn't catch that.")
         else:
-            self._answer(question, screen=self._hold_screen, in_session=False)
+            spoken = self._answer(question, screen=self._hold_screen, in_session=False)
+            if spoken is not None:
+                self._set("speaking")
+                self._speak(spoken)
         self._set("idle")
 
     def _armed(self) -> None:
@@ -323,13 +332,19 @@ class VoiceRuntime:
             self._check()
             if is_only(said, self._sleep_phrases):
                 return
+            spoken = None
             if said:
                 self._thinking()
-                self._answer(said, screen=None, in_session=True)
+                spoken = self._answer(said, screen=None, in_session=True)
             self._check()
-            self._set("listening")
             with self._microphone() as source:
-                said = self._hear(source, [])
+                over = self._speak_over(source, spoken) if spoken else []
+                if over:
+                    self._engines.chimes.play(Cue.LISTEN)
+                self._set("listening")
+                said = self._hear(source, over)
+            if said and over and spoken:
+                said = without_echo(said, spoken, self._wake_phrases)
 
     # Listening
 
@@ -359,6 +374,7 @@ class VoiceRuntime:
         try:
             for frame in preroll:
                 at += FRAME_SECONDS
+                endpointer.sounded(at, loudness(frame))
                 if stream.feed(frame):
                     endpointer.heard(at)
             while True:
@@ -366,7 +382,9 @@ class VoiceRuntime:
                 if fresh is None:
                     continue
                 at += FRAME_SECONDS
-                self._emit({"event": "level", "level": loudness(fresh)})
+                level = loudness(fresh)
+                self._emit({"event": "level", "level": level})
+                endpointer.sounded(at, level)
                 if stream.feed(fresh):
                     endpointer.heard(at)
                 if endpointer.finished(at):
@@ -393,6 +411,7 @@ class VoiceRuntime:
                         if frame is None:
                             continue
                         at += FRAME_SECONDS
+                        endpointer.sounded(at, loudness(frame))
                         if stream.feed(frame):
                             endpointer.heard(at)
                         if endpointer.finished(at):
@@ -410,7 +429,8 @@ class VoiceRuntime:
         self._engines.chimes.play(Cue.HEARD)
         self._set("thinking")
 
-    def _answer(self, question: str, *, screen: str | None, in_session: bool) -> None:
+    def _answer(self, question: str, *, screen: str | None, in_session: bool) -> str | None:
+        """Asks Groot; returns what to say aloud, or None when nothing is."""
         self._check()
         self._turn += 1
         self._accepted.clear()
@@ -425,7 +445,7 @@ class VoiceRuntime:
         self._check()
         if self._stop_answer.is_set():
             self._set("stopped")
-            return
+            return None
         event: dict[str, object] = {
             "text": question,
             "client": self._abilities.name,
@@ -443,18 +463,14 @@ class VoiceRuntime:
             raise
         except GrootError as exc:
             self._fail(f"Groot could not answer. {exc}")
-            return
+            return None
         if reply is None:
             self._set("stopped")
-            return
+            return None
         self._needs_reset = False
         self._emit({"event": "reply", "reply": reply})
         # Decided with the whole reply in hand, so a quiet one never starts speaking.
-        spoken = client.spoken_reply(reply)
-        if spoken is None:
-            return
-        self._set("speaking")
-        self._speak(spoken)
+        return client.spoken_reply(reply)
 
     def _until_stopped(self, work: Callable[[], dict[str, Any]]) -> dict[str, Any] | None:
         """Runs `work`, giving up on it (None) when the answer is stopped."""
@@ -488,6 +504,45 @@ class VoiceRuntime:
         with self._speech:
             if not self._stop_answer.is_set():
                 self._engines.synthesizer.speak(text)
+
+    def _speak_over(self, source: FrameSource, text: str) -> list[bytes]:
+        """Says the text with the microphone open. When someone talks over it,
+        it stops and returns the audio heard while it spoke, for `_hear` to
+        start the question from; otherwise nothing."""
+        if self._stop_answer.is_set():
+            return []
+        self._set("speaking")
+        recent: deque[bytes] = deque(maxlen=round(TALK_OVER_SECONDS / FRAME_SECONDS))
+        done = threading.Event()
+        failure: list[GrootError] = []
+
+        def speak() -> None:
+            try:
+                self._engines.synthesizer.speak(text)
+            except GrootError as exc:
+                failure.append(exc)
+            finally:
+                done.set()
+
+        over = listen_over(text, self._engines.transcriber, self._engines.wake, self._wake_phrases)
+        threading.Thread(target=speak, daemon=True).start()
+        try:
+            while not done.is_set() and not self._stop_answer.is_set():
+                frame = self._read(source)
+                if frame is None:
+                    continue
+                recent.append(frame)
+                if over.feed(frame):
+                    return list(recent)
+        finally:
+            # A stop can land before the synthesizer starts, so repeat it until it ends.
+            while not done.is_set():
+                self._engines.synthesizer.stop()
+                done.wait(READ_TIMEOUT)
+            over.close()
+        if failure:
+            raise failure[0]
+        return []
 
     def _say(self, text: str, identifier: object) -> None:
         with self._speech:

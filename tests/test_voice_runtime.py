@@ -10,7 +10,8 @@ import pytest
 
 from groot.config import Settings
 from groot.errors import VoiceError
-from groot.voice.audio import AudioInput, FrameSource
+from groot.voice.audio import FRAME_SECONDS, AudioInput, FrameSource
+from groot.voice.barge import talks_over, without_echo
 from groot.voice.base import Synthesizer, Transcriber, TranscriptStream
 from groot.voice.chimes import Chimes
 from groot.voice.endpoint import Endpointer
@@ -23,6 +24,7 @@ from groot.voice.wake.phrase import PhraseWake
 class Microphone(AudioInput, FrameSource):
     def __init__(self) -> None:
         self.frames: queue.Queue[bytes] = queue.Queue()
+        self.turns: list[list[str]] = []
         self.opened = False
 
     def open(self) -> FrameSource:
@@ -44,10 +46,19 @@ class Microphone(AudioInput, FrameSource):
         for _ in range(silence):
             self.frames.put(b"")
 
+    def after_answer(self, *texts: str) -> None:
+        """What is said once the next spoken answer has ended, not over it."""
+        self.turns.append(list(texts))
+
+    def answered(self) -> None:
+        if self.turns:
+            for text in self.turns.pop(0):
+                self.say(text)
+
 
 class Words(TranscriptStream):
-    def __init__(self, batch: bool) -> None:
-        self.batch = batch
+    def __init__(self, streams_words: bool) -> None:
+        self.streams_words = streams_words
         self.heard: list[str] = []
 
     def feed(self, frame: bytes) -> bool:
@@ -56,7 +67,7 @@ class Words(TranscriptStream):
         return bool(frame)
 
     def partial(self) -> str:
-        return "" if self.batch else self.finish()
+        return self.finish() if self.streams_words else ""
 
     def finish(self) -> str:
         return " ".join(self.heard)
@@ -66,29 +77,37 @@ class Words(TranscriptStream):
 
 
 class Listener(Transcriber):
-    batch = False
+    streams_words = True
 
     def prepare(self) -> None:
         pass
 
     def open(self) -> TranscriptStream:
-        return Words(self.batch)
+        return Words(self.streams_words)
 
 
 class Speaker(Synthesizer):
+    """Says each answer in `lasting` seconds, unless stopped first."""
+
     def __init__(self, settings: Settings, mic: Microphone) -> None:
         super().__init__(settings)
         self.mic = mic
+        self.lasting = 0.0
         self.speech: list[tuple[str, bool]] = []
+        self.cut: list[str] = []
+        self._stopped = threading.Event()
 
     def prepare(self) -> None:
         pass
 
     def speak(self, text: str) -> None:
+        self._stopped.clear()
         self.speech.append((text, self.mic.opened))
+        if self._stopped.wait(self.lasting):
+            self.cut.append(text)
 
     def stop(self) -> None:
-        pass
+        self._stopped.set()
 
 
 class Device:
@@ -109,9 +128,19 @@ class Device:
                 self.listener, self.speaker, PhraseWake(settings, self.listener), self.mic, Chimes()
             ),
             self,
-            self.events.put,
+            self.emit,
             ClientAbilities(can_fill=desktop, can_control=desktop),
         )
+        self.spoke = False
+
+    def emit(self, event: dict[str, Any]) -> None:
+        # The user answers back only once Groot has stopped speaking.
+        if event.get("state") == "speaking":
+            self.spoke = True
+        elif event.get("state") == "listening" and self.spoke:
+            self.spoke = False
+            self.mic.answered()
+        self.events.put(event)
 
     def ask(self, event: dict[str, object]) -> dict[str, Any]:
         self.requests.append(event)
@@ -140,17 +169,16 @@ def device(settings: Settings) -> Iterator[Device]:
     device.runtime.close()
 
 
-@pytest.mark.parametrize("batch", [False, True])
+@pytest.mark.parametrize("streams_words", [True, False])
 def test_only_the_question_after_wake_and_awake_followups_leave_the_device(
-    device: Device, batch: bool
+    device: Device, streams_words: bool
 ) -> None:
     # Arrange
-    device.listener.batch = batch
+    device.listener.streams_words = streams_words
     device.mic.say("unrelated speech")
     device.mic.say("Hey Groot, what is on tomorrow?")
-    device.mic.say("And Friday?")
-    device.mic.say("Thanks Groot.")
-    device.mic.say("private background words")
+    device.mic.after_answer("And Friday?")
+    device.mic.after_answer("Thanks Groot.", "private background words")
 
     # Act
     device.command("arm")
@@ -165,10 +193,73 @@ def test_only_the_question_after_wake_and_awake_followups_leave_the_device(
     assert all(
         r["in_session"] and not r["can_fill"] and not r["can_control"] for r in device.requests
     )
-    assert (
-        device.speaker.speech == [("Done\nNothing has run yet: it waits for your OK.", False)] * 2
-    )
+    # The microphone stays open while an awake Groot speaks, so it can be talked over.
+    assert device.speaker.speech == [("Done\nNothing has run yet: it waits for your OK.", True)] * 2
     assert device.resets == 1
+
+
+def test_talking_over_an_answer_stops_it_and_asks_what_was_said(device: Device) -> None:
+    # Arrange
+    device.reply = {"answer": "You have three meetings tomorrow.", "proposals": []}
+    device.speaker.lasting = 3
+    device.mic.say("Hey Groot, what is on tomorrow?")
+    device.mic.say("You have", silence=0)
+    device.mic.say("actually what about Friday instead")
+
+    # Act
+    device.command("arm")
+    device.wait("reply")
+    device.wait("reply")
+
+    # Assert
+    assert device.speaker.cut == ["You have three meetings tomorrow."]
+    assert [request["text"] for request in device.requests] == [
+        "what is on tomorrow?",
+        "actually what about Friday instead",
+    ]
+
+
+def test_groot_hearing_its_own_answer_does_not_stop_it(device: Device) -> None:
+    # Arrange
+    device.reply = {"answer": "You have three meetings tomorrow.", "proposals": []}
+    device.speaker.lasting = 1
+    device.mic.say("Hey Groot, what is on tomorrow?")
+    device.mic.say("You have three", silence=0)
+    device.mic.say("Kwali meetings", silence=0)
+    device.mic.say("tomorrow", silence=0)
+    device.mic.after_answer("Thanks Groot.")
+
+    # Act
+    device.command("arm")
+    device.wait("armed")
+    device.wait("armed")
+
+    # Assert
+    assert device.speaker.cut == []
+    assert [request["text"] for request in device.requests] == ["what is on tomorrow?"]
+
+
+def test_without_words_as_they_come_the_wake_phrase_talks_over_an_answer(
+    device: Device,
+) -> None:
+    # Arrange
+    device.listener.streams_words = False
+    device.reply = {"answer": "You have three meetings tomorrow.", "proposals": []}
+    device.speaker.lasting = 3
+    device.mic.say("Hey Groot, what is on tomorrow?")
+    device.mic.say("Hey Groot, and Friday?")
+
+    # Act
+    device.command("arm")
+    device.wait("reply")
+    device.wait("reply")
+
+    # Assert
+    assert device.speaker.cut == ["You have three meetings tomorrow."]
+    assert [request["text"] for request in device.requests] == [
+        "what is on tomorrow?",
+        "and Friday?",
+    ]
 
 
 def test_silence_requires_wake_again_and_disarming_closes_the_mic(device: Device) -> None:
@@ -352,6 +443,121 @@ def test_endpointer_limits_uninterrupted_speech_to_thirty_seconds() -> None:
 
     # Assert
     assert finished
+
+
+def speech(end: Endpointer, start: float, stop: float, level: float) -> None:
+    """Frames of sound at one loudness, from `start` up to and including `stop`."""
+    at = start
+    while at <= stop + 1e-9:
+        end.sounded(at, level)
+        at += FRAME_SECONDS
+
+
+def test_voice_between_late_bursts_of_words_keeps_the_turn_going() -> None:
+    # Arrange
+    end = Endpointer(1.2)
+    speech(end, 0.0, 0.4, 0.01)
+    speech(end, 0.5, 1.0, 0.5)
+    end.heard(1.0)
+    speech(end, 1.1, 2.3, 0.5)
+
+    # Act
+    finished = end.finished(2.3)
+
+    # Assert
+    assert not finished
+
+
+def test_a_real_pause_after_speech_ends_the_turn() -> None:
+    # Arrange
+    end = Endpointer(1.2)
+    speech(end, 0.0, 0.4, 0.01)
+    speech(end, 0.5, 1.5, 0.5)
+    end.heard(1.0)
+    speech(end, 1.6, 2.7, 0.01)
+
+    # Act
+    finished = end.finished(2.7)
+
+    # Assert
+    assert finished
+
+
+def test_sound_without_new_words_cannot_hold_a_turn_open() -> None:
+    # Arrange
+    end = Endpointer(1.2)
+    speech(end, 0.0, 0.4, 0.01)
+    speech(end, 0.5, 1.0, 0.5)
+    end.heard(1.0)
+    speech(end, 1.1, 4.2, 0.5)
+
+    # Act
+    finished = end.finished(4.2)
+
+    # Assert
+    assert finished
+
+
+def test_a_steady_hum_is_not_voice() -> None:
+    # Arrange
+    end = Endpointer(1.2)
+    speech(end, 0.0, 0.9, 0.06)
+    speech(end, 1.0, 1.0, 0.5)
+    end.heard(1.0)
+    speech(end, 1.1, 2.2, 0.06)
+
+    # Act
+    finished = end.finished(2.2)
+
+    # Assert
+    assert finished
+
+
+def test_sound_alone_never_starts_a_turn() -> None:
+    # Arrange
+    end = Endpointer(1.2)
+    speech(end, 0.0, 3.0, 0.5)
+
+    # Act
+    started = end.started
+
+    # Assert
+    assert not started
+
+
+@pytest.mark.parametrize(
+    ("heard", "interrupts"),
+    [
+        ("You have three meetings", False),
+        ("You have three Kwali meetings tomor", False),
+        ("You have three meetings actually what about Friday", True),
+        ("You have hey Groot", True),
+    ],
+)
+def test_only_words_groot_is_not_saying_talk_over_it(heard: str, interrupts: bool) -> None:
+    # Act
+    result = talks_over(heard, "You have three meetings tomorrow.", phrases("hey groot"))
+
+    # Assert
+    assert result is interrupts
+
+
+@pytest.mark.parametrize(
+    ("question", "asked"),
+    [
+        ("meetings tomorrow. Actually, what about Friday?", "Actually, what about Friday?"),
+        ("tomorrow hey Groot, and Friday?", "and Friday?"),
+        ("meetings tomorrow", ""),
+    ],
+)
+def test_the_end_of_groots_answer_is_dropped_from_what_was_said_over_it(
+    question: str, asked: str
+) -> None:
+    # Act
+    result = without_echo(question, "You have three meetings tomorrow.", phrases("hey groot"))
+
+    # Assert
+    assert result == asked
 
 
 def test_journal_never_includes_spoken_text_or_error_details(

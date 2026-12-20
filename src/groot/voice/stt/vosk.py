@@ -34,6 +34,7 @@ def model(path: Path) -> "vosk.Model":
 
 class VoskTranscriber(Transcriber):
     name = "vosk"
+    streams_words = True
 
     def prepare(self) -> None:
         model(vosk_model_path(self.settings))
