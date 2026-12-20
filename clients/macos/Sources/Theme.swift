@@ -74,6 +74,10 @@ enum Metrics {
     /// The tallest a scrolling body (an answer, the to-dos) grows before it scrolls.
     static let bodyMaxHeight: CGFloat = 380
     static let seedlingInHeader: CGFloat = 36
+    /// Grouped content: the arguments to review, a card of settings.
+    static let cardRadius: CGFloat = 12
+    /// Text fields and rows under the pointer.
+    static let fieldRadius: CGFloat = 8
 }
 
 extension Color {
@@ -98,14 +102,24 @@ struct GrootButtonStyle: ButtonStyle {
     let kind: Kind
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(Typeface.button)
-            .padding(.horizontal, 16)
-            .frame(height: 30)
-            .foregroundStyle(kind == .primary ? Palette.onAccent : Color.primary)
-            .background(Capsule().fill(kind == .primary ? Palette.accent : Palette.wash))
-            .opacity(configuration.isPressed ? 0.75 : 1)
-            .contentShape(Capsule())
+        Pill(kind: kind, configuration: configuration)
+    }
+
+    private struct Pill: View {
+        let kind: Kind
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            configuration.label
+                .font(Typeface.button)
+                .padding(.horizontal, 16)
+                .frame(height: 30)
+                .foregroundStyle(kind == .primary ? Palette.onAccent : Color.primary)
+                .background(Capsule().fill(kind == .primary ? Palette.accent : Palette.wash))
+                .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
+                .contentShape(Capsule())
+        }
     }
 }
 
@@ -132,20 +146,80 @@ struct KeyHint: View {
     }
 }
 
-/// The small round close button at the end of the header.
-struct CloseButton: View {
+/// A small round button holding one symbol: close, restore, remove.
+/// `filled` puts it in the accent, for the one thing to do next.
+struct IconButton: View {
+    let symbol: String
+    let help: String
+    var filled = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "xmark")
+            Image(systemName: symbol)
                 .font(.system(size: 10, weight: .bold))
                 .frame(width: 22, height: 22)
-                .background(Circle().fill(Palette.wash))
+                .foregroundStyle(filled ? Palette.onAccent : Color.secondary)
+                .background(Circle().fill(filled ? Palette.accent : Palette.wash))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
-        .help("Close")
+        .help(help)
     }
+}
+
+/// A short label in a quiet capsule: "Yours", "Set in the environment".
+struct Tag: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(Typeface.key)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(Palette.wash))
+    }
+}
+
+/// Grouped rows on a quiet fill, divided by hairlines.
+struct Card<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) { content }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous).fill(Palette.wash))
+    }
+}
+
+/// A text field on the window's own background, ringed in the accent while typing;
+/// one that can't be changed sits on the quiet fill instead.
+private struct FieldChrome: ViewModifier {
+    @FocusState private var focused: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View {
+        content
+            .textFieldStyle(.plain)
+            .font(Typeface.body)
+            .focused($focused)
+            .padding(.horizontal, 9)
+            .frame(height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: Metrics.fieldRadius, style: .continuous)
+                    .fill(isEnabled ? Color(nsColor: .controlBackgroundColor) : Palette.wash)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Metrics.fieldRadius, style: .continuous)
+                    .strokeBorder(focused ? Palette.accent : Palette.edge, lineWidth: focused ? 1.5 : 1)
+            )
+    }
+}
+
+extension View {
+    /// Groot's text field: `TextField(...).grootField()`.
+    func grootField() -> some View { modifier(FieldChrome()) }
 }

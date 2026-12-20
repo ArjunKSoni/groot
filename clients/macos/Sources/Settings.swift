@@ -1,5 +1,9 @@
 // The CLI owns choices, validation, defaults and the .env file.
 // Secret values travel only on stdin and are never read back.
+//
+// One page per group: a header, then its settings as rows on one card, the
+// control at the end of each row. A switch or a menu applies at once; a field
+// applies on Return (or its check button), and Esc puts it back.
 import SwiftUI
 
 private struct Catalog: Decodable {
@@ -15,8 +19,55 @@ private struct Setting: Identifiable, Decodable {
     let `default`: JSONValue?
 
     var id: String { name }
-    var title: String { name.replacingOccurrences(of: "_", with: " ").capitalized }
     var initial: String { kind == "secret" ? "" : value.text }
+    var typed: Bool { !["bool", "choice"].contains(kind) }
+    var resettable: Bool { in_env_file && `default` != nil }
+
+    /// `voice_tts_voice` in Voice is "Text to speech voice": the group's own
+    /// name is dropped, and the short forms are spelled out.
+    var title: String {
+        var words = name.split(separator: "_").map(String.init)
+        if words.count > 1, words.first == group.lowercased(), words.dropFirst() != ["enabled"] {
+            words.removeFirst()
+        }
+        let text = words.map { Self.spelled[$0] ?? $0 }.joined(separator: " ")
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
+
+    private static let spelled = [
+        "llm": "LLM", "api": "API", "url": "URL", "id": "ID", "ttl": "TTL",
+        "openai": "OpenAI", "chatgpt": "ChatGPT", "compat": "compatible", "dir": "folder",
+        "stt": "speech to text", "tts": "text to speech",
+    ]
+}
+
+/// How a group appears: its place in the sidebar, its symbol and one line about
+/// it. A group the catalog adds later still shows, after these, plainly.
+private struct Section: Identifiable {
+    let title, symbol, about: String
+    var id: String { title }
+
+    static let known = [
+        Section(title: "General", symbol: "gearshape", about: "Your time zone, and when a question follows up."),
+        Section(title: "Model", symbol: "sparkles", about: "Which model answers, and how hard it works."),
+        Section(title: "Google", symbol: "calendar", about: "The assistant's Google account: calendars and mail."),
+        Section(title: "Holds", symbol: "calendar.badge.clock", about: "Time Groot proposes to keep free on your calendar."),
+        Section(title: "Schedule", symbol: "clock", about: "Briefings, alerts and how long mail records stay."),
+        Section(title: "Notifications", symbol: "bell", about: "Where briefings, alerts and reminders reach you."),
+        Section(title: "Voice", symbol: "waveform", about: "How Groot listens and speaks."),
+        Section(title: MCPPane.title, symbol: "puzzlepiece.extension", about: MCPPane.about),
+        Section(title: "Service", symbol: "network", about: "Where the service runs and listens."),
+        Section(title: "Advanced", symbol: "slider.horizontal.3", about: "Where Groot keeps its data and registry."),
+    ]
+
+    static func all(in catalog: Catalog) -> [Section] {
+        let groups = catalog.settings.map(\.group).reduce(into: [MCPPane.title]) { seen, group in
+            if !seen.contains(group) { seen.append(group) }
+        }
+        let titles = known.map(\.title)
+        return known.filter { groups.contains($0.title) }
+            + groups.filter { !titles.contains($0) }.map { Section(title: $0, symbol: "circle.grid.2x2", about: "") }
+    }
 }
 
 @MainActor
@@ -43,23 +94,24 @@ private final class Preferences: ObservableObject {
         revision += 1
     }
 
-    func save(_ entry: Setting, _ value: String?) {
+    /// Saves one setting (nil restores its default); false if the CLI refused it.
+    @discardableResult
+    func save(_ entry: Setting, _ value: String?) async -> Bool {
         busy = true
         failed = false
         message = "Saving \(entry.title)…"
-        Task {
-            defer { busy = false }
-            let output = await Groot.run(
-                ["settings", value == nil ? "unset" : "set", entry.name], input: value)
-            guard output.status == 0 else {
-                failed = true
-                message = output.error
-                return
-            }
-            await apply(entry.scope, entry.name)
-            message = "\(entry.title) saved."
-            await reload()
+        defer { busy = false }
+        let output = await Groot.run(
+            ["settings", value == nil ? "unset" : "set", entry.name], input: value)
+        guard output.status == 0 else {
+            failed = true
+            message = output.error
+            return false
         }
+        await apply(entry.scope, entry.name)
+        message = "\(entry.title) saved."
+        await reload()
+        return true
     }
 }
 
@@ -74,93 +126,283 @@ private struct SettingRow: View {
         _draft = State(initialValue: entry.initial)
     }
 
+    private var edited: Bool { entry.typed && draft != entry.initial }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(entry.title).font(Typeface.title)
-            Text(entry.help).font(Typeface.detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            HStack {
-                switch entry.kind {
-                case "bool":
-                    Toggle(entry.title, isOn: Binding(
-                        get: { draft == "true" }, set: { draft = String($0) }
-                    )).labelsHidden().toggleStyle(.switch)
-                case "choice":
-                    Picker(entry.title, selection: $draft) {
-                        ForEach(entry.choices, id: \.self) { value in Text(value).tag(value) }
-                    }.labelsHidden().frame(maxWidth: 240)
-                case "secret":
-                    SecureField(entry.value.text == "true" ? "Set · Enter to replace" : "Not set", text: $draft)
-                default:
-                    TextField(entry.title, text: $draft)
+        HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(entry.title).font(Typeface.body)
+                    if entry.from_environment { Tag("Set in the environment") }
                 }
-                Spacer(minLength: 6)
-                if entry.in_env_file, entry.default != nil {
-                    Button("Reset") { preferences.save(entry, nil) }
-                        .buttonStyle(.secondary)
-                        .help(entry.kind == "secret" ? "Clear the saved value" : "Restore \(entry.default?.text ?? "")")
+                Text(entry.help)
+                    .font(Typeface.detail)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            control.disabled(entry.from_environment)
+            // A fixed slot, so every control ends on the same line.
+            ZStack { trailing }.frame(width: 22, height: 22)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+    }
+
+    @ViewBuilder
+    private var control: some View {
+        switch entry.kind {
+        case "bool":
+            Toggle(entry.title, isOn: Binding(get: { draft == "true" }, set: { choose(String($0)) }))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+        case "choice":
+            Picker(entry.title, selection: Binding(get: { draft }, set: choose)) {
+                ForEach(entry.choices, id: \.self) { Text($0).tag($0) }
+            }
+            .labelsHidden()
+            .fixedSize()
+        case "secret":
+            SecureField(entry.value.text == "true" ? "Saved · type to replace" : "Not set", text: $draft)
+                .grootField()
+                .frame(width: 220)
+                .onSubmit(commit)
+                .onExitCommand { draft = entry.initial }
+        case "int", "float":
+            TextField(entry.default?.text ?? "", text: $draft)
+                .multilineTextAlignment(.trailing)
+                .grootField()
+                .frame(width: 90)
+                .onSubmit(commit)
+                .onExitCommand { draft = entry.initial }
+        default:
+            TextField("Not set", text: $draft)
+                .grootField()
+                .frame(width: 220)
+                .onSubmit(commit)
+                .onExitCommand { draft = entry.initial }
+        }
+    }
+
+    /// An edit waiting for Return, or else a way back to the default.
+    @ViewBuilder
+    private var trailing: some View {
+        if edited {
+            IconButton(symbol: "checkmark", help: "Save (Return). Esc puts it back.", filled: true, action: commit)
+        } else if entry.resettable && !entry.from_environment {
+            IconButton(
+                symbol: "arrow.uturn.backward",
+                help: entry.kind == "secret" ? "Clear the saved value" : "Restore \(entry.default?.text ?? "")"
+            ) { Task { await preferences.save(entry, nil) } }
+        }
+    }
+
+    /// A switch or a menu applies at once, and goes back if the CLI refuses it.
+    private func choose(_ value: String) {
+        draft = value
+        Task { if await !preferences.save(entry, value) { draft = entry.initial } }
+    }
+
+    /// A field keeps what was typed when the CLI refuses it, to be corrected.
+    private func commit() {
+        if edited { Task { await preferences.save(entry, draft) } }
+    }
+}
+
+/// The sidebar: Groot's seedling, then one row per group.
+private struct Sidebar: View {
+    let sections: [Section]
+    @Binding var selection: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                Seedling(state: .idle, t: 0)
+                    .scaleEffect(26 / Seedling.size)
+                    .frame(width: 26, height: 26)
+                Text("Settings").font(Typeface.title)
+            }
+            .padding(.horizontal, 6)
+            .padding(.bottom, 12)
+            ForEach(sections) { section in
+                SidebarRow(section: section, selected: section.title == selection) {
+                    selection = section.title
                 }
-                Button("Save") { preferences.save(entry, draft) }
-                    .buttonStyle(.primary)
-                    .disabled(draft == entry.initial)
             }
-            .disabled(entry.from_environment)
-            if entry.from_environment {
-                Text("Set in the environment").font(Typeface.detail).foregroundStyle(.secondary)
+            Spacer()
+        }
+        .padding(.top, 44)
+        .padding(.horizontal, 10)
+        .frame(width: 196)
+        .frame(maxHeight: .infinity)
+        .background(Palette.wash)
+    }
+}
+
+private struct SidebarRow: View {
+    let section: Section
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: section.symbol)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(selected ? Palette.onAccent : Palette.accent)
+                    .frame(width: 18)
+                Text(section.title).font(Typeface.body)
+                Spacer(minLength: 0)
             }
-        }.padding(.vertical, 8)
+            .padding(.horizontal, 8)
+            .frame(height: 30)
+            .foregroundStyle(selected ? Palette.onAccent : Color.primary)
+            .background(
+                RoundedRectangle(cornerRadius: Metrics.fieldRadius, style: .continuous)
+                    .fill(selected ? Palette.accent : hovering ? Palette.wash : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
+/// The top of a page: the group's symbol on a green tile, its name and what it holds.
+private struct PaneHeader<Trailing: View>: View {
+    let section: Section
+    @ViewBuilder let trailing: Trailing
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: section.symbol)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Palette.onAccent)
+                .frame(width: 34, height: 34)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Palette.accent))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(section.title).font(Typeface.field)
+                if !section.about.isEmpty {
+                    Text(section.about).font(Typeface.detail).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 12)
+            trailing
+        }
+    }
+}
+
+/// The line along the bottom: what is happening, or what went wrong.
+private struct StatusBar: View {
+    let busy: Bool
+    let failed: Bool
+    let message: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if busy {
+                ProgressView().controlSize(.small)
+            } else if failed {
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Palette.problem)
+            } else if !message.isEmpty {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.accent)
+            }
+            Text(message.isEmpty ? "Changes restart the affected local services." : message)
+                .font(Typeface.detail)
+                .foregroundStyle(failed ? Palette.problem : Color.secondary)
+                .lineLimit(2)
+            Spacer()
+        }
+        .padding(.horizontal, 20)
+        .frame(minHeight: 38)
     }
 }
 
 private struct SettingsView: View {
     @ObservedObject var preferences: Preferences
     @ObservedObject var servers: MCPModel
-    @State private var group: String? = "General"
-    private static let serversGroup = "MCP Servers"
+    @State private var group = "General"
 
     var body: some View {
-        VStack(spacing: 0) {
+        Group {
             if let catalog = preferences.catalog {
-                let groups = catalog.settings.map(\.group).reduce(into: [String]()) {
-                    if !$0.contains($1) { $0.append($1) }
-                } + [Self.serversGroup]
                 HStack(spacing: 0) {
-                    List(groups, id: \.self, selection: $group) { title in
-                        Text(title).font(Typeface.body).tag(title)
-                    }.listStyle(.sidebar).frame(width: 155)
+                    Sidebar(sections: Section.all(in: catalog), selection: $group)
                     Divider()
-                    ScrollView {
-                        if group == Self.serversGroup {
-                            MCPPane(model: servers).padding(22)
-                                .disabled(!catalog.service_here)
-                        } else {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text(group ?? "Settings").font(Typeface.field)
-                            if !catalog.service_here {
-                                Text("The service runs elsewhere. Edit service settings on its host.")
-                                    .font(Typeface.detail).foregroundStyle(.secondary)
-                            }
-                            ForEach(catalog.settings.filter { $0.group == group }) { entry in
-                                SettingRow(entry: entry, preferences: preferences)
-                                    .disabled(!catalog.service_here && entry.scope == "service")
-                                Divider()
-                            }
-                        }.padding(22).id(preferences.revision)
-                        }
-                    }.id(group)
-                }.disabled(preferences.busy)
+                    VStack(spacing: 0) {
+                        page(catalog)
+                        Divider()
+                        status
+                    }
+                }
             } else if preferences.failed {
-                Button("Reload") { Task { await preferences.reload() } }.padding()
+                VStack(spacing: 14) {
+                    ProblemLine(message: preferences.message)
+                    Button("Reload") { Task { await preferences.reload() } }.buttonStyle(.secondary)
+                }
+                .padding(Metrics.gutter)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            Divider()
-            HStack {
-                if preferences.busy { ProgressView().controlSize(.small) }
-                Text(preferences.message.isEmpty ? "Changes restart the affected local services." : preferences.message)
-                    .font(Typeface.detail).foregroundStyle(preferences.failed ? Palette.problem : Color.secondary)
-                Spacer()
-            }.padding(12)
-        }.tint(Palette.accent).frame(minWidth: 680, minHeight: 460)
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .tint(Palette.accent)
+        .frame(minWidth: 760, minHeight: 480)
+    }
+
+    private func page(_ catalog: Catalog) -> some View {
+        let section = Section.all(in: catalog).first { $0.title == group }
+            ?? Section(title: group, symbol: "circle.grid.2x2", about: "")
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                PaneHeader(section: section) {
+                    if group == MCPPane.title { MCPAddMenu(model: servers) }
+                }
+                if !catalog.service_here {
+                    Card {
+                        Label("The service runs elsewhere. Edit service settings on its host.", systemImage: "info.circle")
+                            .font(Typeface.detail)
+                            .foregroundStyle(.secondary)
+                            .padding(12)
+                    }
+                }
+                if group == MCPPane.title {
+                    MCPPane(model: servers).disabled(!catalog.service_here)
+                } else {
+                    settings(catalog)
+                }
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 40)
+            .padding(.bottom, 24)
+        }
+        .id(group)
+    }
+
+    private func settings(_ catalog: Catalog) -> some View {
+        let entries = catalog.settings.filter { $0.group == group }
+        return Card {
+            ForEach(entries) { entry in
+                if entry.id != entries.first?.id { Divider().padding(.leading, 14) }
+                SettingRow(entry: entry, preferences: preferences)
+                    .disabled(!catalog.service_here && entry.scope == "service")
+            }
+        }
+        .id(preferences.revision)
+        // Not .disabled: that would dim the whole page for the moment a save takes.
+        .allowsHitTesting(!preferences.busy)
+    }
+
+    @ViewBuilder
+    private var status: some View {
+        if group == MCPPane.title {
+            StatusBar(busy: servers.busy || servers.testing != nil, failed: servers.failed, message: servers.message)
+        } else {
+            StatusBar(busy: preferences.busy, failed: preferences.failed, message: preferences.message)
+        }
     }
 }
 
@@ -177,7 +419,11 @@ final class SettingsWindow {
         window = NSWindow(contentViewController: NSHostingController(
             rootView: SettingsView(preferences: preferences, servers: servers)))
         window.title = "Groot Settings"
-        window.setContentSize(NSSize(width: 760, height: 580))
+        // The sidebar runs up under the window's buttons.
+        window.styleMask.insert(.fullSizeContentView)
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.setContentSize(NSSize(width: 860, height: 620))
         window.isReleasedWhenClosed = false
         window.center()
     }

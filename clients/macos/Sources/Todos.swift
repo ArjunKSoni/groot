@@ -92,7 +92,7 @@ private struct TodoRow: View {
         .padding(.vertical, 6)
         .padding(.horizontal, 8)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hovering ? Palette.wash : Color.clear)
+            RoundedRectangle(cornerRadius: Metrics.fieldRadius, style: .continuous).fill(hovering ? Palette.wash : Color.clear)
         )
         .onHover { hovering = $0 }
     }

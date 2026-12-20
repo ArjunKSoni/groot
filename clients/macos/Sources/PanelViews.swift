@@ -81,7 +81,7 @@ struct PanelView: View {
         case .ask: EmptyView()
         case .thinking: KeyHint(key: "esc", does: "stop")
         case .confirm: EmptyView()
-        default: CloseButton { model.actions.close() }
+        default: IconButton(symbol: "xmark", help: "Close") { model.actions.close() }
         }
     }
 
@@ -222,7 +222,7 @@ private struct WaitingRow: View {
             Button("Review", action: review).buttonStyle(.secondary)
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.waiting.opacity(0.12)))
+        .background(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous).fill(Palette.waiting.opacity(0.12)))
     }
 }
 
@@ -268,7 +268,7 @@ private struct ReviewBody: View {
             }
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.wash))
+        .background(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous).fill(Palette.wash))
         Buttons {
             if busy { ProgressView().controlSize(.small).padding(.trailing, 6) }
             Button("Later") { actions.close() }.buttonStyle(.secondary)

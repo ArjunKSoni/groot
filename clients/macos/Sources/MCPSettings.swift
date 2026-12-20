@@ -1,5 +1,5 @@
 // Settings → MCP Servers: every server Groot uses, its own and the ones you add,
-// in one list. The CLI (`groot mcp`) owns the registry, validation and secrets:
+// one card each. The CLI (`groot mcp`) owns the registry, validation and secrets:
 // this pane only shows what it lists and sends what you type. Secret values
 // travel only on stdin and are never read back, only their names.
 import SwiftUI
@@ -220,37 +220,53 @@ final class MCPModel: ObservableObject {
 }
 
 struct MCPPane: View {
+    static let title = "MCP Servers"
+    static let about = "Every server Groot uses: its own, and the ones you add."
+
     @ObservedObject var model: MCPModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("MCP Servers").font(Typeface.field)
-                Spacer()
-                Menu("Add Server") {
-                    ForEach(model.presets) { preset in
-                        Button(preset.title) { model.draft = MCPDraft(preset: preset) }
-                    }
-                    Divider()
-                    Button("Custom…") { model.draft = MCPDraft() }
-                }.fixedSize()
+            Label {
+                Text("Every tool from a server you add asks you first. After Test, choose which only read and may run at once. Results always count as other people's text.")
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "hand.raised").foregroundStyle(Palette.accent)
             }
-            Text("Every tool from a server you add asks you first. After Test, choose which only read and may run at once. Results always count as other people's text.")
-                .font(Typeface.detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if !model.message.isEmpty {
-                Text(model.message).font(Typeface.detail)
-                    .foregroundStyle(model.failed ? Palette.problem : Color.secondary)
-            }
+            .font(Typeface.detail)
+            .foregroundStyle(.secondary)
             ForEach(model.servers) { server in
                 MCPServerView(server: server, model: model)
-                Divider()
             }
         }
-        .disabled(model.busy)
+        // Not .disabled: that would dim the whole page for the moment a change takes.
+        .allowsHitTesting(!model.busy)
         .task { await model.reload() }
         .sheet(isPresented: Binding(get: { model.draft != nil }, set: { if !$0 { model.draft = nil } })) {
             if let draft = model.draft { MCPEditor(draft: draft, model: model) }
         }
+    }
+}
+
+/// Adding a server: a ready-made one, or your own.
+struct MCPAddMenu: View {
+    @ObservedObject var model: MCPModel
+
+    var body: some View {
+        Menu {
+            ForEach(model.presets) { preset in
+                Button(preset.title) { model.draft = MCPDraft(preset: preset) }
+            }
+            Divider()
+            Button("Custom…") { model.draft = MCPDraft() }
+        } label: {
+            Label("Add Server", systemImage: "plus")
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.secondary)
+        .fixedSize()
+        .disabled(model.busy)
     }
 }
 
@@ -259,51 +275,80 @@ private struct MCPServerView: View {
     @ObservedObject var model: MCPModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text(server.name).font(Typeface.title)
-                Text(server.added ? "Yours" : "Groot's own").font(Typeface.key)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(Palette.wash, in: Capsule())
-                Spacer()
-                Toggle(server.name, isOn: Binding(
-                    get: { server.enabled }, set: { model.turn(server, on: $0) }
-                )).labelsHidden().toggleStyle(.switch)
+        Card {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .center, spacing: 8) {
+                    Text(server.name).font(Typeface.title)
+                    Tag(server.added ? "Yours" : "Groot's own")
+                    Spacer()
+                    actions
+                    Toggle(server.name, isOn: Binding(
+                        get: { server.enabled }, set: { model.turn(server, on: $0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
                     .disabled(server.required)
                     .help(server.required ? "\(server.behind ?? "Groot") needs it, so it stays on." : "")
-            }
-            Text(server.target).font(Typeface.detail).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-            if let front = server.behind {
-                Text("Only the \(front) server talks to it and passes on what your rules allow. Its tools are never offered to the model.")
-                    .font(Typeface.detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            HStack {
-                if server.auth == "google" {
-                    Text(server.signed_in == true ? "Signed in to Google" : "Not signed in")
+                    .padding(.leading, 4)
+                }
+                Text(server.target)
+                    .font(Typeface.detail.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                if let front = server.behind {
+                    Text("Only the \(front) server talks to it and passes on what your rules allow. Its tools are never offered to the model.")
                         .font(Typeface.detail)
-                        .foregroundStyle(server.signed_in == true ? Color.secondary : Palette.problem)
-                    if model.signingIn != nil {
-                        Button("Cancel Sign-In") { model.cancelSignIn() }.buttonStyle(.secondary)
-                    } else {
-                        Button(server.signed_in == true ? "Sign In Again" : "Sign in with Google") {
-                            model.signInWithGoogle()
-                        }.buttonStyle(.secondary)
-                    }
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                if server.behind == nil {
-                    Button(model.testing == server.name ? "Testing…" : "Test") {
-                        Task { await model.test(server.name) }
-                    }.buttonStyle(.secondary).disabled(model.testing != nil)
-                }
-                if server.added {
-                    Button("Edit") { model.draft = MCPDraft(server: server) }.buttonStyle(.secondary)
-                    Button("Remove") { model.remove(server) }.buttonStyle(.secondary)
-                }
+                if server.auth == "google" { signIn.padding(.top, 4) }
             }
+            .padding(14)
             if let report = model.reports[server.name] {
-                MCPToolsView(server: server, report: report, model: model)
+                Divider()
+                MCPToolsView(server: server, report: report, model: model).padding(14)
             }
-        }.padding(.vertical, 6)
+        }
+    }
+
+    /// What can be done with the server, before its switch.
+    @ViewBuilder
+    private var actions: some View {
+        if server.added {
+            IconButton(symbol: "trash", help: "Remove \(server.name)") { model.remove(server) }
+            Button("Edit") { model.draft = MCPDraft(server: server) }.buttonStyle(.secondary)
+        }
+        if server.behind == nil {
+            Button(model.testing == server.name ? "Testing…" : "Test") {
+                Task { await model.test(server.name) }
+            }
+            .buttonStyle(.secondary)
+            .disabled(model.testing != nil)
+        }
+    }
+
+    /// Whether the Google sign-in is done, and the button to do it.
+    private var signIn: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(server.signed_in == true ? Palette.accent : Palette.problem)
+                .frame(width: 7, height: 7)
+            Text(server.signed_in == true ? "Signed in to Google" : "Not signed in")
+                .font(Typeface.detail)
+                .foregroundStyle(server.signed_in == true ? Color.secondary : Palette.problem)
+            Spacer()
+            if model.signingIn != nil {
+                Button("Cancel Sign-In") { model.cancelSignIn() }.buttonStyle(.secondary)
+            } else {
+                Button(server.signed_in == true ? "Sign In Again" : "Sign in with Google") {
+                    model.signInWithGoogle()
+                }
+                .buttonStyle(server.signed_in == true ? .secondary : .primary)
+            }
+        }
     }
 }
 
@@ -319,43 +364,49 @@ private struct MCPToolsView: View {
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             if let problem = report.problem {
-                Text("Didn't start: \(problem)").font(Typeface.detail).foregroundStyle(Palette.problem)
+                ProblemLine(message: "Didn't start: \(problem)")
             } else if report.tools.isEmpty {
                 Text("It offers no tools.").font(Typeface.detail).foregroundStyle(.secondary)
+            } else {
+                Text(report.tools.count == 1 ? "1 tool" : "\(report.tools.count) tools")
+                    .font(Typeface.key)
+                    .foregroundStyle(.secondary)
             }
             ForEach(report.tools) { tool in
-                HStack(alignment: .top) {
+                HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text(tool.name).font(Typeface.body)
-                            if tool.says_read_only {
-                                Text("says read-only").font(Typeface.key).foregroundStyle(.secondary)
-                            }
+                            Text(tool.name).font(Typeface.body.monospaced())
+                            if tool.says_read_only { Tag("says read-only") }
                         }
-                        Text(tool.description).font(Typeface.detail).foregroundStyle(.secondary).lineLimit(2)
+                        Text(tool.description)
+                            .font(Typeface.detail)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
                     }
-                    Spacer()
+                    Spacer(minLength: 8)
                     if server.added {
                         Picker(tool.name, selection: Binding(
                             get: { tool.level },
                             set: { model.setLevel(server, tool: tool.name, level: $0) }
                         )) {
                             ForEach(Self.levels, id: \.0) { Text($0.1).tag($0.0) }
-                        }.labelsHidden().frame(width: 210)
+                        }
+                        .labelsHidden()
+                        .fixedSize()
                     } else {
-                        Text(tool.level).font(Typeface.detail).foregroundStyle(.secondary)
+                        Tag(tool.level)
                     }
                 }
             }
             if !report.skipped.isEmpty {
                 Text("Skipped (names models can't use): \(report.skipped.joined(separator: ", "))")
-                    .font(Typeface.detail).foregroundStyle(.secondary)
+                    .font(Typeface.detail)
+                    .foregroundStyle(.secondary)
             }
         }
-        .padding(10)
-        .background(Palette.wash, in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -365,49 +416,100 @@ private struct MCPEditor: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(draft.editing ? "Edit \(draft.name)" : "Add an MCP server").font(Typeface.field)
-            if let about = draft.about {
-                Text(about).font(Typeface.detail).foregroundStyle(.secondary)
-            }
-            if let docs = draft.docs, let link = URL(string: docs) {
-                Link("Read about it before adding: \(docs)", destination: link).font(Typeface.detail)
-            }
-            TextField("Name (lowercase, like jira)", text: $draft.name).disabled(draft.editing)
-            Picker("Runs as", selection: $draft.isURL) {
-                Text("A command on this Mac").tag(false)
-                Text("A web address").tag(true)
-            }.pickerStyle(.segmented)
-            if draft.isURL {
-                TextField("https://…", text: $draft.url)
-            } else {
-                TextField("Command, like: npx -y some-mcp-server", text: $draft.commandLine)
-            }
-            Text(draft.isURL ? "Headers (sent with every request)" : "Environment (tokens and settings)")
-                .font(Typeface.title)
-            ForEach($draft.secrets) { $secret in
-                HStack {
-                    TextField("NAME", text: $secret.key).frame(width: 190).disabled(secret.saved)
-                    SecureField(secret.saved ? "Saved · type to replace" : secret.hint, text: $secret.value)
-                    Button {
-                        draft.secrets.removeAll { $0.id == secret.id }
-                    } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain)
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(draft.editing ? "Edit \(draft.name)" : "Add an MCP server").font(Typeface.field)
+                if let about = draft.about {
+                    Text(about).font(Typeface.detail).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let docs = draft.docs, let link = URL(string: docs) {
+                    Link("Read about it before adding", destination: link)
+                        .font(Typeface.detail)
+                        .foregroundStyle(Palette.accent)
+                        .help(docs)
                 }
             }
-            Button("Add a value") { draft.secrets.append(.init(key: "")) }.buttonStyle(.secondary)
-            Text("Values are kept only in ~/.groot/servers.toml (owner-only) and never shown again.")
-                .font(Typeface.detail).foregroundStyle(.secondary)
-            if model.failed, !model.message.isEmpty {
-                Text(model.message).font(Typeface.detail).foregroundStyle(Palette.problem)
+            Field("Name") {
+                TextField("lowercase, like jira", text: $draft.name).grootField().disabled(draft.editing)
             }
-            HStack {
+            Field("Runs as") {
+                Picker("Runs as", selection: $draft.isURL) {
+                    Text("A command on this Mac").tag(false)
+                    Text("A web address").tag(true)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
+            }
+            Field(draft.isURL ? "Address" : "Command") {
+                if draft.isURL {
+                    TextField("https://…", text: $draft.url).grootField()
+                } else {
+                    TextField("npx -y some-mcp-server", text: $draft.commandLine)
+                        .font(Typeface.body.monospaced())
+                        .grootField()
+                }
+            }
+            Field(draft.isURL ? "Headers, sent with every request" : "Environment: tokens and settings") {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach($draft.secrets) { $secret in
+                        HStack(spacing: 8) {
+                            TextField("NAME", text: $secret.key)
+                                .font(Typeface.body.monospaced())
+                                .grootField()
+                                .frame(width: 190)
+                                .disabled(secret.saved)
+                            SecureField(secret.saved ? "Saved · type to replace" : secret.hint, text: $secret.value)
+                                .grootField()
+                            IconButton(symbol: "minus", help: "Remove this value") {
+                                draft.secrets.removeAll { $0.id == secret.id }
+                            }
+                        }
+                    }
+                    Button {
+                        draft.secrets.append(.init(key: ""))
+                    } label: {
+                        Label("Add a value", systemImage: "plus")
+                    }
+                    .buttonStyle(.secondary)
+                    Text("Kept only in ~/.groot/servers.toml (owner-only) and never shown again.")
+                        .font(Typeface.detail)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if model.failed, !model.message.isEmpty {
+                ProblemLine(message: model.message)
+            }
+            HStack(spacing: 8) {
                 Spacer()
-                Button("Cancel") { dismiss() }.buttonStyle(.secondary)
+                if model.busy { ProgressView().controlSize(.small).padding(.trailing, 6) }
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(.secondary)
+                    .keyboardShortcut(.cancelAction)
                 Button("Save") { model.save(draft) }.buttonStyle(.primary).disabled(model.busy)
             }
         }
-        .padding(22)
-        .frame(width: 560)
+        .padding(24)
+        .frame(width: 580)
         .tint(Palette.accent)
+    }
+}
+
+/// A labelled part of a form: the label small above, the control below.
+private struct Field<Content: View>: View {
+    let label: String
+    @ViewBuilder let content: Content
+
+    init(_ label: String, @ViewBuilder content: () -> Content) {
+        self.label = label
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).font(Typeface.detail.weight(.medium)).foregroundStyle(.secondary)
+            content
+        }
     }
 }
