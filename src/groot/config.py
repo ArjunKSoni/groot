@@ -296,6 +296,16 @@ class Settings(BaseSettings):
         group="Google",
         help="The calendars to read, comma separated: usually your own address.",
     )
+    calendar_writes_enabled: bool = setting(
+        False,
+        group="Google",
+        help="Propose new, moved and cancelled events on your calendars (sign in again).",
+    )
+    mail_send_enabled: bool = setting(
+        False,
+        group="Google",
+        help="Propose email sent from the assistant account (sign in again).",
+    )
     google_client_id: str = setting("", group="Google", help="Google sign-in app client id.")
     google_client_secret: SecretStr = setting(
         SecretStr(""), group="Google", help="Google sign-in app client secret."

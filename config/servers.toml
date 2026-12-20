@@ -34,7 +34,9 @@ permission = "read"
 # Invite titles and mail are written by other people.
 untrusted_content = true
 internal_tools = ["mail_scan", "mail_lookup"]
-tool_permissions = { create_hold = "reversible_write", remove_hold = "reversible_write" }
+# Writes: each is proposed, shown in full and runs only once you confirm it.
+# Deleting an event and sending mail can't be taken back once they reach people.
+tool_permissions = { create_hold = "reversible_write", remove_hold = "reversible_write", create_event = "reversible_write", update_event = "reversible_write", delete_event = "irreversible_write", send_email = "irreversible_write" }
 
 [servers.google_calendar]
 # Google's official Calendar MCP server. Only the rules server talks to it and

@@ -33,8 +33,84 @@ class GoogleCalendarSource:
             for calendar_id in self._calendar_ids:
                 raw = await list_raw_events(session, calendar_id, start, end, self._tz, query)
                 for item in raw:
-                    events.setdefault(item["id"], parse_event(item, self._tz))
+                    events.setdefault(item["id"], parse_event(item, self._tz, calendar_id))
         return sorted(events.values(), key=lambda event: event.bounds(self._tz)[0])
+
+
+class GoogleCalendarWriter:
+    """Event changes on your calendars, through Google's Calendar MCP server.
+
+    The assistant account can change only calendars shared with it as "Make
+    changes to events"; Google refuses the rest.
+    """
+
+    def __init__(self, mcp: GoogleMCP, calendar_ids: list[str], tz: ZoneInfo) -> None:
+        self._mcp = mcp
+        self._calendar_ids = calendar_ids
+        self._tz = tz
+
+    @property
+    def calendars(self) -> list[str]:
+        return list(self._calendar_ids)
+
+    async def create_event(
+        self,
+        calendar: str,
+        title: str,
+        start: datetime,
+        end: datetime,
+        *,
+        location: str | None,
+        attendees: list[str],
+    ) -> CalendarEvent:
+        arguments: dict[str, Any] = {
+            "calendarId": calendar,
+            "summary": title,
+            "startTime": local_iso(start),
+            "endTime": local_iso(end),
+            "timeZone": self._tz.key,
+            # Guests get an invite; an event only you are on sends nothing.
+            "notificationLevel": "ALL" if attendees else "NONE",
+        }
+        if location:
+            arguments["location"] = location
+        if attendees:
+            arguments["attendees"] = [{"email": email} for email in attendees]
+        async with self._mcp.session() as session:
+            created = await session.call("create_event", arguments)
+        return parse_event(created, self._tz, calendar)
+
+    async def update_event(
+        self,
+        calendar: str,
+        event_id: str,
+        *,
+        title: str | None,
+        start: datetime | None,
+        end: datetime | None,
+        location: str | None,
+    ) -> CalendarEvent:
+        arguments: dict[str, Any] = {"calendarId": calendar, "eventId": event_id}
+        if title is not None:
+            arguments["summary"] = title
+        if start is not None:
+            arguments["startTime"] = local_iso(start)
+        if end is not None:
+            arguments["endTime"] = local_iso(end)
+        if location is not None:
+            arguments["location"] = location
+        # Guests hear about the change, as they would from Google Calendar.
+        arguments |= {"timeZone": self._tz.key, "notificationLevel": "ALL"}
+        async with self._mcp.session() as session:
+            updated = await session.call("update_event", arguments)
+        return parse_event(updated, self._tz, calendar)
+
+    async def delete_event(self, calendar: str, event_id: str) -> None:
+        async with self._mcp.session() as session:
+            await session.call(
+                "delete_event",
+                {"calendarId": calendar, "eventId": event_id, "notificationLevel": "ALL"},
+            )
 
 
 class GoogleHoldCalendar:
@@ -120,7 +196,7 @@ def local_iso(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def parse_event(raw: dict[str, Any], tz: ZoneInfo) -> CalendarEvent:
+def parse_event(raw: dict[str, Any], tz: ZoneInfo, calendar: str | None = None) -> CalendarEvent:
     """Map one Google event to CalendarEvent, keeping only what the model may see."""
     return CalendarEvent(
         id=raw["id"],
@@ -139,6 +215,7 @@ def parse_event(raw: dict[str, Any], tz: ZoneInfo) -> CalendarEvent:
             )
             for a in raw.get("attendees", [])
         ],
+        calendar=calendar,
     )
 
 

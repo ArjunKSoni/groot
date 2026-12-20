@@ -14,6 +14,8 @@ def main() -> None:
         mail=sources.mail,
         rulebook_path=settings.rulebook_path,
         holds=sources.holds,
+        events=sources.events,
+        sender=sources.sender,
     ).run("stdio")
 
 

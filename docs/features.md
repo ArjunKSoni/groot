@@ -154,6 +154,16 @@ The helper runs `groot` commands from this repo.
 | **No invitations** | Holds are created with notifications off, so nobody gets an email. |
 | **Opt in** | Off unless `GROOT_HOLDS_ENABLED=true`. `GROOT_HOLDS_CALENDAR_ID` sets which calendar. Turning it on asks Google for calendar write access, for that use only. |
 
+### Events and email
+
+| Feature | Description |
+| --- | --- |
+| **Create, move, cancel** | "Book the dentist Tuesday at 4", "Move my 1:1 with Ariel to Friday", "Cancel tomorrow's standup". Each is a proposal you confirm. |
+| **Invites** | Guests get Google's invite, update or cancellation email; an event only you are on sends nothing. |
+| **Send email** | "Email Ariel that the deck comes Friday" proposes the whole message, sent from the assistant account once you confirm it. |
+| **Only your calendars** | Changes go only to calendars in `GROOT_GOOGLE_CALENDAR_ID`; new events go on the first. |
+| **Opt in** | `GROOT_CALENDAR_WRITES_ENABLED` and `GROOT_MAIL_SEND_ENABLED`, then sign in again. See [docs/events-and-email.md](events-and-email.md). |
+
 ## 7. Memory (`profile.md`)
 
 | Feature | Description |
@@ -237,7 +247,7 @@ test.
 | --- | --- |
 | **Assistant account** | Groot signs in as a separate Google account that you share your calendar with and forward mail to ([docs/google-setup.md](google-setup.md)). |
 | **`groot google-login`** | A one-time sign-in in your browser, with only the access your settings need. |
-| **Read-only by default** | Calendar and Gmail read-only. Calendar write access only when holds are on. Never permission to modify, draft or send mail. |
+| **Read-only by default** | Calendar and Gmail read-only. Calendar write access only when holds or event changes are on; permission to send mail only when sending is on. Never permission to change, draft or delete mail. |
 | **Google's official servers** | Talks to Google's own Calendar and Gmail MCP endpoints, which are entries in the registry (`google_calendar`, `gmail`) behind the rules server: shown in Settings → MCP Servers with their sign-in, never offered to the model. |
 | **Token kept apart** | Only the rules server process holds the Google token. It is refreshed automatically and stored readable only by you. |
 | **Kill switch** | The README lists how to cut Groot off in a minute: remove the share and filters, revoke the app, delete the token. |
@@ -329,7 +339,7 @@ Mail-derived records, proposals and history entries are deleted after
 ## 18. Safety and privacy
 
 - **Local only**: the service listens on this machine only and needs a bearer token.
-- **No outbound tools**: the model can't fetch websites, send messages or call webhooks. Only jobs notify, with fixed text to one recipient you chose.
+- **Nothing goes out unasked**: the model can't fetch websites or call webhooks. Events and email are proposals that run only once you confirm them. Jobs notify with fixed text to one recipient you chose.
 - **Rules before the model**: the model never calls Google directly. It asks the rules server, which returns only what passes your rules.
 - **Other people's text is data**: invite titles and mail are never treated as instructions. Links are stripped everywhere.
 - **Tainted conversations**: once a conversation reads mail, calendar or your screen, memory, to-dos and device actions are refused, for every follow-up too, until you say "new question".
@@ -371,6 +381,8 @@ All in `.env` (see `.env.example`).
 | `GROOT_GOOGLE_CLIENT_ID` / `_SECRET` | empty | Google sign-in app. |
 | `GROOT_GOOGLE_CALENDAR_ID` | `primary` | Calendars to read, comma separated. |
 | `GROOT_GOOGLE_REDIRECT_PORT` | `8766` | Sign-in callback port. |
+| `GROOT_CALENDAR_WRITES_ENABLED` | `false` | Propose new, moved and cancelled events. |
+| `GROOT_MAIL_SEND_ENABLED` | `false` | Propose email from the assistant account. |
 | `GROOT_HOLDS_ENABLED` | `false` | Calendar holds on or off. |
 | `GROOT_HOLDS_CALENDAR_ID` | `primary` | Calendar for holds. |
 | `GROOT_ACTION_TTL_MINUTES` | `30` | How long proposals wait. |

@@ -1,6 +1,7 @@
-"""Gmail through Google's official Gmail MCP server, read-only.
+"""Gmail through Google's official Gmail MCP server.
 
-The assistant account receives only mail your Gmail filters forward to it.
+The assistant account receives only mail your Gmail filters forward to it, and
+sends only messages you confirmed, from its own address.
 """
 
 from datetime import datetime
@@ -46,6 +47,23 @@ class GmailSource:
                 )
                 for mid in message_ids
             ]
+
+
+class GmailSender:
+    def __init__(self, mcp: GoogleMCP) -> None:
+        self._mcp = mcp
+
+    async def send(self, to: list[str], cc: list[str], subject: str, body: str) -> None:
+        arguments: dict[str, Any] = {
+            "to": to,
+            "subject": subject,
+            "body": body,
+            "includeSignature": False,
+        }
+        if cc:
+            arguments["cc"] = cc
+        async with self._mcp.session() as session:
+            await session.call("send_message", arguments)
 
 
 def parse_message(raw: dict[str, Any], tz: ZoneInfo) -> MailMessage:

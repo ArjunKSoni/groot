@@ -47,6 +47,11 @@ def test_shipped_registry_loads() -> None:
     # Holds are writes: proposed, never run without confirmation.
     assert rules.permission_for("create_hold") is PermissionLevel.REVERSIBLE_WRITE
     assert rules.permission_for("remove_hold") is PermissionLevel.REVERSIBLE_WRITE
+    # Events and email reach other people: proposed, and run only once confirmed.
+    assert rules.permission_for("create_event") is PermissionLevel.REVERSIBLE_WRITE
+    assert rules.permission_for("update_event") is PermissionLevel.REVERSIBLE_WRITE
+    assert rules.permission_for("delete_event") is PermissionLevel.IRREVERSIBLE_WRITE
+    assert rules.permission_for("send_email") is PermissionLevel.IRREVERSIBLE_WRITE
     assert set(rules.internal_tools) == {"mail_scan", "mail_lookup"}
     # Memory saves itself, but never after reading text other people wrote.
     assert memory.permission_for("remember") is PermissionLevel.PRIVATE_WRITE

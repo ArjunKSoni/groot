@@ -170,11 +170,13 @@ box with Docker, see [docs/always-on.md](docs/always-on.md).
 ## Privacy and safety
 
 - **Local only:** the service binds to loopback and requires a bearer token.
-- **Read-only Google access:** never permission to modify, draft or send mail;
-  calendar write access only for holds, and only when you turn holds on.
-- **No outbound tools:** the model can't fetch websites, send messages or call
-  webhooks. Only scheduled jobs notify, with link-free text, to one recipient
-  you chose.
+- **Read-only Google access by default:** calendar write access only when you
+  turn on holds or event changes, and permission to send mail only when you turn
+  sending on. Never permission to change, draft or delete mail.
+- **Nothing goes out unasked:** the model can't fetch websites or call webhooks.
+  An event change or an email is only a proposal, shown in full, until you
+  confirm it ([docs/events-and-email.md](docs/events-and-email.md)). Scheduled
+  jobs notify with link-free text, to one recipient you chose.
 - **Other people's text is data:** mail, invites and screen contents are never
   followed as instructions, and links are stripped everywhere.
 - **The screen only when you ask:** captured on the hotkey, password fields
@@ -251,8 +253,9 @@ Issues and pull requests are welcome. Before opening a PR:
   A new capability is a new MCP server plus an entry in
   [`config/servers.toml`](config/servers.toml) with an explicit permission
   level, not an edit to the agent loop.
-- Keep the [privacy and safety](#privacy-and-safety) guarantees: no outbound
-  tools for the model, read-only Google scopes, no content in logs.
+- Keep the [privacy and safety](#privacy-and-safety) guarantees: nothing goes
+  out without your confirmation, Google write scopes only when turned on, no
+  content in logs.
 - Add tests, and make sure `pytest`, `ruff` and `mypy` pass.
 
 ## Security

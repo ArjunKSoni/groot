@@ -20,16 +20,18 @@ from groot.domain.calendar import (
     HOLD_PREFIX,
     CalendarEvent,
     CalendarSource,
+    CalendarWriter,
     HoldCalendar,
 )
-from groot.domain.mail import MailMessage, MailSource
+from groot.domain.mail import MailMessage, MailSender, MailSource
 from groot.errors import ConfigError, ToolError
 from groot.integrations.google.calendar import (
     GoogleCalendarSource,
+    GoogleCalendarWriter,
     GoogleHoldCalendar,
     parse_event,
 )
-from groot.integrations.google.gmail import GmailSource, parse_message
+from groot.integrations.google.gmail import GmailSender, GmailSource, parse_message
 from groot.integrations.google.mcp import GoogleMCP
 from groot.integrations.google.oauth import GoogleTokenStore, OAuthClient
 from groot.tools.registry import ServerSpec, load_registry
@@ -134,6 +136,9 @@ class Sources:
     calendar: CalendarSource
     mail: MailSource | None
     holds: HoldCalendar | None
+    # Event changes and sending mail need Google: fixtures never have them.
+    events: CalendarWriter | None = None
+    sender: MailSender | None = None
 
 
 def build_sources(settings: Settings) -> Sources:
@@ -159,18 +164,23 @@ def build_sources(settings: Settings) -> Sources:
         settings.google_token_path,
     )
     calendar_mcp = GoogleMCP(_url(upstream, CALENDAR_SERVER), tokens, "Google Calendar")
+    gmail_mcp = GoogleMCP(_url(upstream, MAIL_SERVER), tokens, "Gmail") if mail_on else None
+    calendars = settings.google_calendar_ids
     return Sources(
-        calendar=GoogleCalendarSource(calendar_mcp, settings.google_calendar_ids, tz),
-        mail=(
-            GmailSource(GoogleMCP(_url(upstream, MAIL_SERVER), tokens, "Gmail"), tz)
-            if mail_on
-            else None
-        ),
+        calendar=GoogleCalendarSource(calendar_mcp, calendars, tz),
+        mail=GmailSource(gmail_mcp, tz) if gmail_mcp else None,
         holds=(
             GoogleHoldCalendar(calendar_mcp, settings.holds_calendar_id, tz)
             if settings.holds_enabled
             else None
         ),
+        events=(
+            GoogleCalendarWriter(calendar_mcp, calendars, tz)
+            if settings.calendar_writes_enabled
+            else None
+        ),
+        # Sending goes through the same gmail entry, so it is off while gmail is.
+        sender=GmailSender(gmail_mcp) if gmail_mcp and settings.mail_send_enabled else None,
     )
 
 

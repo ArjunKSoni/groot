@@ -47,7 +47,8 @@ so nothing other people wrote can become memory. Facts land under "Learned" in
 
 Drafts would need access to your real account, and Groot stays on the
 dedicated account. The assistant account's drafts would be useless to you, so
-no draft tool ships.
+no draft tool ships. Changing your real events and sending email go through the
+same confirmation: see [events and email](events-and-email.md).
 
 Every proposal, confirmation and rejection is recorded in the `pending_actions`
 table, with no questions or answers.

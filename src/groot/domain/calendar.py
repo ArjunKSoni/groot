@@ -30,6 +30,7 @@ class CalendarEvent(BaseModel):
     status: str = "confirmed"
     location: str | None = None
     attendees: list[Attendee] = []
+    calendar: str | None = None  # which of your calendars it is on, when there are several
 
     @property
     def all_day(self) -> bool:
@@ -70,6 +71,39 @@ class CalendarSource(Protocol):
     async def list_events(
         self, start: datetime, end: datetime, query: str | None = None
     ) -> list[CalendarEvent]: ...
+
+
+class CalendarWriter(Protocol):
+    """Changes to events on your own calendars, run only after you confirm each."""
+
+    @property
+    def calendars(self) -> list[str]:
+        """The calendars that may be changed; new events go on the first."""
+        ...
+
+    async def create_event(
+        self,
+        calendar: str,
+        title: str,
+        start: datetime,
+        end: datetime,
+        *,
+        location: str | None,
+        attendees: list[str],
+    ) -> CalendarEvent: ...
+
+    async def update_event(
+        self,
+        calendar: str,
+        event_id: str,
+        *,
+        title: str | None,
+        start: datetime | None,
+        end: datetime | None,
+        location: str | None,
+    ) -> CalendarEvent: ...
+
+    async def delete_event(self, calendar: str, event_id: str) -> None: ...
 
 
 class HoldCalendar(Protocol):

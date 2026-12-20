@@ -1,5 +1,4 @@
 import json
-import time
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -8,10 +7,8 @@ import pytest
 from mcp.server.mcpserver import MCPServer
 
 from groot.integrations.google.calendar import GoogleCalendarSource, parse_event
-from groot.integrations.google.mcp import GoogleMCP
-from groot.integrations.google.oauth import GoogleTokenStore, OAuthClient
 from groot.servers.rules.rulebook.calendar import apply_rules
-from tests.conftest import FIXTURE, IST
+from tests.conftest import FIXTURE, IST, google_mcp
 
 
 def fixture_events() -> list[dict[str, object]]:
@@ -142,14 +139,7 @@ def calendar_server(calendars: dict[str, list[dict[str, Any]]]) -> MCPServer:
 def source(
     tmp_path: Path, calendars: dict[str, list[dict[str, Any]]], ids: list[str]
 ) -> GoogleCalendarSource:
-    token_path = tmp_path / "google-token.json"
-    token_path.write_text(
-        json.dumps({"access_token": "t", "refresh_token": "r", "expires_at": time.time() + 3600})
-    )
-    tokens = GoogleTokenStore(
-        OAuthClient(client_id="c", client_secret="s", redirect_port=8766), token_path
-    )
-    mcp = GoogleMCP(calendar_server(calendars), tokens, "Google Calendar")
+    mcp = google_mcp(tmp_path, calendar_server(calendars), "Google Calendar")
     return GoogleCalendarSource(mcp, ids, IST)
 
 

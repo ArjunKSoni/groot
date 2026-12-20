@@ -71,7 +71,12 @@ def cmd_google_login(settings: Settings, _: argparse.Namespace) -> None:
     )
     registry = load_registry(settings.servers_file, settings.added_servers_path)
     mail = MAIL_SERVER in registry.behind_server("rules")
-    scopes = required_scopes(mail=mail, holds=settings.holds_enabled)
+    scopes = required_scopes(
+        mail=mail,
+        holds=settings.holds_enabled,
+        events=settings.calendar_writes_enabled,
+        send=mail and settings.mail_send_enabled,
+    )
     login(client, scopes, settings.google_token_path)
     print(f"Signed in with {', '.join(scopes)}.\nToken stored at {settings.google_token_path}")
 

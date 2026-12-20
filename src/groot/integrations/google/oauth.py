@@ -27,16 +27,20 @@ CALLBACK_PATH = "/oauth2/callback"
 
 CALENDAR_READ = "https://www.googleapis.com/auth/calendar.events.readonly"
 GMAIL_READ = "https://www.googleapis.com/auth/gmail.readonly"
-# Holds only. The assistant account can write only to calendars it owns or
-# has been given write access to; your real calendar is shared read-only.
+# Holds and event changes. The assistant account can write only to calendars
+# it owns or that are shared with it as "Make changes to events".
 CALENDAR_WRITE = "https://www.googleapis.com/auth/calendar.events"
-# Never requested: gmail.modify, gmail.compose, gmail.send.
+# Sending mail you confirmed, from the assistant account. It can't read,
+# change or delete mail: gmail.modify and gmail.compose are never requested.
+GMAIL_SEND = "https://www.googleapis.com/auth/gmail.send"
 
 
-def required_scopes(*, mail: bool, holds: bool) -> tuple[str, ...]:
-    scopes = [CALENDAR_WRITE if holds else CALENDAR_READ]
+def required_scopes(*, mail: bool, holds: bool, events: bool, send: bool) -> tuple[str, ...]:
+    scopes = [CALENDAR_WRITE if holds or events else CALENDAR_READ]
     if mail:
         scopes.append(GMAIL_READ)
+    if send:
+        scopes.append(GMAIL_SEND)
     return tuple(scopes)
 
 

@@ -88,8 +88,11 @@ stored.
 ### Security Invariants
 
 - The service binds to loopback only (enforced in `config.py`) and requires the bearer token.
-- No first-party outbound tool: nothing of Groot's own fetches URLs, sends
-  messages or calls webhooks. Only jobs use `notify/`, sending link-free text to
+- No first-party outbound tool that runs unasked: nothing of Groot's own fetches
+  URLs or calls webhooks. The only first-party tool that sends messages is
+  `send_email` (off unless `mail_send_enabled`): `irreversible_write`, so every
+  message is a proposal shown in full and sent from the assistant account only
+  once the user confirms it. Only jobs use `notify/`, sending link-free text to
   one fixed recipient, and a briefing is written by a model session with no tools.
   A server the user adds may reach other systems, but only a tool they marked
   `read` runs without a confirmation; everything else is a proposal.
@@ -98,8 +101,11 @@ stored.
   secrets live only in owner-only `~/.groot/servers.toml`, travel to the CLI on
   stdin and are never listed or logged: only their names.
 - Google scopes stay read-only (`integrations/google/oauth.py`), except
-  `calendar.events` when holds are on, for the assistant-owned calendar.
-- Never `gmail.modify`, `gmail.compose` or `gmail.send`.
+  `calendar.events` when holds or event changes are on, and `gmail.send` when
+  sending is on. Each is asked for only while its setting is on.
+- Event changes go only to the calendars in `google_calendar_id`, and every one
+  is a proposal: create and update `reversible_write`, delete `irreversible_write`.
+- Never `gmail.modify` or `gmail.compose`: Groot never changes, drafts or deletes mail.
 - The request log stores counts and ids, never questions, answers, bodies,
   screen contents or fills.
 - Nothing read from mail, calendar or the screen is ever written to `profile.md`
@@ -124,7 +130,7 @@ fix the cause. Remove unused code instead of commenting it out.
 - `config/` — the server registry, MCP presets, the example rulebook and the offline fixtures.
 - `clients/` — thin clients: the macOS hold-to-talk helper (`clients/macos`).
 - `deploy/` — the launchd user service (laptop) and Docker compose (always-on box).
-- `docs/` — architecture, features, Google setup and one guide per area (mail, voice, always-on, holds, control, MCP servers).
+- `docs/` — architecture, features, Google setup and one guide per area (mail, voice, always-on, holds, events and email, control, MCP servers).
 - `tests/` — pytest, async tests via the anyio plugin.
 
 ---

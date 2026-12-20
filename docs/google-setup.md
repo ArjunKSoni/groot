@@ -41,11 +41,12 @@ few hours, and anyone with the ICS link can read the calendar: keep it private.
 
    | Scope | When |
    | --- | --- |
-   | `calendar.events.readonly` | always, unless holds are on |
+   | `calendar.events.readonly` | always, unless holds or event changes are on |
    | `gmail.readonly` | with mail on |
-   | `calendar.events` | only with holds on; replaces the read-only calendar scope |
+   | `calendar.events` | only with holds or event changes on; replaces the read-only calendar scope |
+   | `gmail.send` | only with sending on ([events and email](events-and-email.md)) |
 
-   Never add `gmail.modify`, `gmail.compose` or `gmail.send`.
+   Never add `gmail.modify` or `gmail.compose`.
 5. Clients → Create client → **Web application**:
    - Authorised redirect URI: `http://127.0.0.1:8766/oauth2/callback`
    - Tick **Use this client for an AI-powered agent**. Without it, calls fail with a generic `invalid token` error.
@@ -64,8 +65,9 @@ Sign in as the **assistant account**. Groot asks only for the scopes it needs
 refresh token is stored in `~/.groot/google-token.json` (mode 600). Then set
 `GROOT_GOOGLE_SOURCE=google` and restart the service.
 
-Turning `gmail` on or changing `GROOT_HOLDS_ENABLED` changes the scopes, so
-sign in again afterwards.
+Turning `gmail` on or changing `GROOT_HOLDS_ENABLED`,
+`GROOT_CALENDAR_WRITES_ENABLED` or `GROOT_MAIL_SEND_ENABLED` changes the
+scopes, so sign in again afterwards.
 
 Google Calendar and Gmail are the `google_calendar` and `gmail` entries in
 `config/servers.toml`, marked `behind = "rules"`: only the rules server talks to

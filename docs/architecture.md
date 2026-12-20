@@ -179,18 +179,19 @@ Never edit one that has shipped.
 | The control endpoint is loopback only, with a per-launch token only the user can read | `ControlServer` in `Control.swift`, `servers/computer/helper.py` |
 | No raw fields reach the model | `domain/calendar.py`, `domain/mail.py` (`for_model`), `domain/text.py` |
 | Safety rules drop OTPs and resets before your rules run | `servers/rules/rulebook/mail.py` (`SENSITIVE_SUBJECT`) |
-| Read-only Google scopes; `calendar.events` only with holds on | `integrations/google/oauth.py` (`required_scopes`) |
+| Read-only Google scopes; `calendar.events` only with holds or event changes on, `gmail.send` only with sending on | `integrations/google/oauth.py` (`required_scopes`) |
+| Events change only on your calendars; email only to plain addresses | `servers/rules/event_tools.py`, `servers/rules/send_tools.py` |
 | Holds touch only events Groot created | `integrations/google/calendar.py` (`HOLD_MARKER` checked before delete) |
 | Google token held only by the rules server | the rules server runs as a child process |
 | Groot's own child servers get only `GROOT_*` env vars; servers you add get only their own env, a time limit, and are skipped if they fail | `tools/hub.py` (`client_target`, `_connect_added`) |
 | Servers you add: only read, reversible or irreversible levels; unmarked tools ask first; always untrusted; secrets never listed | `tools/registry.py` (`_check_added`), `tools/manage.py` (`listing`) |
 | The ChatGPT plan's tokens are read by the model adapter alone, never from the environment | `llm/chatgpt_auth.py` (`ChatGPTTokens`), owner-only `chatgpt-auth.json` |
-| No first-party outbound tool; tools from servers you add run unasked only if you marked them read; briefings written without tools | `core/jobs/briefing.py`, `notify/`, `tools/registry.py` |
+| Nothing first-party goes out unasked (`send_email` is `irreversible_write`); tools from servers you add run unasked only if you marked them read; briefings written without tools | `core/jobs/briefing.py`, `notify/`, `tools/registry.py` |
 | No questions, answers or bodies in logs; mail-derived rows purged | `storage/database.py`, `core/jobs/purge.py` |
 | History keeps kinds and ids, never text, so forgetting really forgets | `storage/writes.py` (`ref_of`), `core/history.py` |
 
 ## Not built, on purpose
 
-- **Mail drafts.** They need access to your real account, which stays undecided (default: no).
+- **Mail drafts, and mail from your own address.** They need access to your real account, which stays undecided (default: no). Email is sent from the assistant account.
 - **Device control.** Later, as a separate server marked `physical`.
 - **Reconnecting a crashed MCP server.** Restart the service.

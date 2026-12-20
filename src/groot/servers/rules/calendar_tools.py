@@ -45,8 +45,16 @@ def _respond(events: list[CalendarEvent], span: tuple[datetime, datetime]) -> di
     result = apply_rules(events)
     response: dict[str, Any] = {
         "range": describe(*span),
-        "events": [event.for_model() for event in result.kept],
+        "events": [_with_ref(event) for event in result.kept],
     }
     if result.dropped:
         response["hidden_by_rules"] = result.dropped
     return response
+
+
+def _with_ref(event: CalendarEvent) -> dict[str, Any]:
+    """The event as the model sees it, with what update_event and delete_event need."""
+    ref: dict[str, Any] = {"id": event.id}
+    if event.calendar:
+        ref["calendar"] = event.calendar
+    return ref | event.for_model()

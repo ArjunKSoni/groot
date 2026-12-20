@@ -59,3 +59,9 @@ class MailSource(Protocol):
     async def search(self, since: datetime, limit: int) -> list[MailMessage]: ...
 
     async def get(self, message_ids: list[str]) -> list[MailMessage]: ...
+
+
+class MailSender(Protocol):
+    """Sends plain-text mail from the assistant account, after you confirm it."""
+
+    async def send(self, to: list[str], cc: list[str], subject: str, body: str) -> None: ...

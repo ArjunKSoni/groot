@@ -1,3 +1,5 @@
+import json
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -8,6 +10,8 @@ from mcp.server.mcpserver import MCPServer
 
 from groot.config import REPO_ROOT, Settings
 from groot.domain.calendar import HoldCalendar
+from groot.integrations.google.mcp import GoogleMCP
+from groot.integrations.google.oauth import GoogleTokenStore, OAuthClient
 from groot.llm.base import (
     BaseLLMProvider,
     ImageInput,
@@ -28,6 +32,16 @@ IST = ZoneInfo("Asia/Kolkata")
 FIXTURE = REPO_ROOT / "config" / "fixtures" / "calendar.json"
 MAIL_FIXTURE = REPO_ROOT / "config" / "fixtures" / "mail.json"
 RULEBOOK_EXAMPLE = REPO_ROOT / "config" / "rulebook.example.toml"
+
+
+def google_mcp(tmp_path: Path, server: MCPServer, service: str) -> GoogleMCP:
+    """A signed-in GoogleMCP that reaches an in-process stand-in for Google's server."""
+    token_path = tmp_path / "google-token.json"
+    token_path.write_text(
+        json.dumps({"access_token": "t", "refresh_token": "r", "expires_at": time.time() + 3600})
+    )
+    client = OAuthClient(client_id="c", client_secret="s", redirect_port=8766)
+    return GoogleMCP(server, GoogleTokenStore(client, token_path), service)
 
 
 def shipped_spec(name: str) -> ServerSpec:

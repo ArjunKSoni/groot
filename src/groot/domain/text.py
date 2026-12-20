@@ -5,6 +5,7 @@ import re
 _URL = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
 _MARKDOWN_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 _SPACE = re.compile(r"[ \t]+")
+_EMAIL = re.compile(r"^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+$")
 
 
 def strip_links(text: str) -> str:
@@ -20,3 +21,8 @@ def strip_links(text: str) -> str:
 
 def truncate(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def is_email(value: str) -> bool:
+    """A plain address like ariel@example.com: no name, brackets or lists."""
+    return bool(_EMAIL.match(value))
