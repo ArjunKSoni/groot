@@ -85,7 +85,7 @@ def build_server(helper: Helper) -> MCPServer:
 
     @server.tool()
     async def type_text(text: Annotated[str, Field(min_length=1, max_length=TYPE_LIMIT)]) -> Step:
-        """Type `text` at the cursor, as one line. Click the field first. It never
+        """Type `text` in the target app as one line. Click the field first. It never
         presses Return: use press_key for that."""
         return await step({"action": "type", "text": clean_typed(text)})
 
@@ -94,7 +94,7 @@ def build_server(helper: Helper) -> MCPServer:
         key: Annotated[str, Field(pattern=KEY_PATTERN)],
         modifiers: Annotated[list[Modifier], Field(max_length=4)] | None = None,
     ) -> Step:
-        """Press one key, with modifiers held: "return", "tab", "escape", "space",
+        """Press one key in the task app, with modifiers held: "return", "tab", "escape", "space",
         "delete", arrows ("up"...), "home", "end", "page_up", "page_down", "f1"-"f12",
         or a letter or digit (with "command" for shortcuts like command+l).
 
@@ -122,7 +122,7 @@ def build_server(helper: Helper) -> MCPServer:
         modifiers: Annotated[list[Modifier], Field(max_length=4)] | None = None,
     ) -> Step:
         """Press at the first point, move through the others, release at the last:
-        one stroke of a pen or pencil, moving or resizing an object, or selecting
+        within one window, draw a stroke, move or resize an object, or select
         an area. `points` are [x, y] pixels in the latest screenshot; for a curve,
         give a point every few pixels along it. Hold "shift" for straight lines or
         to keep proportions. The button is always released by the end of the step.
@@ -142,7 +142,7 @@ def build_server(helper: Helper) -> MCPServer:
 
     @server.tool()
     async def open_app(name: Annotated[str, Field(min_length=1, max_length=100)]) -> Step:
-        """Open or switch to an app by its name, such as "Google Chrome" or "Notes"."""
+        """Open an app by name without requesting focus, such as "Google Chrome" or "Notes"."""
         return await step({"action": "open_app", "name": name.strip()})
 
     @server.tool()

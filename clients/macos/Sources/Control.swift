@@ -6,8 +6,7 @@
 // the helper is waiting for an answer to a question it sent, Esc stops them for
 // good, and ControlRules decides what is refused or needs the user's yes. A drag
 // presses, moves and releases within one step, so the button is never left held.
-// Every
-// step answers with a screenshot of the main display, without Groot's own
+// Every step answers with a screenshot of the main display, without Groot's own
 // windows or any off-limits app.
 
 import AppKit
@@ -30,10 +29,11 @@ final class Controller {
     /// The confirmation on screen, if any: Esc or a click or a spoken reply answers it.
     private var confirmation: Confirmation?
     weak var voice: VoiceLink?
-    /// Lets Esc through to an app while Groot presses it (Esc is Groot's stop key).
-    var escapeHotkey: ((Bool) -> Void)?
-    /// When Groot last pressed a key, so its own keys aren't taken for hotkeys.
-    private(set) var lastKeyPosted = Date.distantPast
+    private let pointer = ControlPointer()
+    private var keyboardApp: NSRunningApplication?
+    private var keyboardWindow: AXUIElement?
+    private var keyboardFocus: AXUIElement?
+    private(set) var didControl = false
 
     init(panel: Panel) {
         self.panel = panel
@@ -42,10 +42,17 @@ final class Controller {
     /// A question was sent: steps may run until it is answered or stopped.
     func begin() {
         state = .active
+        didControl = false
         geometry = nil
+        selectKeyboard(NSWorkspace.shared.frontmostApplication)
     }
 
-    func end() { state = .idle }
+    func end() {
+        state = .idle
+        pointer.hide()
+        selectKeyboard(nil)
+        geometry = nil
+    }
 
     /// Whether a confirmation is waiting for the user's answer.
     var isAsking: Bool { confirmation != nil }
@@ -53,12 +60,14 @@ final class Controller {
     /// Esc: refuse every further step of this task, and answer a pending confirmation no.
     func stop() {
         if state == .active { state = .stopped }
+        pointer.hide()
         confirmation?.resolve(false)
     }
 
     func handle(_ command: JSON) async -> JSON {
         do {
             try checkActive()
+            didControl = true
             let action = command["action"] as? String ?? ""
             if action == "confirm" {
                 let approved = await ask(try Self.string(command, "text"))
@@ -117,21 +126,32 @@ final class Controller {
 
     private func click(_ command: JSON) async throws -> String {
         let point = try self.point(command)
-        let target = Target.at(point)
-        if target.pid == getpid() { throw HelperError("That is Groot's own window.") }
-        try await check(ControlRules.click(target.spot))
+        let original = try target(at: point)
+        try await check(ControlRules.click(original.spot))
+        let target = try verified(original, at: point)
         let right = command["button"] as? String == "right"
         let clicks = min(3, max(1, Int(try Self.number(command, "clicks"))))
-        let (down, up, button): (CGEventType, CGEventType, CGMouseButton) =
-            right ? (.rightMouseDown, .rightMouseUp, .right) : (.leftMouseDown, .leftMouseUp, .left)
-        post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: button))
-        try await Task.sleep(for: .milliseconds(40))
-        for count in 1...clicks {
-            for type in [down, up] {
-                let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button)
-                event?.setIntegerValueField(.mouseEventClickState, value: Int64(count))
-                post(event)
+        let window = target.window
+        let down: NSEvent.EventType = right ? .rightMouseDown : .leftMouseDown
+        let up: NSEvent.EventType = right ? .rightMouseUp : .leftMouseUp
+        pointer.show(at: point)
+        defer { pointer.hide() }
+        selectKeyboard(for: target)
+        // Native controls can accept a press even when an inactive window
+        // ignores mouse clicks. Never retry a press that may have succeeded.
+        if !right, clicks == 1, let button = target.button {
+            let result = AXUIElementPerformAction(button, kAXPressAction as CFString)
+            if result == .success {
+                try await settle()
+                return "Pressed the control."
             }
+            guard result == .actionUnsupported else { throw HelperError("Groot couldn't verify the click.") }
+        }
+        for count in 1...clicks {
+            let press = try window.mouse(down, at: point, clicks: count)
+            let release = try window.mouse(up, at: point, clicks: count)
+            window.post(press)
+            window.post(release)
         }
         try await settle()
         return clicks == 2 ? "Double-clicked." : "Clicked."
@@ -141,33 +161,43 @@ final class Controller {
         guard let pairs = command["points"] as? [[NSNumber]], pairs.count >= 2, pairs.allSatisfy({ $0.count == 2 })
         else { throw HelperError("A drag needs at least two [x, y] points.") }
         let path = try pairs.map { try point(x: $0[0].intValue, y: $0[1].intValue) }
-        let (start, end) = (Target.at(path[0]), Target.at(path[path.count - 1]))
-        if start.pid == getpid() || end.pid == getpid() { throw HelperError("That is Groot's own window.") }
+        let first = path[0], last = path[path.count - 1]
+        let start = try target(at: first), end = try target(at: last)
+        let window = start.window
+        guard path.allSatisfy(window.frame.contains), window == end.window else {
+            throw HelperError("Groot can only drag within one window.")
+        }
         try await check(ControlRules.drag(from: start.spot, to: end.spot))
+        let source = try verified(start, at: first)
+        _ = try verified(end, at: last)
         let right = command["button"] as? String == "right"
-        let (down, dragged, up, button): (CGEventType, CGEventType, CGEventType, CGMouseButton) =
-            right
-            ? (.rightMouseDown, .rightMouseDragged, .rightMouseUp, .right)
-            : (.leftMouseDown, .leftMouseDragged, .leftMouseUp, .left)
+        let down: NSEvent.EventType = right ? .rightMouseDown : .leftMouseDown
+        let dragged: NSEvent.EventType = right ? .rightMouseDragged : .leftMouseDragged
+        let up: NSEvent.EventType = right ? .rightMouseUp : .leftMouseUp
         let flags = KeyCodes.flags(Set((command["modifiers"] as? [String]) ?? []))
         let strokes = Self.interpolated(path)
         let duration = min(10, max(0.1, (command["duration"] as? NSNumber)?.doubleValue ?? 0.5))
         let pause = max(0.001, duration / Double(strokes.count))
 
-        post(mouse(.mouseMoved, at: path[0], button, flags: []))
-        try await Task.sleep(for: .milliseconds(40))
-        post(mouse(down, at: path[0], button, flags: flags))
-        var reached = path[0]
-        for point in strokes.dropFirst() {
-            if state != .active { break }  // Esc: let go where the pointer is
-            post(mouse(dragged, at: point, button, flags: flags))
-            reached = point
-            // Never thrown out of: whatever happens, the button is released below.
-            try? await Task.sleep(for: .seconds(pause))
+        selectKeyboard(for: source)
+        pointer.show(at: first)
+        defer { pointer.hide() }
+        // Always have a matching release ready, even on cancellation or Esc.
+        var release = try window.mouse(up, at: first, flags: flags)
+        do {
+            window.post(try window.mouse(down, at: first, flags: flags))
+            defer { window.post(release) }
+            for point in strokes.dropFirst() {
+                try checkActive()
+                let move = try window.mouse(dragged, at: point, flags: flags)
+                release = try window.mouse(up, at: point, flags: flags)
+                pointer.show(at: point)
+                window.post(move)
+                try await Task.sleep(for: .seconds(pause))
+            }
         }
-        post(mouse(up, at: reached, button, flags: flags))
         try await settle()
-        return state == .active ? "Dragged." : "Let go: the user stopped the task."
+        return "Dragged."
     }
 
     /// The path with a point at least every few screen points, so a stroke is
@@ -185,68 +215,55 @@ final class Controller {
         return points
     }
 
-    private func mouse(_ type: CGEventType, at point: CGPoint, _ button: CGMouseButton, flags: CGEventFlags)
-        -> CGEvent?
-    {
-        let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button)
-        event?.flags = flags
-        event?.setIntegerValueField(.mouseEventClickState, value: 1)
-        return event
-    }
-
     private func type(_ text: String) async throws -> String {
-        let front = try frontApp()
-        let focused = FocusTarget.focusedElement()
-        let role = focused.flatMap { AX.string($0, kAXRoleAttribute) } ?? ""
-        let subrole = focused.flatMap { AX.string($0, kAXSubroleAttribute) }
-        try await check(ControlRules.type(role: role, subrole: subrole, bundleID: front.bundleIdentifier ?? ""))
+        let app = try keyboardTarget()
         // Short runs of UTF-16, never splitting a character, typed as they are.
         var run: [UniChar] = []
         for character in text.replacingOccurrences(of: "\n", with: " ") {
             run += Array(String(character).utf16)
             if run.count >= 16 {
-                try await typeRun(run)
+                try await typeRun(run, in: app)
                 run = []
             }
         }
-        if !run.isEmpty { try await typeRun(run) }
+        if !run.isEmpty { try await typeRun(run, in: app) }
         try await settle()
         return "Typed."
     }
 
-    private func typeRun(_ units: [UniChar]) async throws {
+    private func typeRun(_ units: [UniChar], in app: NSRunningApplication) async throws {
+        try checkActive()
+        guard try keyboardTarget() == app else { throw HelperError("The typing target changed.") }
         for keyDown in [true, false] {
             let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: keyDown)
+            event?.flags = []
             event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-            post(event, key: true)
+            event?.postToPid(app.processIdentifier)
         }
         try await Task.sleep(for: .milliseconds(15))
     }
 
     private func press(_ key: String, modifiers: Set<String>) async throws -> String {
         guard let code = KeyCodes.code[key] else { throw HelperError("Groot can't press “\(key)”.") }
-        let front = try frontApp()
+        let app = try keyboardTarget()
         try await check(
             ControlRules.key(
-                key, modifiers: modifiers, app: front.localizedName ?? "that app",
-                bundleID: front.bundleIdentifier ?? ""))
+                key, modifiers: modifiers, app: app.localizedName ?? "that app",
+                bundleID: app.bundleIdentifier ?? ""))
         let flags = KeyCodes.flags(modifiers)
-        let escape = key == "escape"
-        if escape { escapeHotkey?(false) }
+        guard try keyboardTarget() == app else { throw HelperError("The keyboard target changed.") }
         for keyDown in [true, false] {
             let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: keyDown)
             event?.flags = flags
-            post(event, key: true)
+            event?.postToPid(app.processIdentifier)
         }
         try await settle()
-        if escape { escapeHotkey?(true) }
         return "Pressed \((modifiers.sorted() + [key]).joined(separator: "+"))."
     }
 
     private func scroll(_ command: JSON) async throws -> String {
         let point = try self.point(command)
-        let target = Target.at(point)
-        if case .refuse(let reason) = ControlRules.app(target.bundleID) { throw HelperError(reason) }
+        let window = try target(at: point).window
         let amount = Int32(min(25, max(1, try Self.number(command, "amount"))))
         let (vertical, horizontal): (Int32, Int32) =
             switch command["direction"] as? String {
@@ -255,11 +272,9 @@ final class Controller {
             case "right": (0, -amount)
             default: (-amount, 0)
             }
-        post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left))
-        post(
-            CGEvent(
-                scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: vertical, wheel2: horizontal,
-                wheel3: 0))
+        pointer.show(at: point)
+        defer { pointer.hide() }
+        window.post(try window.wheel(at: point, vertical: vertical, horizontal: horizontal))
         try await settle()
         return "Scrolled."
     }
@@ -267,8 +282,9 @@ final class Controller {
     private func openApp(_ name: String) async throws -> String {
         let url = try Apps.find(name)
         let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = true
-        _ = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+        configuration.activates = false
+        let app = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+        selectKeyboard(app)
         try await Task.sleep(for: .milliseconds(1500))
         return "Opened \(url.deletingPathExtension().lastPathComponent)."
     }
@@ -278,12 +294,20 @@ final class Controller {
             throw HelperError("Groot opens only http and https addresses.")
         }
         let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = true
+        configuration.activates = false
+        let browser: URL
         if let appName, !appName.trimmingCharacters(in: .whitespaces).isEmpty {
-            _ = try await NSWorkspace.shared.open([url], withApplicationAt: try Apps.find(appName), configuration: configuration)
-        } else if !NSWorkspace.shared.open(url) {
+            browser = try Apps.find(appName)
+        } else if let handler = NSWorkspace.shared.urlForApplication(toOpen: url) {
+            browser = handler
+        } else {
             throw HelperError("No browser would open that address.")
         }
+        if case .refuse(let reason) = ControlRules.app(Bundle(url: browser)?.bundleIdentifier ?? "") {
+            throw HelperError(reason)
+        }
+        let app = try await NSWorkspace.shared.open([url], withApplicationAt: browser, configuration: configuration)
+        selectKeyboard(app)
         try await Task.sleep(for: .milliseconds(2000))
         return "Opened the address."
     }
@@ -309,13 +333,23 @@ final class Controller {
         let config = SCStreamConfiguration()
         config.width = Int(pixels.width * shrink)
         config.height = Int(pixels.height * shrink)
-        config.showsCursor = true
+        config.showsCursor = false
+        let windows = ControlWindow.visible()
+        if keyboardWindow == nil, let app = keyboardApp, !app.isTerminated,
+            ControlRules.app(app.bundleIdentifier ?? "") == .allow
+        {
+            keyboardWindow = AX.element(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedWindowAttribute)
+        }
+        let focus = focusedElement()
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         guard
             let jpeg = NSBitmapImageRep(cgImage: image).representation(
                 using: .jpeg, properties: [.compressionFactor: 0.7])
         else { throw HelperError("Groot couldn't encode the screenshot.") }
+        try checkActive()
+        keyboardFocus = focus
         geometry = Geometry(
+            windows: windows,
             width: image.width, height: image.height,
             pointsPerPixel: Double(display.width) / Double(image.width),
             origin: CGDisplayBounds(display.displayID).origin)
@@ -330,12 +364,10 @@ final class Controller {
     /// Says and shows what Groot is about to do, and waits for Do it or Stop,
     /// clicked or said (Confirm.swift).
     private func ask(_ what: String) async -> Bool {
-        let previous = NSWorkspace.shared.frontmostApplication
         let confirmation = Confirmation(what, panel: panel)
         self.confirmation = confirmation
         let approved = await confirmation.ask(voice: voice)
         self.confirmation = nil
-        previous?.activate()
         try? await Task.sleep(for: .milliseconds(300))
         return approved
     }
@@ -352,11 +384,57 @@ final class Controller {
 
     // MARK: Plumbing
 
-    private func frontApp() throws -> NSRunningApplication {
-        guard let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid() else {
-            throw HelperError("Groot's own window is in front. Click the app first.")
+    /// Keep keys with the app the task started in, opened or clicked, even
+    /// when the user is working in a different foreground app.
+    private func selectKeyboard(for target: Target) {
+        // A background click may be ignored. Never send subsequent keys to
+        // a different window in that app if this one can't be identified.
+        selectKeyboard(target.axWindow == nil ? nil : target.app, window: target.axWindow)
+    }
+
+    private func selectKeyboard(_ app: NSRunningApplication?, window: AXUIElement? = nil) {
+        keyboardApp = app
+        keyboardWindow = window
+        keyboardFocus = nil
+    }
+
+    private func focusedElement() -> AXUIElement? {
+        guard let app = keyboardApp, !app.isTerminated, app.processIdentifier != getpid(),
+            ControlRules.app(app.bundleIdentifier ?? "") == .allow, let keyboardWindow
+        else { return nil }
+        let application = AXUIElementCreateApplication(app.processIdentifier)
+        guard let window = AX.element(application, kAXFocusedWindowAttribute), CFEqual(window, keyboardWindow)
+        else { return nil }
+        return AX.element(application, kAXFocusedUIElementAttribute)
+    }
+
+    private func keyboardTarget() throws -> NSRunningApplication {
+        guard let app = keyboardApp, let focus = keyboardFocus, let current = focusedElement(),
+            CFEqual(focus, current), let role = AX.string(current, kAXRoleAttribute)
+        else { throw HelperError("Groot couldn't verify the keyboard target. Stop and tell the user.") }
+        let decision = ControlRules.type(
+            role: role, subrole: AX.string(current, kAXSubroleAttribute), bundleID: app.bundleIdentifier ?? "")
+        if case .refuse(let reason) = decision { throw HelperError(reason) }
+        return app
+    }
+
+    private func target(at point: CGPoint) throws -> Target {
+        guard let geometry,
+            let window = ControlWindow.target(at: point, captured: geometry.windows, current: ControlWindow.visible()),
+            window.pid != getpid(), let app = NSRunningApplication(processIdentifier: window.pid),
+            let bundleID = app.bundleIdentifier
+        else { throw HelperError("Groot couldn't verify the same visible window at that point.") }
+        if case .refuse(let reason) = ControlRules.app(bundleID) { throw HelperError(reason) }
+        return try Target(at: point, window: window, app: app)
+    }
+
+    private func verified(_ original: Target, at point: CGPoint) throws -> Target {
+        try checkActive()
+        let latest = try target(at: point)
+        guard original.window == latest.window, original.label == latest.label else {
+            throw HelperError("The target changed before Groot could act.")
         }
-        return front
+        return latest
     }
 
     private func point(_ command: JSON) throws -> CGPoint {
@@ -368,13 +446,6 @@ final class Controller {
             throw HelperError("Take a screenshot first: coordinates are pixels in the latest screenshot.")
         }
         return try geometry.point(x: x, y: y)
-    }
-
-    /// Posts input as if from the keyboard or mouse. Keys are noted, so the
-    /// hotkeys they might match aren't taken for the user's.
-    private func post(_ event: CGEvent?, key: Bool = false) {
-        event?.post(tap: .cghidEventTap)
-        if key { lastKeyPosted = Date() }
     }
 
     private func settle() async throws {
@@ -394,6 +465,7 @@ final class Controller {
 
 /// Screenshot pixels to screen points, for the display the screenshot showed.
 private struct Geometry {
+    let windows: [ControlWindow]
     let width: Int
     let height: Int
     let pointsPerPixel: Double
@@ -410,52 +482,56 @@ private struct Geometry {
 /// What is under a point: the app that owns the topmost window there, and the
 /// label of the button (or link, or menu item) a click would press.
 private struct Target {
-    let pid: pid_t
-    let bundleID: String
-    let app: String
+    let window: ControlWindow
+    let app: NSRunningApplication
     let label: String?
+    let axWindow: AXUIElement?
+    let button: AXUIElement?
 
-    var spot: Spot { Spot(label: label, app: app, bundleID: bundleID) }
+    var spot: Spot {
+        Spot(label: label, app: app.localizedName ?? "that app", bundleID: app.bundleIdentifier ?? "")
+    }
 
     private static let pressable: Set<String> = [
         "AXButton", "AXLink", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXCheckBox", "AXRadioButton",
     ]
 
-    @MainActor static func at(_ point: CGPoint) -> Target {
-        let pid = windowOwner(at: point) ?? 0
-        let app = NSRunningApplication(processIdentifier: pid)
-        return Target(
-            pid: pid, bundleID: app?.bundleIdentifier ?? "", app: app?.localizedName ?? "that app",
-            label: label(at: point))
-    }
-
-    /// The owner of the topmost normal window containing `point`: the list is front to back.
-    private static func windowOwner(at point: CGPoint) -> pid_t? {
-        let windows =
-            CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-            as? [[String: Any]] ?? []
-        for window in windows where (window[kCGWindowLayer as String] as? Int) == 0 {
-            guard let bounds = window[kCGWindowBounds as String] as? NSDictionary,
-                let rect = CGRect(dictionaryRepresentation: bounds), rect.contains(point)
-            else { continue }
-            return window[kCGWindowOwnerPID as String] as? pid_t
-        }
-        return nil
-    }
-
-    private static func label(at point: CGPoint) -> String? {
+    init(at point: CGPoint, window: ControlWindow, app: NSRunningApplication) throws {
+        self.window = window
+        self.app = app
         var found: AXUIElement?
         guard
             AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &found)
                 == .success, var element = found
-        else { return nil }
-        let own = text(of: element)
+        else {
+            axWindow = nil
+            label = nil
+            button = nil
+            return
+        }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(element, &pid) == .success, pid == window.pid else {
+            throw HelperError("Another app is covering that point.")
+        }
+        axWindow = AX.element(element, kAXWindowAttribute)
+        if AX.string(element, kAXRoleAttribute) == "AXSecureTextField"
+            || AX.string(element, kAXSubroleAttribute) == kAXSecureTextFieldSubrole
+        {
+            throw HelperError("Groot doesn't control password fields.")
+        }
+        let own = Self.text(of: element)
         for _ in 0..<4 {
-            if pressable.contains(AX.string(element, kAXRoleAttribute) ?? "") { return text(of: element) ?? own }
+            let role = AX.string(element, kAXRoleAttribute) ?? ""
+            if Self.pressable.contains(role) {
+                label = Self.text(of: element) ?? own
+                button = role == kAXButtonRole || role == "AXLink" ? element : nil
+                return
+            }
             guard let parent = AX.element(element, kAXParentAttribute) else { break }
             element = parent
         }
-        return own
+        label = own
+        button = nil
     }
 
     private static func text(of element: AXUIElement) -> String? {

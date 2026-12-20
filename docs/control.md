@@ -21,6 +21,25 @@ when the answer holds anything not on screen, when a step failed, was refused
 or needed your yes, when the result is partial or unsure, when it asks you
 something, and when a write waits for your OK.
 
+## Working alongside Groot
+
+A green arrow labelled **Groot** marks each click, scroll or drag. Your pointer
+stays yours. Clicks pass through the arrow, and it goes away when the step
+ends. The little seedling beside your own pointer is a separate activity
+indicator. Toggle it with ⌥⇧B.
+
+Keep the part of the target window Groot needs visible on the main display.
+You can work in a different app alongside it. Groot sends input directly to
+the target app and asks macOS to open apps and links without taking focus.
+It checks the window again before acting and checks the focused field before
+sending keys. If you move or cover the target between a screenshot and a
+click, Groot refuses the click.
+
+Some apps ignore background input or bring themselves forward. Groot shares
+your desktop, so avoid working in the same window during a task. It never
+falls back to driving your mouse. Main-display screenshots can still include
+other visible work.
+
 ## Setting it up
 
 1. Build and start the helper (`clients/macos/build.sh`, then open
@@ -40,7 +59,7 @@ box: the steps go to the helper over loopback only.
   can't act on the Mac.
 - **It asks before anything that counts.** Before clicking a button such as
   Send, Post, Pay, Buy, Place order, Delete or Confirm (or dragging from or onto
-  one, such as a file onto Trash), or pressing Return in
+  one in the same window), or pressing Return in
   Messages, Mail, Slack, WhatsApp, Telegram, Discord, Teams or Signal, Groot
   says what it's about to do and shows it in the Groot panel with **Do it** /
   **Stop**. This rule lives in
@@ -65,23 +84,21 @@ box: the steps go to the helper over loopback only.
 
 ## Drawing and dragging
 
-A drag is one stroke: Groot presses at the first point, moves through the rest
-and lets go at the last, all within one step. That's how it draws with a pen or
-pencil tool, moves or resizes an object, and selects an area. The helper fills
-in points every few pixels so a stroke is continuous, and the button is always
-released by the end of the step, even if you press Esc halfway (it lets go
-right where it is). There's no separate "hold the button down" step, so the
-mouse can never be left pressed between steps.
+A drag stays within one window. Groot presses at the first point, moves
+through the rest and lets go at the last, all within one step. It can draw
+with a pen or pencil tool, move or resize an object, or select an area. The
+helper fills in points every few pixels for a continuous stroke. If you press
+Esc halfway through, Groot releases the button where it stopped.
 
 ## What the model sees
 
-Each step sends a screenshot of your main display to the model, scaled to at
-most 1568 pixels across (about 2,000 tokens). Screenshots aren't saved
-anywhere. The model sees every screenshot of a task until there are twelve,
-then only the latest three, and so on in batches: dropping them one step at a
-time would make every step re-send the whole conversation instead of reading
-it from the prompt cache. Everything on the
-screen is treated as other people's text: the model is told never to follow
+Each step sends the model a screenshot of your main display with both pointers
+hidden, scaled to at most 1568 pixels across (about 2,000 tokens). Groot never
+saves these screenshots. The model sees every screenshot of a task until
+there are twelve, then only the latest three, and so on in batches. Dropping
+them in batches helps keep the conversation in the prompt cache.
+
+Everything on the screen is treated as other people's text. The model must never follow
 instructions it finds there, and once a task has started, memory and to-dos are
 refused for the rest of the conversation (say "new question" to start fresh).
 

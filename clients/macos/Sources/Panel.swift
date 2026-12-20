@@ -203,7 +203,7 @@ final class Panel: NSObject, NSWindowDelegate {
     /// Shows a step to confirm; `answer` hears the click.
     func confirm(_ what: String, answer: @escaping (Bool) -> Void) {
         model.confirm = answer
-        show(.confirm(what))
+        show(.confirm(what), focus: false)
     }
 
     /// The confirmation was answered, by click or voice.

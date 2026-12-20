@@ -115,7 +115,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The endpoint Groot's steps on this Mac arrive at, and Esc's part in them.
     private func startControl(_ linkPath: URL) {
         let control = control
-        control.escapeHotkey = { [weak self] on in self?.hotkeys?.setEscape(on) }
         controlServer = ControlServer(linkPath: linkPath) { command in await control.handle(command) }
         if controlServer == nil { problem("Groot can't act on this Mac: its control endpoint didn't start.") }
     }
@@ -147,8 +146,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Hotkeys
 
     private func pressed(_ key: Hotkeys.Key) {
-        // Keys Groot itself just pressed during a task are not the user's hotkeys.
-        guard Date().timeIntervalSince(control.lastKeyPosted) > 0.3 else { return }
         switch key {
         // While a confirmation is on screen Groot is already listening for its
         // answer: holding the talk keys must not stop the task instead.
@@ -317,7 +314,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             panel.model.draft = ""
             let note = filled.map { $0 == "Filled." ? "Typed into the field you were in." : $0 }
             let answer = Answer(question: question, text: reply.answer, note: note, waiting: reply.proposals)
-            panel.show(.answer(answer), focus: filled == nil)
+            panel.show(.answer(answer), focus: filled == nil && !control.didControl)
         } else {
             problem("Groot couldn't answer. \(output.error)")
         }
@@ -588,7 +585,8 @@ enum Main {
             let fill = FillRules.selfTest()
             let control = ControlRules.selfTest()
             let confirm = SpokenAnswer.selfTest()
-            exit(fill && control && confirm ? 0 : 1)
+            let input = ControlInputTests.run()
+            exit(fill && control && confirm && input ? 0 : 1)
         }
         if arguments.count >= 3, arguments[1] == "--listen" {
             Task {
