@@ -15,6 +15,7 @@ from groot.voice.stt.apple import AppleTranscriber
 from groot.voice.stt.vosk import VoskTranscriber
 from groot.voice.stt.whisper import WhisperTranscriber
 from groot.voice.tts.espeak import EspeakSynthesizer
+from groot.voice.tts.kokoro import KokoroSynthesizer
 from groot.voice.tts.piper import PiperSynthesizer
 from groot.voice.tts.say import SaySynthesizer
 from groot.voice.wake.phrase import PhraseWake
@@ -27,6 +28,7 @@ TRANSCRIBERS: dict[str, type[Transcriber]] = {
 }
 SYNTHESIZERS: dict[str, type[Synthesizer]] = {
     SaySynthesizer.name: SaySynthesizer,
+    KokoroSynthesizer.name: KokoroSynthesizer,
     PiperSynthesizer.name: PiperSynthesizer,
     EspeakSynthesizer.name: EspeakSynthesizer,
 }

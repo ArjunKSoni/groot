@@ -14,5 +14,5 @@ def speakable(text: str) -> str:
     text = _BULLET.sub("", text)
     text = _MARKUP.sub("", text)
     text = _SPACES.sub(" ", text)
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    return ". ".join(line.rstrip(".:;") for line in lines) + ("." if lines else "")
+    lines = [line.strip().rstrip(".:;") for line in text.splitlines() if line.strip()]
+    return " ".join(line if line.endswith(("!", "?")) else f"{line}." for line in lines if line)

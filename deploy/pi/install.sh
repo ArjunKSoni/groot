@@ -13,7 +13,7 @@ if ! command -v uv >/dev/null; then
     "$HOME/.local/share/groot-uv/bin/python" -m pip install uv
     export PATH="$HOME/.local/share/groot-uv/bin:$PATH"
 fi
-uv sync --locked --no-dev --extra voice --extra vosk --extra whisper --extra piper
+uv sync --locked --no-dev --extra voice --extra vosk --extra whisper --extra piper --extra kokoro
 if [[ ! -e .env ]]; then
     cp .env.example .env
     zone=$(timedatectl show --property=Timezone --value)

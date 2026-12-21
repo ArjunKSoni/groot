@@ -16,6 +16,7 @@ from groot.voice.tts.say import parse_voices
         ),
         ("See [link removed] for `details`.", "See for details."),
         ("", ""),
+        ("Done!\nShall I remind you?", "Done! Shall I remind you?"),
     ],
 )
 def test_answers_are_read_without_markup(answer: str, spoken: str) -> None:

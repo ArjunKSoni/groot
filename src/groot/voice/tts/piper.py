@@ -1,6 +1,6 @@
 """Piper: natural neural voices that run well on a Raspberry Pi, all on the device.
 
-Voices are downloaded by `groot voice-setup` into the models directory.
+Voices are downloaded into the models directory when voice starts (voice/models.py).
 """
 
 import threading
@@ -41,7 +41,9 @@ class PiperSynthesizer(Synthesizer):
         path = piper_voice_path(self.settings)
         if not path.is_file() or not path.with_suffix(".onnx.json").is_file():
             name = piper_voice(self.settings)
-            raise VoiceError(f"the Piper voice {name} is not downloaded: run `groot voice-setup`")
+            raise VoiceError(
+                f"the Piper voice {name} is not downloaded: restart voice to download it"
+            )
         return _load(path)
 
     def prepare(self) -> None:

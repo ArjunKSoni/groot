@@ -81,6 +81,9 @@ private final class Preferences: ObservableObject {
     @Published var busy = false
     @Published var message = ""
     @Published var failed = false
+    /// A speech model downloading after a voice change: how much is done (0–1),
+    /// or nil when nothing is downloading or its size is not known yet.
+    @Published var progress: Double?
     @Published var revision = 0
     /// Suggestions that take asking (the models a provider lists, this Mac's
     /// voices and devices), by setting; they arrive after the catalog.
@@ -125,6 +128,7 @@ private final class Preferences: ObservableObject {
     func save(_ entry: Setting, _ value: String?) async -> Bool {
         busy = true
         failed = false
+        progress = nil
         message = "Saving \(entry.title)…"
         defer { busy = false }
         let output = await Groot.run(
@@ -134,8 +138,8 @@ private final class Preferences: ObservableObject {
             message = output.error
             return false
         }
-        await apply(entry.scope, entry.name)
         message = "\(entry.title) saved."
+        await apply(entry.scope, entry.name)
         await reload()
         return true
     }
@@ -415,10 +419,13 @@ private struct StatusBar: View {
     let failed: Bool
     let message: String
     var idle = "Changes restart the affected local services."
+    var progress: Double?
 
     var body: some View {
         HStack(spacing: 8) {
-            if busy {
+            if let progress {
+                ProgressView(value: progress).progressViewStyle(.linear).frame(width: 120)
+            } else if busy {
                 ProgressView().controlSize(.small)
             } else if failed {
                 Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Palette.problem)
@@ -530,7 +537,8 @@ private struct SettingsView: View {
                 busy: memory.busy, failed: memory.failed, message: memory.message,
                 idle: "What you add here applies from the next question.")
         } else {
-            StatusBar(busy: preferences.busy, failed: preferences.failed, message: preferences.message)
+            StatusBar(busy: preferences.busy, failed: preferences.failed, message: preferences.message,
+                      progress: preferences.progress)
         }
     }
 }
@@ -556,6 +564,13 @@ final class SettingsWindow {
         window.setContentSize(NSSize(width: 860, height: 620))
         window.isReleasedWhenClosed = false
         window.center()
+    }
+
+    /// A speech model downloading after a voice change, shown in the status bar.
+    func voiceSetup(_ setup: VoiceSetup) {
+        preferences.failed = setup.failed
+        preferences.message = setup.message
+        preferences.progress = setup.ready || setup.failed ? nil : setup.percent.map { Double($0) / 100 }
     }
 
     func show() {

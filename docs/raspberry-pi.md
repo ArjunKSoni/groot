@@ -68,8 +68,8 @@ The defaults are Vosk for wake detection, faster-whisper for transcription,
 Piper for answers and synthesized chimes. If a model doesn't know a complete
 wake phrase, add a phrase it recognizes in `voice_wake_phrases` or use
 `voice_wake=phrase`. For a smaller model, set `voice_whisper_model` to
-`tiny`. Run `.venv/bin/groot voice-setup` after changing model choices and
-restart the voice unit. See [voice settings](voice.md#settings-and-engines).
+`tiny`. After changing a model choice, restart the voice unit: it downloads
+the new model first and logs its progress in its journal. See [voice settings](voice.md#settings-and-engines).
 
 ## Manage the services
 

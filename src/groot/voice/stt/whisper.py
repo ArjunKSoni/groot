@@ -6,12 +6,13 @@ detection (bundled with faster-whisper) tells the runtime words are coming.
 
 from functools import cache
 from importlib.util import find_spec
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from groot.errors import VoiceError
 from groot.voice.audio import FRAME_SAMPLES, SAMPLE_RATE
 from groot.voice.base import Transcriber, TranscriptStream, language
-from groot.voice.models import whisper_dir
+from groot.voice.models import whisper_dir, whisper_model_path
 
 if TYPE_CHECKING:
     import numpy as np
@@ -23,16 +24,22 @@ VAD_WINDOW = SAMPLE_RATE // 2
 
 
 @cache
-def _load(name: str, root: str) -> "WhisperModel":
+def _load(name: str, root: str, folder: str) -> "WhisperModel":
+    """From the model's own folder, or the Hugging Face cache older setups used."""
     from faster_whisper import WhisperModel
 
+    found = (Path(folder) / "model.bin").is_file()
     try:
         return WhisperModel(
-            name, device="cpu", compute_type="int8", download_root=root, local_files_only=True
+            folder if found else name,
+            device="cpu",
+            compute_type="int8",
+            download_root=root,
+            local_files_only=True,
         )
     except (OSError, ValueError, RuntimeError) as exc:
         raise VoiceError(
-            f"the Whisper model {name} is not downloaded: run `groot voice-setup`"
+            f"the Whisper model {name} is not downloaded: restart voice to download it"
         ) from exc
 
 
@@ -42,7 +49,11 @@ class WhisperTranscriber(Transcriber):
     def _model(self) -> "WhisperModel":
         if find_spec("faster_whisper") is None:
             raise VoiceError("whisper needs `uv sync --extra voice --extra whisper`")
-        return _load(self.settings.voice_whisper_model, str(whisper_dir(self.settings)))
+        return _load(
+            self.settings.voice_whisper_model,
+            str(whisper_dir(self.settings)),
+            str(whisper_model_path(self.settings)),
+        )
 
     def prepare(self) -> None:
         self._model()
