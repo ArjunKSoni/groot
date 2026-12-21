@@ -121,6 +121,7 @@ final class Controller {
         case "drag":
             return try await drag(command)
         case "type":
+            if let field = Self.optionalString(command, "field") { try await focus(field: field) }
             return try await type(try Self.string(command, "text"))
         case "key":
             let modifiers = Set((command["modifiers"] as? [String]) ?? [])
@@ -142,9 +143,10 @@ final class Controller {
 
     private func click(_ command: JSON) async throws -> String {
         let pixel = try Self.pixel(command)
-        let original = try await target(at: pixel)
+        let name = Self.optionalString(command, "element")
+        let original = try await aim(at: pixel, named: name)
         try await check(ControlRules.click(original.spot))
-        let target = try await verified(original, at: pixel)
+        let target = try await verified(original, at: pixel, named: name)
         let right = command["button"] as? String == "right"
         let clicks = min(3, max(1, Int(try Self.number(command, "clicks"))))
         let window = target.window, point = target.point
@@ -162,13 +164,38 @@ final class Controller {
             }
             guard result == .actionUnsupported else { throw HelperError("Groot couldn't verify the click.") }
         }
+        try Self.post(clicks: clicks, down, up, at: point, in: window)
+        return try await settled(watch, clicks == 2 ? "Double-clicked." : "Clicked.")
+    }
+
+    private static func post(
+        clicks: Int, _ down: NSEvent.EventType, _ up: NSEvent.EventType, at point: CGPoint, in window: ControlWindow
+    ) throws {
         for count in 1...clicks {
             let press = try window.mouse(down, at: point, clicks: count)
             let release = try window.mouse(up, at: point, clicks: count)
             window.post(press)
             window.post(release)
         }
-        return try await settled(watch, clicks == 2 ? "Double-clicked." : "Clicked.")
+    }
+
+    /// Clicks into the task app's field named `name`, so typing lands there.
+    private func focus(field name: String) async throws {
+        guard let app = targetApp, !app.isTerminated else {
+            throw HelperError("There is no app to type in. Click into it, then ask again.")
+        }
+        try await bringForward()
+        guard let window = ControlWindow.visible().first(where: { $0.pid == app.processIdentifier && $0.layer == 0 })
+        else { throw HelperError("\(app.localizedName ?? "That app") has no window to type in.") }
+        let found = try await Elements.named(
+            name, roles: Elements.fields, in: window, near: CGPoint(x: window.frame.midX, y: window.frame.midY))
+        let target = try Target(at: found.center, window: window, app: app)
+        try await check(ControlRules.click(target.spot))
+        try checkActive()
+        pointer.show(at: found.center)
+        defer { pointer.hide() }
+        try Self.post(clicks: 1, .leftMouseDown, .leftMouseUp, at: found.center, in: window)
+        try await Task.sleep(for: .milliseconds(150))
     }
 
     private func drag(_ command: JSON) async throws -> String {
@@ -605,10 +632,25 @@ final class Controller {
         return (window, CGPoint(x: window.frame.midX, y: window.frame.midY))
     }
 
-    private func verified(_ original: Target, at pixel: (x: Int, y: Int)) async throws -> Target {
+    /// The spot at `pixel` or, given a name, the control so named nearest it
+    /// in the same window (ControlElements.swift).
+    private func aim(at pixel: (x: Int, y: Int), named name: String?) async throws -> Target {
+        let spot = try await target(at: pixel)
+        guard let name else { return spot }
+        let found = try await Elements.named(name, roles: Elements.clickable, in: spot.window, near: spot.point)
+        return try Target(at: found.center, window: spot.window, app: spot.app)
+    }
+
+    private func verified(_ original: Target, at pixel: (x: Int, y: Int), named name: String? = nil)
+        async throws -> Target
+    {
         try checkActive()
-        let latest = try await target(at: pixel)
-        guard original.window.id == latest.window.id, original.label == latest.label else {
+        let latest = try await aim(at: pixel, named: name)
+        // By name, the same control must still be where it was: not another one
+        // with that name that moved closer.
+        guard original.window.id == latest.window.id, original.label == latest.label,
+            name == nil || hypot(original.point.x - latest.point.x, original.point.y - latest.point.y) < 2
+        else {
             throw HelperError("The target changed before Groot could act.")
         }
         return latest
@@ -620,6 +662,13 @@ final class Controller {
 
     private static func string(_ command: JSON, _ key: String) throws -> String {
         guard let value = command[key] as? String, !value.isEmpty else { throw HelperError("“\(key)” is missing.") }
+        return value
+    }
+
+    private static func optionalString(_ command: JSON, _ key: String) -> String? {
+        guard let value = command[key] as? String, !value.trimmingCharacters(in: .whitespaces).isEmpty else {
+            return nil
+        }
         return value
     }
 

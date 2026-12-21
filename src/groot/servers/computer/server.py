@@ -51,6 +51,8 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 type Step = list[TextContent | ImageContent]
 Coordinate = Annotated[int, Field(ge=0, le=20_000)]
 DisplayNumber = Annotated[int, Field(ge=1, le=16)]
+# A control's visible label, as the model reads it in the screenshot.
+Name = Annotated[str, Field(min_length=1, max_length=200)]
 Point = Annotated[list[Coordinate], Field(min_length=2, max_length=2)]
 Modifier = Literal["command", "shift", "option", "control"]
 
@@ -83,19 +85,39 @@ def build_server(helper: Helper) -> MCPServer:
         y: Coordinate,
         button: Literal["left", "right"] = "left",
         clicks: Annotated[int, Field(ge=1, le=3)] = 1,
+        element: Name | None = None,
     ) -> Step:
         """Click at (x, y), in pixels of the latest screenshot. `clicks` 2 double-clicks.
+        For a labelled button, link, tab or field, also give its visible label as
+        `element` (such as "Reply"): the click lands exactly on the control so named
+        nearest (x, y). Leave it out for an unlabelled icon or a spot in a picture.
 
         A click on a button such as Send, Buy, Pay, Delete or Post first asks the
         user; if they say no, the click does not happen.
         """
-        return await step({"action": "click", "x": x, "y": y, "button": button, "clicks": clicks})
+        command: dict[str, Any] = {
+            "action": "click",
+            "x": x,
+            "y": y,
+            "button": button,
+            "clicks": clicks,
+        }
+        if element is not None:
+            command["element"] = clean_typed(element)
+        return await step(command)
 
     @server.tool()
-    async def type_text(text: Annotated[str, Field(min_length=1, max_length=TYPE_LIMIT)]) -> Step:
-        """Type `text` in the target app as one line. Click the field first. It never
-        presses Return: use press_key for that."""
-        return await step({"action": "type", "text": clean_typed(text)})
+    async def type_text(
+        text: Annotated[str, Field(min_length=1, max_length=TYPE_LIMIT)],
+        field: Name | None = None,
+    ) -> Step:
+        """Type `text` in the target app as one line. Click the field first, or name it
+        in `field` (its label or placeholder, such as "To" or "Search") and Groot
+        clicks into it. It never presses Return: use press_key for that."""
+        command: dict[str, Any] = {"action": "type", "text": clean_typed(text)}
+        if field is not None:
+            command["field"] = clean_typed(field)
+        return await step(command)
 
     @server.tool()
     async def press_key(

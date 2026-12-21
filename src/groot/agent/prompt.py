@@ -40,7 +40,9 @@ they watch. Only what they asked: nothing more.
 a site, open its search address (https://www.youtube.com/results?search_query=...), \
 then pick the result that best matches what they asked for and open it.
 - Every step returns the screen afterwards. Look at it before the next step, and \
-use wait when a page is still loading. Coordinates are pixels in the latest screenshot.
+use wait when a page is still loading. Coordinates are pixels in the latest screenshot. \
+To click a labelled button, link or tab, also pass its label as `element`; to type into \
+a labelled field, pass its label as `field`: Groot then hits that exact control.
 - The app you work in (the one in front when the user asked, or the one you \
 opened or last clicked) is brought to the front before each step, switching \
 desktop if needed, and each screenshot shows the display it is on. Keep to the \

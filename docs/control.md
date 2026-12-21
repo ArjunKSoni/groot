@@ -74,6 +74,24 @@ anywhere. A video playing on that display keeps the screen moving, so steps
 there wait the full time. Without Screen Recording, a step waits a fixed 0.6 s
 (2 s to open something).
 
+## Clicking by name
+
+The model clicks in screenshot pixels, and a guess a few pixels off can miss a
+small button. So for a labelled button, link, tab or field it also names it
+(`click` with `element`, such as "Reply"; `type_text` with `field`, such as
+"To" or "Search"). The helper looks for a control with that name in the window
+the model aimed at, through Accessibility, and clicks its exact middle: the
+nearest one to the point the model gave, an exact name before one that only
+contains it, a control before plain text. It never picks a password field or a
+control something covers, and the click still goes through the same checks,
+including asking you before a Send/Buy/Delete-style button. If no control has
+that name, the step fails and the model clicks by position instead. To find
+names inside web pages, Groot asks Chrome and Electron apps to expose their
+page structure to Accessibility the first time.
+
+The model sees no list of the window's controls: it names what it reads in the
+screenshot, so this costs no extra tokens.
+
 Groot remembers which window each spot in a screenshot belongs to. If you move
 that window before the click, the click follows it. If the window closed,
 changed size or is covered, Groot refuses the click and takes a new look. It

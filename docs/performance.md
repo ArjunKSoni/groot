@@ -38,7 +38,7 @@ What would help:
 | *server: tool* | Each tool call, such as `rules: list_events` or `computer: click`. A Mac step includes the helper's wait for the screen to answer (see [Waiting for the screen](control.md#waiting-for-the-screen)) and its screenshot. |
 | Groot itself | Service time no stage accounts for: reading `profile.md`, building the prompt, the hub. |
 | voice: silence that ends a question | The pause voice waits for after you stop speaking (`voice_pause_seconds`). Zero for hold-to-talk, where letting go ends the question. |
-| voice: speech to text | Turning what you said into text once you finished. |
+| voice: speech to text | Turning what you said into text once you finished. With [early recognition](voice.md#early-recognition) most of it happens during the pause, so this is often near zero. |
 | voice: Mac helper taking the question | The helper getting ready to fill or act before the question is sent. |
 
 The voice stages come before the service's own time, so a question's total is

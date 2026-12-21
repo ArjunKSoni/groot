@@ -168,6 +168,41 @@ def test_the_helpers_display_fields_are_read() -> None:
     assert (reply.screen.display, reply.screen.displays, reply.screen.display_name) == (3, 3, "LG")
 
 
+async def test_a_click_can_name_the_control_it_means() -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    await call(helper, "click", {"x": 840, "y": 112, "element": "  Reply "})
+
+    # Assert
+    assert helper.commands == [
+        {"action": "click", "x": 840, "y": 112, "button": "left", "clicks": 1, "element": "Reply"}
+    ]
+
+
+async def test_typing_can_name_the_field_to_type_into() -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    await call(helper, "type_text", {"text": "ariel@example.com", "field": "To"})
+
+    # Assert
+    assert helper.commands == [{"action": "type", "text": "ariel@example.com", "field": "To"}]
+
+
+async def test_without_a_field_typing_goes_where_the_focus_is() -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    await call(helper, "type_text", {"text": "hello"})
+
+    # Assert
+    assert helper.commands == [{"action": "type", "text": "hello"}]
+
+
 async def test_typed_text_is_one_clean_line() -> None:
     # Arrange
     helper = FakeHelper()

@@ -24,6 +24,12 @@ VOICE_OVER_QUIET = 3.0
 QUIETEST_VOICE = 0.04
 
 
+def voiced(level: float, quietest: float) -> bool:
+    """Whether a frame this loud sounds like a voice in a room whose quietest
+    frame so far was `quietest`."""
+    return level >= max(QUIETEST_VOICE, quietest * VOICE_OVER_QUIET)
+
+
 @dataclass
 class Endpointer:
     pause: float
@@ -43,8 +49,7 @@ class Endpointer:
     def sounded(self, at: float, level: float) -> None:
         """The frame at `at` had this loudness; a voice keeps a started turn going."""
         self._quiet = min(self._quiet, level)
-        voiced = level >= max(QUIETEST_VOICE, self._quiet * VOICE_OVER_QUIET)
-        if voiced and self._first is not None:
+        if voiced(level, self._quiet) and self._first is not None:
             self._voice = at
 
     @property

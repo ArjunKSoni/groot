@@ -295,6 +295,15 @@ class Settings(BaseSettings):
         ge=0.5,
         le=5,
     )
+    voice_early_transcription: bool = setting(
+        True,
+        group="Voice",
+        section="Listening",
+        help="Start recognizing during the pause at the end of a question, so the "
+        "answer comes sooner. For recognizers that run on this Mac and hear the "
+        "whole question at once (Whisper, MLX).",
+        scope="client",
+    )
     voice_arm_at_start: bool = setting(
         False,
         group="Voice",
