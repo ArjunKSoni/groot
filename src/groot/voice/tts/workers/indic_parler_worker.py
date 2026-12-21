@@ -19,19 +19,20 @@ os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
-_OUT_LOCK = threading.Lock()
-_STOP = threading.Event()
-_COMMANDS: queue.Queue[dict[str, Any] | None] = queue.Queue()
+_OUTPUT = sys.stdout
+_cancelled_through = 0
+_COMMANDS: queue.Queue[dict[str, Any]] = queue.Queue()
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 
 def _emit(payload: dict[str, Any]) -> None:
-    with _OUT_LOCK:
-        sys.stdout.write(json.dumps(payload) + "\n")
-        sys.stdout.flush()
+    _OUTPUT.write(json.dumps(payload) + "\n")
+    _OUTPUT.flush()
 
 
 def _reader() -> None:
+    global _cancelled_through
+
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -44,13 +45,11 @@ def _reader() -> None:
             continue
         op = command.get("op")
         if op == "stop":
-            _STOP.set()
+            _cancelled_through = max(_cancelled_through, int(command["id"]))
             continue
         if op == "quit":
-            _STOP.set()
             os._exit(0)
         _COMMANDS.put(command)
-    _STOP.set()
     os._exit(0)
 
 
@@ -91,7 +90,7 @@ def _speak(
     description_tokenizer: Any,
     device: str,
     rate: int,
-    request_id: Any,
+    request_id: int,
     text: str,
     voice: str,
 ) -> None:
@@ -101,18 +100,17 @@ def _speak(
     stopping_criteria_list: Any = transformers.StoppingCriteriaList
 
     def should_stop(self: Any, input_ids: Any, scores: Any, **kwargs: Any) -> bool:
-        return _STOP.is_set()
+        return request_id <= _cancelled_through
 
     stop_signal = type("StopSignal", (stopping_criteria_cls,), {"__call__": should_stop})()
 
-    _STOP.clear()
     description = _description_for(voice)
     desc_inputs = description_tokenizer(description, return_tensors="pt").to(device)
     parts = [part.strip() for part in _SENTENCE_END.split(text) if part.strip()] or [text]
     criteria = stopping_criteria_list([stop_signal])
 
     for part in parts:
-        if _STOP.is_set():
+        if request_id <= _cancelled_through:
             break
         prompt_inputs = prompt_tokenizer(part, return_tensors="pt").to(device)
         with torch.no_grad():
@@ -123,7 +121,7 @@ def _speak(
                 prompt_attention_mask=prompt_inputs.attention_mask,
                 stopping_criteria=criteria,
             )
-        if _STOP.is_set():
+        if request_id <= _cancelled_through:
             break
         audio = generation.cpu().float().numpy().squeeze()
         if audio.size > 0:
@@ -141,10 +139,12 @@ def _speak(
 
 
 def main() -> None:
+    sys.stdout = sys.stderr
     threading.Thread(target=_reader, daemon=True).start()
     loaded: tuple[Any, Any, Any, str, int] | None = None
 
-    while (cmd := _COMMANDS.get()) is not None:
+    while True:
+        cmd = _COMMANDS.get()
         op = cmd.get("op")
         if op == "load":
             try:
@@ -153,7 +153,9 @@ def main() -> None:
             except Exception as exc:
                 _emit({"event": "error", "message": str(exc)})
         elif op == "speak":
-            req_id = cmd.get("id")
+            req_id = int(cmd["id"])
+            if req_id <= _cancelled_through:
+                continue
             if loaded is None:
                 _emit({"event": "error", "id": req_id, "message": "model not loaded"})
                 continue

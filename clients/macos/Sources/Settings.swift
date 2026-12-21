@@ -111,6 +111,7 @@ private final class Preferences: ObservableObject {
     /// Suggestions that take asking (the models a provider lists, this Mac's
     /// voices and devices), by setting; they arrive after the catalog.
     @Published var asked: [String: [String]] = [:]
+    private var voiceSuggestionsGeneration = 0
     let apply: (String, String) async -> Void
 
     init(apply: @escaping (String, String) async -> Void) { self.apply = apply }
@@ -129,10 +130,14 @@ private final class Preferences: ObservableObject {
     }
 
     func askSuggestions() async {
+        let generation = voiceSuggestionsGeneration
         let output = await Groot.run(["settings", "suggest"])
         guard output.status == 0,
-              let found = try? JSONDecoder().decode([String: [String]].self, from: Data(output.stdout.utf8))
+              var found = try? JSONDecoder().decode([String: [String]].self, from: Data(output.stdout.utf8))
         else { return }
+        if generation != voiceSuggestionsGeneration {
+            found["voice_tts_voice"] = asked["voice_tts_voice"]
+        }
         asked = found
     }
 
@@ -170,6 +175,7 @@ private final class Preferences: ObservableObject {
         // Switching TTS clears the cached voice list and resets any voice name
         // belonging to the previous engine so the new engine starts cleanly.
         if entry.name == "voice_tts" {
+            voiceSuggestionsGeneration += 1
             asked.removeValue(forKey: "voice_tts_voice")
             if let voiceSetting = catalog?.settings.first(where: { $0.name == "voice_tts_voice" }),
                voiceSetting.in_env_file && !voiceSetting.from_environment {
@@ -266,7 +272,7 @@ private struct SettingRow: View {
                             pick: { value in
                                 if value.isEmpty {
                                     draft = ""
-                                    Task { await preferences.save(entry, nil) }
+                                    Task { if await !preferences.save(entry, nil) { draft = entry.initial } }
                                 } else {
                                     choose(value)
                                 }
@@ -670,6 +676,9 @@ final class SettingsWindow {
         preferences.failed = setup.failed
         preferences.message = setup.message
         preferences.progress = setup.ready || setup.failed ? nil : setup.percent.map { Double($0) / 100 }
+        if setup.finished && !preferences.busy {
+            Task { await preferences.reload() }
+        }
     }
 
     func show() {

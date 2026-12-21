@@ -9,6 +9,7 @@ import argparse
 import asyncio
 import json
 import shutil
+import signal
 import sys
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -319,38 +320,32 @@ def cmd_voice(settings: Settings, args: argparse.Namespace) -> None:
     if (args.fill or args.control) and (sys.platform != "darwin" or not args.stdio):
         raise GrootError("voice fill and control require the Mac helper over --stdio")
     emit = stdout_emitter() if args.stdio else log_emitter()
-    # Models the settings name and this machine lacks arrive first, with
-    # progress for the client (the Mac's panel and Settings, the Pi's journal).
-    setup(settings, lambda progress: emit(progress.event()))
-    transcriber = build_transcriber(settings)
     synthesizer = build_synthesizer(settings)
-    engines = Engines(
-        transcriber=transcriber,
-        synthesizer=synthesizer,
-        wake=build_wake(settings, transcriber),
-        microphone=build_microphone(settings),
-        chimes=build_chimes(settings),
-    )
-    try:
-        engines.prepare()
-    except BaseException:
-        synthesizer.close()
-        raise
-    abilities = ClientAbilities(name=args.client, can_fill=args.fill, can_control=args.control)
-    runtime = VoiceRuntime(settings, engines, HttpService(settings), emit, abilities)
-    import signal
 
     def _stop_on_term(_signum: int, _frame: object) -> None:
         raise KeyboardInterrupt
 
     previous_term = signal.signal(signal.SIGTERM, _stop_on_term)
     try:
+        # Report missing model downloads to the Mac helper or the Pi's journal.
+        setup(settings, lambda progress: emit(progress.event()))
+        transcriber = build_transcriber(settings)
+        engines = Engines(
+            transcriber=transcriber,
+            synthesizer=synthesizer,
+            wake=build_wake(settings, transcriber),
+            microphone=build_microphone(settings),
+            chimes=build_chimes(settings),
+        )
+        engines.prepare()
+        abilities = ClientAbilities(name=args.client, can_fill=args.fill, can_control=args.control)
+        runtime = VoiceRuntime(settings, engines, HttpService(settings), emit, abilities)
         asyncio.run(serve(runtime, settings.voice_socket_path, stdio=args.stdio))
     except KeyboardInterrupt:
         pass
     finally:
         signal.signal(signal.SIGTERM, previous_term)
-        runtime.close()
+        synthesizer.close()
 
 
 def cmd_voice_ctl(settings: Settings, args: argparse.Namespace) -> None:

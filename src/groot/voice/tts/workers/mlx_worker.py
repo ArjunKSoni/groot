@@ -19,9 +19,9 @@ os.environ.setdefault("HF_HUB_OFFLINE", "1")
 os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
-_OUT_LOCK = threading.Lock()
-_STOP = threading.Event()
-_COMMANDS: queue.Queue[dict[str, Any] | None] = queue.Queue()
+_OUTPUT = sys.stdout
+_cancelled_through = 0
+_COMMANDS: queue.Queue[dict[str, Any]] = queue.Queue()
 
 _VEENA_SOH = 128259
 _VEENA_EOH = 128260
@@ -30,12 +30,13 @@ _VEENA_SOS = 128257
 
 
 def _emit(payload: dict[str, Any]) -> None:
-    with _OUT_LOCK:
-        sys.stdout.write(json.dumps(payload) + "\n")
-        sys.stdout.flush()
+    _OUTPUT.write(json.dumps(payload) + "\n")
+    _OUTPUT.flush()
 
 
 def _reader() -> None:
+    global _cancelled_through
+
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -48,13 +49,11 @@ def _reader() -> None:
             continue
         op = command.get("op")
         if op == "stop":
-            _STOP.set()
+            _cancelled_through = max(_cancelled_through, int(command["id"]))
             continue
         if op == "quit":
-            _STOP.set()
             os._exit(0)
         _COMMANDS.put(command)
-    _STOP.set()
     os._exit(0)
 
 
@@ -97,6 +96,7 @@ def _load(backend: str, model_path: str) -> tuple[Any, int]:
     path = Path(model_path)
     if backend == "maya":
         model: Any = load_model(path)
+        model._load_codec()
         return model, int(getattr(model, "sample_rate", 24000))
 
     model = load_model(path, tokenizer_name=str(path))
@@ -116,14 +116,13 @@ def _speak(
     backend: str,
     model: Any,
     default_rate: int,
-    request_id: Any,
+    request_id: int,
     text: str,
     voice: str,
     lang: str,
 ) -> None:
     mx: Any = importlib.import_module("mlx.core")
 
-    _STOP.clear()
     if backend == "maya":
         results = model.generate(
             text=text,
@@ -141,7 +140,6 @@ def _speak(
             top_p=0.9,
             top_k=40,
             repetition_penalty=1.1,
-            max_tokens=1200,
             stream=True,
             streaming_interval=0.6,
         )
@@ -152,13 +150,12 @@ def _speak(
             temperature=0.4,
             top_p=0.9,
             repetition_penalty=1.05,
-            max_tokens=1200,
             stream=True,
             streaming_interval=0.6,
         )
 
     for result in results:
-        if _STOP.is_set():
+        if request_id <= _cancelled_through:
             break
         audio = getattr(result, "audio", None)
         if audio is None or getattr(audio, "size", 0) == 0:
@@ -177,12 +174,14 @@ def _speak(
 
 
 def main() -> None:
+    sys.stdout = sys.stderr
     threading.Thread(target=_reader, daemon=True).start()
     model: Any = None
     backend = ""
     sample_rate = 24000
 
-    while (cmd := _COMMANDS.get()) is not None:
+    while True:
+        cmd = _COMMANDS.get()
         op = cmd.get("op")
         if op == "load":
             try:
@@ -192,7 +191,9 @@ def main() -> None:
             except Exception as exc:
                 _emit({"event": "error", "message": str(exc)})
         elif op == "speak":
-            req_id = cmd.get("id")
+            req_id = int(cmd["id"])
+            if req_id <= _cancelled_through:
+                continue
             if model is None:
                 _emit({"event": "error", "id": req_id, "message": "model not loaded"})
                 continue

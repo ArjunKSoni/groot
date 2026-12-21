@@ -23,10 +23,11 @@ def env(tmp_path: Path) -> Path:
 
 
 def test_catalog_describes_every_setting_without_exposing_secrets(
-    settings: Settings, env: Path
+    settings: Settings, env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Arrange
     settings.compat_api_key = SecretStr("private-value")
+    monkeypatch.setattr("groot.voice.models.mlx_supported", lambda: True)
 
     # Act
     data = catalog(settings, env)
@@ -44,6 +45,20 @@ def test_catalog_describes_every_setting_without_exposing_secrets(
     assert rows["voice_mic"]["choices"] == sorted(MICROPHONES)
     assert rows["voice_stt"]["in_env_file"]
     assert "chatgpt" in rows["llm_provider"]["choices"]
+
+
+def test_voice_catalog_omits_mlx_engines_on_unsupported_machines(
+    settings: Settings, env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    monkeypatch.setattr("groot.voice.models.mlx_supported", lambda: False)
+
+    # Act
+    rows = {entry["name"]: entry for entry in catalog(settings, env)["settings"]}
+
+    # Assert
+    assert {"maya", "svara", "veena"}.isdisjoint(rows["voice_tts"]["choices"])
+    assert "indic_parler" in rows["voice_tts"]["choices"]
 
 
 def test_free_text_settings_come_with_suggestions(settings: Settings, env: Path) -> None:

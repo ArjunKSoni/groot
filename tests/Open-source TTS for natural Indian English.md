@@ -4327,8 +4327,11 @@ Additional audio models download automatically on first use.
 
 ```python
 for chunk in model.generate(
-    "Hello from Maya.", voice="Siddhant", lang_code="en",
-    stream=True, streaming_interval=0.32,
+    "Hello from Maya.",
+    voice="Siddhant",
+    lang_code="en",
+    stream=True,
+    streaming_interval=0.32,
 ):
     play(chunk.audio, chunk.sample_rate)  # Supply your playback function.
 ```
@@ -4340,13 +4343,15 @@ active generation per model instance.
 ## Voice cloning
 
 ```python
-result = next(model.generate(
-    "வணக்கம், எப்படி இருக்கிறீர்கள்?",
-    lang_code="ta",
-    ref_audio="reference.wav",
-    ref_text="The exact transcript of the reference recording.",
-    ref_lang="en",
-))
+result = next(
+    model.generate(
+        "வணக்கம், எப்படி இருக்கிறீர்கள்?",
+        lang_code="ta",
+        ref_audio="reference.wav",
+        ref_text="The exact transcript of the reference recording.",
+        ref_lang="en",
+    )
+)
 ```
 
 Use a clean 3–10 second reference from one speaker, with permission to clone it.
@@ -4368,13 +4373,9 @@ such as phone numbers, account numbers, OTPs, email addresses, and URLs.
 `lang_code` selects the language used for these spoken forms.
 
 ```python
-result = next(model.generate(
-    "Your OTP is 482913 and your balance is ₹95.41.", lang_code="en"
-))
+result = next(model.generate("Your OTP is 482913 and your balance is ₹95.41.", lang_code="en"))
 
-result = next(model.generate(
-    "Text already prepared for speech.", lang_code="en", normalize=False
-))
+result = next(model.generate("Text already prepared for speech.", lang_code="en", normalize=False))
 ```
 
 Numeric dates use day/month/year; ISO `YYYY-MM-DD` and English or native month

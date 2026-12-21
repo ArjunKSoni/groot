@@ -5,6 +5,7 @@ import math
 import threading
 from abc import ABC, abstractmethod
 from array import array
+from collections.abc import Iterable
 from types import ModuleType
 from typing import Literal
 
@@ -74,9 +75,14 @@ class Speakers(AudioOutput):
         self._stopped = threading.Event()
 
     def play(self, pcm: bytes, rate: int) -> None:
-        sounddevice = portaudio()
-
         self._stopped.clear()
+        self.play_chunks((pcm,), rate, self._stopped)
+
+    def play_chunks(self, chunks: Iterable[bytes], rate: int, stopped: threading.Event) -> None:
+        """Keep one output stream open for the duration of streamed speech."""
+        if stopped.is_set():
+            return
+        sounddevice = portaudio()
         piece = rate // 10 * 2
         try:
             stream = sounddevice.RawOutputStream(
@@ -86,12 +92,16 @@ class Speakers(AudioOutput):
         except (sounddevice.PortAudioError, ValueError) as exc:
             raise VoiceError(f"cannot open the speaker: {exc}") from exc
         try:
-            for start in range(0, len(pcm), piece):
-                if self._stopped.is_set():
-                    stream.abort()
-                    return
-                stream.write(pcm[start : start + piece])
-            stream.stop()
+            for pcm in chunks:
+                for start in range(0, len(pcm), piece):
+                    if stopped.is_set():
+                        stream.abort()
+                        return
+                    stream.write(pcm[start : start + piece])
+            if stopped.is_set():
+                stream.abort()
+            else:
+                stream.stop()
         finally:
             stream.close()
 

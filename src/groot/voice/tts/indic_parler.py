@@ -5,6 +5,7 @@ transformers 4.46.x. The Hugging Face repo is gated, so accept its license and
 sign in (`hf auth login` or set HF_TOKEN) before selecting it.
 """
 
+from pathlib import Path
 from typing import Any
 
 from groot.voice.models import (
@@ -13,7 +14,6 @@ from groot.voice.models import (
     indic_parler_python,
     indic_parler_voice,
 )
-from groot.voice.text import speakable
 from groot.voice.tts.worker import WORKERS_DIR, WorkerSynthesizer
 
 
@@ -21,10 +21,10 @@ class IndicParlerSynthesizer(WorkerSynthesizer):
     name = "indic_parler"
     backend = "indic_parler"
 
-    def _python(self) -> Any:
+    def _python(self) -> Path:
         return indic_parler_python(self.settings)
 
-    def _worker_script(self) -> Any:
+    def _worker_script(self) -> Path:
         return WORKERS_DIR / "indic_parler_worker.py"
 
     def _load_payload(self) -> dict[str, Any]:
@@ -34,6 +34,6 @@ class IndicParlerSynthesizer(WorkerSynthesizer):
 
     def _speak_payload(self, text: str) -> dict[str, Any]:
         return {
-            "text": speakable(text),
+            "text": text,
             "voice": indic_parler_voice(self.settings),
         }

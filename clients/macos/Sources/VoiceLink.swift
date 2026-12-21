@@ -22,6 +22,7 @@ struct VoiceSetup {
     let percent: Int?
     var ready = false
     var failed = false
+    var finished = false
 }
 
 @MainActor
@@ -175,7 +176,7 @@ final class VoiceLink {
             issue = nil
             if settingUp {
                 settingUp = false
-                setupChanged?(VoiceSetup(message: "Voice is ready.", percent: 100, ready: true))
+                setupChanged?(VoiceSetup(message: "Voice is ready.", percent: 100, ready: true, finished: true))
             }
         }
         if event.event == "said" || event.event == "heard_one" {

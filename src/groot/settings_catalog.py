@@ -28,12 +28,15 @@ Kind = Literal["bool", "int", "float", "text", "path", "choice", "secret"]
 def _engine_choices() -> dict[str, Callable[[], list[str]]]:
     """Settings whose choices are a registry's names."""
     from groot.llm.registry import PROVIDERS
+    from groot.voice.models import MLX_ENGINES, mlx_supported
     from groot.voice.registry import MICROPHONES, SYNTHESIZERS, TRANSCRIBERS, WAKE_DETECTORS
 
     return {
         "llm_provider": lambda: sorted(PROVIDERS),
         "voice_stt": lambda: sorted(TRANSCRIBERS),
-        "voice_tts": lambda: sorted(SYNTHESIZERS),
+        "voice_tts": lambda: sorted(
+            SYNTHESIZERS if mlx_supported() else SYNTHESIZERS.keys() - MLX_ENGINES
+        ),
         "voice_wake": lambda: sorted(WAKE_DETECTORS),
         "voice_mic": lambda: sorted(MICROPHONES),
     }
@@ -112,12 +115,16 @@ def _choice_labels() -> dict[str, dict[str, str]]:
 
 
 def _notes(settings: Settings) -> dict[str, str]:
-    from groot.voice.models import TTS_APPROX_SIZE, tts_model_ready
+    from groot.voice.models import KOKORO_SIZES, TTS_APPROX_SIZE, tts_model_ready
 
     engine = settings.voice_tts
     if engine in ("say", "espeak"):
         return {}
-    size = TTS_APPROX_SIZE.get(engine, "")
+    size = (
+        KOKORO_SIZES[settings.voice_kokoro_model]
+        if engine == "kokoro"
+        else TTS_APPROX_SIZE.get(engine, "")
+    )
     if tts_model_ready(settings, engine):
         return {"voice_tts": "Downloaded and ready."}
     if size:

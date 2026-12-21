@@ -4,10 +4,10 @@ Runs on Apple Silicon via mlx-audio (quantized to 8-bit on load) inside
 `<models_dir>/envs/mlx`. Weights are downloaded only when selected.
 """
 
+from pathlib import Path
 from typing import Any
 
 from groot.voice.models import VEENA_REPO, hf_snapshot_dir, mlx_python, veena_voice
-from groot.voice.text import speakable
 from groot.voice.tts.worker import WORKERS_DIR, WorkerSynthesizer
 
 
@@ -15,10 +15,10 @@ class VeenaSynthesizer(WorkerSynthesizer):
     name = "veena"
     backend = "veena"
 
-    def _python(self) -> Any:
+    def _python(self) -> Path:
         return mlx_python(self.settings)
 
-    def _worker_script(self) -> Any:
+    def _worker_script(self) -> Path:
         return WORKERS_DIR / "mlx_worker.py"
 
     def _load_payload(self) -> dict[str, Any]:
@@ -29,7 +29,6 @@ class VeenaSynthesizer(WorkerSynthesizer):
 
     def _speak_payload(self, text: str) -> dict[str, Any]:
         return {
-            "text": speakable(text),
+            "text": text,
             "voice": veena_voice(self.settings),
-            "lang": "en",
         }

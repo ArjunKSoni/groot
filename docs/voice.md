@@ -172,6 +172,15 @@ pronounced in the language you speak (`voice_locale`): English answers stay Engl
 an Indian voice, and with `hi-IN` the same voices speak Hindi. On a Pi it is slower than Piper,
 so keep Piper there unless the quality is worth the wait.
 
+On Apple Silicon, Voice Settings also offers Maya 2 Native (`maya`), Svara-TTS
+(`svara`) and Veena (`veena`). Pick a voice from the selected engine's suggestions.
+The first start downloads the selected model and installs its runtime through
+`uv`. The models and runtimes stay on disk for later use.
+
+Indic Parler-TTS (`indic_parler`) uses a separate PyTorch runtime. Accept the
+[model's access terms](https://huggingface.co/ai4bharat/indic-parler-tts) and
+run `hf auth login` or provide `HF_TOKEN` in the environment that starts Groot.
+
 With `say`, answers are spoken in the system voice. For a different one, list them with
 `say -v '?'` and set `GROOT_VOICE_TTS_VOICE`, for example `Rishi` (English,
 India) or `Lekha` (Hindi). Download more in System Settings → Accessibility →

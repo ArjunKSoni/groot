@@ -7,16 +7,20 @@ online. A download is written beside its target and moved into place only when
 complete, so a model that is there is whole.
 """
 
+import fcntl
 import fnmatch
 import json
 import os
+import platform
+import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
 import zipfile
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -44,6 +48,7 @@ KOKORO_MODELS = {
     "fp16": "kokoro-v1.0.fp16.onnx",  # 164 MB
     "int8": "kokoro-v1.0.int8.onnx",  # 114 MB: the smallest
 }
+KOKORO_SIZES = {"fp32": "326 MB", "fp16": "164 MB", "int8": "114 MB"}
 KOKORO_VOICES_FILE = "voices-v1.0.bin"
 # The default voice per language: the best graded in Kokoro's VOICES.md.
 KOKORO_VOICES = {"en": "af_heart", "hi": "hf_alpha"}
@@ -96,46 +101,29 @@ MAYA_EXCLUDE_SUFFIXES = (".mp4", ".png", ".wav", ".md")
 
 SVARA_REPO = "mlx-community/svara-tts-v1-8bit"
 SNAC_REPO = "mlx-community/snac_24khz"
-SVARA_DEFAULT_VOICES = {"en": "English (Indian) (Female)", "hi": "Hindi (Female)"}
-SVARA_VOICES = (
-    "English (Indian) (Female)",
-    "English (Indian) (Male)",
-    "Hindi (Female)",
-    "Hindi (Male)",
-    "Bengali (Female)",
-    "Bengali (Male)",
-    "Marathi (Female)",
-    "Marathi (Male)",
-    "Telugu (Female)",
-    "Telugu (Male)",
-    "Kannada (Female)",
-    "Kannada (Male)",
-    "Tamil (Female)",
-    "Tamil (Male)",
-    "Malayalam (Female)",
-    "Malayalam (Male)",
-    "Gujarati (Female)",
-    "Gujarati (Male)",
-    "Punjabi (Female)",
-    "Punjabi (Male)",
-    "Assamese (Female)",
-    "Assamese (Male)",
-    "Bhojpuri (Female)",
-    "Bhojpuri (Male)",
-    "Magahi (Female)",
-    "Magahi (Male)",
-    "Maithili (Female)",
-    "Maithili (Male)",
-    "Chhattisgarhi (Female)",
-    "Chhattisgarhi (Male)",
-    "Bodo (Female)",
-    "Bodo (Male)",
-    "Dogri (Female)",
-    "Dogri (Male)",
-    "Nepali (Female)",
-    "Nepali (Male)",
-    "Sanskrit (Female)",
-    "Sanskrit (Male)",
+SVARA_LANGUAGES = {
+    "en": "English (Indian)",
+    "hi": "Hindi",
+    "bn": "Bengali",
+    "mr": "Marathi",
+    "te": "Telugu",
+    "kn": "Kannada",
+    "ta": "Tamil",
+    "ml": "Malayalam",
+    "gu": "Gujarati",
+    "pa": "Punjabi",
+    "as": "Assamese",
+    "bho": "Bhojpuri",
+    "mag": "Magahi",
+    "mai": "Maithili",
+    "hne": "Chhattisgarhi",
+    "brx": "Bodo",
+    "doi": "Dogri",
+    "ne": "Nepali",
+    "sa": "Sanskrit",
+}
+SVARA_VOICES = tuple(
+    f"{name} ({gender})" for name in SVARA_LANGUAGES.values() for gender in ("Female", "Male")
 )
 
 VEENA_REPO = "maya-research/Veena"
@@ -179,8 +167,14 @@ TOKENIZER_FILES = (
     "spiece.model",
     "tokenizer.model",
 )
-MLX_PACKAGES = ("mlx-audio",)
-INDIC_PARLER_PACKAGES = ("parler-tts @ git+https://github.com/huggingface/parler-tts",)
+MLX_ENGINES = frozenset({"maya", "svara", "veena"})
+MLX_PACKAGES = ("mlx-audio>=0.6.12,<0.7",)
+INDIC_PARLER_PACKAGES = (
+    "parler-tts @ git+https://github.com/huggingface/parler-tts@d108732cd57788ec86bc857d99a6cabd66663d68",
+    # The audio codec still uses torch.jit.script and needs matching torchaudio.
+    "torch==2.8.0",
+    "torchaudio==2.8.0",
+)
 # Human-readable labels and approximate download sizes for Settings.
 TTS_LABELS = {
     "say": "macOS Say (Built-in)",
@@ -193,7 +187,6 @@ TTS_LABELS = {
     "espeak": "eSpeak NG (Minimal)",
 }
 TTS_APPROX_SIZE = {
-    "kokoro": "~330 MB",
     "maya": "~5.4 GB",
     "svara": "~3.6 GB",
     "veena": "~7.6 GB",
@@ -352,8 +345,14 @@ def hf_snapshot_dir(settings: Settings, repo: str) -> Path:
     return hf_repo_dir(settings, repo) / "snapshots" / "main"
 
 
-def _hf_ready(settings: Settings, repo: str, marker: str = "config.json") -> bool:
-    return (hf_snapshot_dir(settings, repo) / marker).is_file()
+def _hf_ready(settings: Settings, repo: str, marker: str) -> bool:
+    return (hf_snapshot_dir(settings, repo) / marker).is_file() and (
+        hf_repo_dir(settings, repo) / "refs" / "main"
+    ).is_file()
+
+
+def mlx_supported() -> bool:
+    return sys.platform == "darwin" and platform.machine() == "arm64"
 
 
 def mlx_python(settings: Settings) -> Path:
@@ -371,7 +370,8 @@ def maya_voice(settings: Settings) -> str:
 def svara_voice(settings: Settings) -> str:
     if settings.voice_tts_voice:
         return settings.voice_tts_voice
-    return SVARA_DEFAULT_VOICES.get(language(settings.voice_locale), SVARA_DEFAULT_VOICES["en"])
+    name = SVARA_LANGUAGES.get(language(settings.voice_locale), SVARA_LANGUAGES["en"])
+    return f"{name} (Female)"
 
 
 def veena_voice(settings: Settings) -> str:
@@ -415,9 +415,15 @@ def tts_model_ready(settings: Settings, engine: str) -> bool:
                 and _hf_ready(settings, SNAC_REPO, "model.safetensors")
             )
         case "indic_parler":
-            return indic_parler_python(settings).is_file() and _hf_ready(
+            if not indic_parler_python(settings).is_file() or not _hf_ready(
                 settings, INDIC_PARLER_REPO, "model.safetensors"
-            )
+            ):
+                return False
+            try:
+                repo = _indic_description_repo(hf_snapshot_dir(settings, INDIC_PARLER_REPO))
+            except (OSError, VoiceError):
+                return False
+            return _hf_ready(settings, repo, "tokenizer.json")
         case _:
             return False
 
@@ -452,8 +458,12 @@ def whisper_ready(settings: Settings) -> bool:
 def setup(settings: Settings, report: Report, *, http: httpx2.Client | None = None) -> None:
     """Downloads only the models the current voice settings name that aren't here yet."""
     uses = {settings.voice_stt, settings.voice_tts, settings.voice_wake}
+    if settings.voice_tts in MLX_ENGINES and not mlx_supported():
+        raise VoiceError(f"{settings.voice_tts} needs an Apple Silicon Mac")
+    if uses.isdisjoint({"vosk", "whisper", "piper", "kokoro", "indic_parler", *MLX_ENGINES}):
+        return
     try:
-        with _client(http) as client:
+        with _setup_lock(settings.voice_models_dir), _client(http) as client:
             if "vosk" in uses:
                 _vosk(settings, report, client)
             if "whisper" in uses:
@@ -476,6 +486,15 @@ def setup(settings: Settings, report: Report, *, http: httpx2.Client | None = No
         raise VoiceError(f"could not download the voice models: {exc}") from exc
     except (OSError, zipfile.BadZipFile) as exc:
         raise VoiceError(f"could not install the voice models: {exc}") from exc
+
+
+@contextmanager
+def _setup_lock(models_dir: Path) -> Iterator[None]:
+    # Keep voice startup and voice-setup from clearing each other's staging folders.
+    models_dir.mkdir(parents=True, exist_ok=True)
+    with (models_dir / ".setup.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 @contextmanager
@@ -594,7 +613,9 @@ def _hf_token() -> str | None:
     token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
     if token:
         return token.strip()
-    token_file = Path.home() / ".cache" / "huggingface" / "token"
+    cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+    hf_home = Path(os.environ.get("HF_HOME", cache / "huggingface"))
+    token_file = Path(os.environ.get("HF_TOKEN_PATH", hf_home / "token"))
     if token_file.is_file():
         saved = token_file.read_text(encoding="utf-8").strip()
         if saved:
@@ -613,6 +634,26 @@ def _find_uv() -> str:
     raise VoiceError("uv is needed to install this voice runtime: install it from astral.sh/uv")
 
 
+def _run_uv(command: list[str], env: dict[str, str], label: str) -> None:
+    with subprocess.Popen(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+        start_new_session=True,
+    ) as process:
+        try:
+            _, stderr = process.communicate()
+        except BaseException:
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            raise
+    if process.returncode != 0:
+        raise VoiceError(f"could not install {label}: {stderr.strip()[:200]}")
+
+
 def _ensure_venv(
     settings: Settings,
     env_name: str,
@@ -625,33 +666,33 @@ def _ensure_venv(
     python = env_dir / "bin" / "python"
     if python.is_file():
         return python
-    if sys.platform != "darwin" and env_name == "mlx":
-        raise VoiceError(f"{label} needs Apple Silicon (macOS)")
     uv = _find_uv()
     report(Progress(label, 0, 0))
     env = {
-        **os.environ,
+        **{key: value for key, value in os.environ.items() if not key.startswith("GROOT_")},
         "UV_CACHE_DIR": str(settings.voice_models_dir / "uv-cache"),
         "UV_PYTHON_INSTALL_DIR": str(settings.voice_models_dir / "python"),
     }
     with _staging(env_dir.parent) as folder:
         staged = folder / env_name
-        venv = subprocess.run(
-            [uv, "venv", "--quiet", "--python", python_version, str(staged)],
-            capture_output=True,
-            text=True,
-            env=env,
+        _run_uv(
+            [uv, "venv", "--quiet", "--relocatable", "--python", python_version, str(staged)],
+            env,
+            label,
         )
-        if venv.returncode != 0:
-            raise VoiceError(f"could not create {label}: {venv.stderr.strip()[:200]}")
-        install = subprocess.run(
-            [uv, "pip", "install", "--quiet", *packages],
-            capture_output=True,
-            text=True,
-            env={**env, "VIRTUAL_ENV": str(staged)},
+        _run_uv(
+            [
+                uv,
+                "pip",
+                "install",
+                "--quiet",
+                "--python",
+                str(staged / "bin" / "python"),
+                *packages,
+            ],
+            env,
+            label,
         )
-        if install.returncode != 0:
-            raise VoiceError(f"could not install {label}: {install.stderr.strip()[:200]}")
         staged.rename(env_dir)
     report(Progress(label, ready=True))
     return python
@@ -672,7 +713,12 @@ def _hf_download_repo(
     token: str | None = None,
 ) -> Path:
     snapshot = hf_snapshot_dir(settings, repo)
+    refs = hf_repo_dir(settings, repo) / "refs"
     if (snapshot / marker).is_file():
+        # A previous startup may have stopped between publishing the snapshot and its ref.
+        refs.mkdir(parents=True, exist_ok=True)
+        if not (refs / "main").is_file():
+            (refs / "main").write_text("main", encoding="utf-8")
         report(Progress(label, ready=True))
         return snapshot
 
@@ -703,16 +749,13 @@ def _hf_download_repo(
     if not any(f.name == marker for f in files):
         raise VoiceError(f"{repo} is missing expected file {marker}")
 
-    repo_dir = hf_repo_dir(settings, repo)
-    snapshots_parent = repo_dir / "snapshots"
-    with _staging(snapshots_parent) as folder:
+    with _staging(snapshot.parent) as folder:
         staged = folder / "main"
         staged.mkdir(parents=True, exist_ok=True)
         _download(http, files, staged, label, report, headers=headers)
         if snapshot.exists():
             shutil.rmtree(snapshot)
         staged.rename(snapshot)
-    refs = repo_dir / "refs"
     refs.mkdir(parents=True, exist_ok=True)
     (refs / "main").write_text("main", encoding="utf-8")
     report(Progress(label, ready=True))
@@ -787,7 +830,26 @@ def _veena(settings: Settings, report: Report, http: httpx2.Client) -> None:
 
 
 def _indic_parler(settings: Settings, report: Report, http: httpx2.Client) -> None:
-    token = _hf_token()
+    snapshot = _hf_download_repo(
+        settings,
+        http,
+        INDIC_PARLER_REPO,
+        "the Indic Parler-TTS voice model",
+        report,
+        marker="model.safetensors",
+        include=("*.json", "*.model", "model.safetensors"),
+        token=_hf_token(),
+    )
+    encoder_repo = _indic_description_repo(snapshot)
+    _hf_download_repo(
+        settings,
+        http,
+        encoder_repo,
+        f"the tokenizer for {encoder_repo}",
+        report,
+        marker="tokenizer.json",
+        include=TOKENIZER_FILES,
+    )
     _ensure_venv(
         settings,
         "indic_parler",
@@ -796,31 +858,21 @@ def _indic_parler(settings: Settings, report: Report, http: httpx2.Client) -> No
         "the Indic Parler-TTS runtime",
         report,
     )
-    snapshot = _hf_download_repo(
-        settings,
-        http,
-        INDIC_PARLER_REPO,
-        "the Indic Parler-TTS voice model",
-        report,
-        marker="model.safetensors",
-        exclude_suffixes=(".md",),
-        token=token,
-    )
-    config_file = snapshot / "config.json"
-    if config_file.is_file():
-        config = json.loads(config_file.read_text(encoding="utf-8"))
-        encoder_repo = (config.get("text_encoder") or {}).get("_name_or_path")
-        if isinstance(encoder_repo, str) and "/" in encoder_repo:
-            _hf_download_repo(
-                settings,
-                http,
-                encoder_repo,
-                f"the tokenizer for {encoder_repo}",
-                report,
-                marker="tokenizer.json",
-                include=TOKENIZER_FILES,
-                token=token,
-            )
+
+
+def _indic_description_repo(snapshot: Path) -> str:
+    try:
+        config = json.loads((snapshot / "config.json").read_text(encoding="utf-8"))
+        repo = config["text_encoder"]["_name_or_path"]
+    except (UnicodeError, ValueError, TypeError, KeyError) as exc:
+        raise VoiceError(
+            "Indic Parler-TTS has no readable description tokenizer configuration"
+        ) from exc
+    if not isinstance(repo, str) or not re.fullmatch(r"[\w-]+(?:/[\w.-]+)?", repo):
+        raise VoiceError("Indic Parler-TTS has an invalid description tokenizer repository")
+    if any(part in {".", ".."} for part in repo.split("/")):
+        raise VoiceError("Indic Parler-TTS has an invalid description tokenizer repository")
+    return repo
 
 
 @contextmanager
@@ -854,8 +906,10 @@ def _download(
     done = 0
     last = 0.0
     report(Progress(label, 0, total))
-    for file in files:
-        destination = folder / file.name
+    for file, size in zip(files, sizes, strict=True):
+        destination = (folder / file.name).resolve()
+        if not destination.is_relative_to(folder.resolve()):
+            raise VoiceError(f"cannot download {label}: file outside the model directory")
         destination.parent.mkdir(parents=True, exist_ok=True)
         with http.stream("GET", file.url, headers=headers or {}) as reply:
             if reply.status_code in (401, 403):
@@ -863,7 +917,7 @@ def _download(
                     f"access denied downloading {label}: accept its terms on Hugging Face "
                     "and set HF_TOKEN or run `hf auth login`"
                 )
-            if reply.is_error:
+            if not reply.is_success:
                 raise VoiceError(f"cannot download {label}: HTTP {reply.status_code}")
             with destination.open("wb") as out:
                 for chunk in reply.iter_bytes(CHUNK_BYTES):
@@ -872,6 +926,8 @@ def _download(
                     if time.monotonic() - last >= REPORT_SECONDS:
                         last = time.monotonic()
                         report(Progress(label, done, max(total, done)))
+            if size and destination.stat().st_size != size:
+                raise VoiceError(f"cannot download {label}: incomplete file {destination.name}")
     report(Progress(label, done, max(total, done)))
 
 

@@ -254,7 +254,7 @@ def test_selecting_maya_downloads_only_maya_and_mimi_codec(
     python.parent.mkdir(parents=True)
     python.write_text("#!/bin/sh\n")
     maya_tree = [
-        {"type": "file", "path": "config.json", "size": 5},
+        {"type": "file", "path": "config.json", "size": 10},
         {"type": "file", "path": "model.safetensors.index.json", "size": 10},
         {"type": "file", "path": "demo.mp4", "size": 999},
         {"type": "file", "path": "samples/a.wav", "size": 999},
@@ -272,7 +272,7 @@ def test_selecting_maya_downloads_only_maya_and_mimi_codec(
             content=b"" if request.method == "HEAD" else content,
         )
 
-    monkeypatch.setattr("groot.voice.models.sys.platform", "darwin")
+    monkeypatch.setattr("groot.voice.models.mlx_supported", lambda: True)
 
     # Act
     setup(settings, lambda _: None, http=httpx2.Client(transport=httpx2.MockTransport(handler)))
@@ -303,7 +303,7 @@ def test_selecting_svara_downloads_svara_and_snac(
     python.parent.mkdir(parents=True)
     python.write_text("#!/bin/sh\n")
     svara_tree = [
-        {"type": "file", "path": "config.json", "size": 5},
+        {"type": "file", "path": "config.json", "size": 20},
         {"type": "file", "path": "model.safetensors", "size": 20},
         {"type": "file", "path": "README.md", "size": 99},
     ]
@@ -318,7 +318,7 @@ def test_selecting_svara_downloads_svara_and_snac(
             content=b"" if request.method == "HEAD" else body,
         )
 
-    monkeypatch.setattr("groot.voice.models.sys.platform", "darwin")
+    monkeypatch.setattr("groot.voice.models.mlx_supported", lambda: True)
 
     # Act
     setup(settings, lambda _: None, http=httpx2.Client(transport=httpx2.MockTransport(handler)))
@@ -329,16 +329,14 @@ def test_selecting_svara_downloads_svara_and_snac(
     assert (hf_snapshot_dir(settings, SNAC_REPO) / "model.safetensors").is_file()
 
 
-def test_gated_indic_parler_reports_huggingface_login_hint(tmp_path: Path) -> None:
+def test_gated_indic_parler_reports_huggingface_login_hint_before_installing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # Arrange
-    from groot.voice.models import indic_parler_python
-
     settings = voice_settings(
         tmp_path, voice_stt="apple", voice_tts="indic_parler", voice_wake="phrase"
     )
-    python = indic_parler_python(settings)
-    python.parent.mkdir(parents=True)
-    python.write_text("#!/bin/sh\n")
+    monkeypatch.setattr("groot.voice.models._hf_token", lambda: None)
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(401)
@@ -346,6 +344,53 @@ def test_gated_indic_parler_reports_huggingface_login_hint(tmp_path: Path) -> No
     # Act & Assert
     with pytest.raises(VoiceError, match="HF_TOKEN"):
         setup(settings, lambda _: None, http=httpx2.Client(transport=httpx2.MockTransport(handler)))
+
+
+def test_indic_parler_is_ready_only_with_its_description_tokenizer(tmp_path: Path) -> None:
+    # Arrange
+    from groot.voice.models import (
+        INDIC_PARLER_REPO,
+        hf_snapshot_dir,
+        indic_parler_python,
+        tts_model_ready,
+    )
+
+    settings = voice_settings(tmp_path, voice_tts="indic_parler")
+    repo = "google/flan-t5-large"
+    for snapshot_repo, marker in (
+        (INDIC_PARLER_REPO, "model.safetensors"),
+        (repo, "tokenizer.json"),
+    ):
+        model = hf_snapshot_dir(settings, snapshot_repo)
+        model.mkdir(parents=True)
+        (model / marker).touch()
+        refs = model.parent.parent / "refs"
+        refs.mkdir()
+        (refs / "main").write_text("main")
+    (hf_snapshot_dir(settings, INDIC_PARLER_REPO) / "config.json").write_text(
+        '{"text_encoder": {"_name_or_path": "google/flan-t5-large"}}'
+    )
+    python = indic_parler_python(settings)
+    python.parent.mkdir(parents=True)
+    python.touch()
+    (hf_snapshot_dir(settings, repo) / "tokenizer.json").unlink()
+
+    # Act
+    ready = tts_model_ready(settings, "indic_parler")
+
+    # Assert
+    assert not ready
+
+
+def test_truncated_download_fails_before_publishing_the_model(tmp_path: Path) -> None:
+    # Arrange
+    settings = voice_settings(tmp_path, voice_stt="whisper", voice_wake="phrase", voice_tts="say")
+    files = whisper_files() | {"model.bin": b"partial"}
+    http = server(files, [])
+
+    # Act & Assert
+    with pytest.raises(VoiceError, match=r"incomplete file model\.bin"):
+        setup(settings, lambda _: None, http=http)
 
 
 def test_staging_removes_abandoned_download_folders(tmp_path: Path) -> None:

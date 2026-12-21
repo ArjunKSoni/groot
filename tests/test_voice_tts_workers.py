@@ -1,5 +1,6 @@
 import sys
 import textwrap
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -68,10 +69,14 @@ def test_worker_synthesizer_speaks_and_stops_process_completely(
             """
         )
     )
-    played: list[tuple[bytes, int]] = []
+    played: list[tuple[list[bytes], int]] = []
     settings = Settings(timezone="Asia/Kolkata", data_dir=tmp_path, _env_file=None)
     synth = FakeWorkerSynthesizer(settings, script)
-    monkeypatch.setattr(synth._speakers, "play", lambda pcm, rate: played.append((pcm, rate)))
+    monkeypatch.setattr(
+        synth._speakers,
+        "play_chunks",
+        lambda chunks, rate, stopped: played.append((list(chunks), rate)),
+    )
 
     # Act
     synth.prepare()
@@ -80,10 +85,59 @@ def test_worker_synthesizer_speaks_and_stops_process_completely(
     synth.close()
 
     # Assert
-    assert played == [(b"\x00\x00" * 4, 24000)]
+    assert played == [([b"\x00\x00" * 4], 24000)]
     assert process is not None
     assert process.poll() is not None
     assert synth._process is None
+
+
+def test_stop_releases_the_caller_while_the_worker_is_still_generating(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    script = tmp_path / "waiting_worker.py"
+    script.write_text(
+        textwrap.dedent(
+            """
+            import json, sys
+            for line in sys.stdin:
+                cmd = json.loads(line)
+                if cmd["op"] == "load":
+                    print(json.dumps({"event": "ready"}), flush=True)
+                elif cmd["op"] == "speak":
+                    print(json.dumps({
+                        "event": "audio", "id": cmd["id"], "rate": 24000, "pcm_b64": "AAA="
+                    }), flush=True)
+                elif cmd["op"] == "quit":
+                    break
+            """
+        )
+    )
+    playing = threading.Event()
+
+    def play(chunks: Any, rate: int, stopped: threading.Event) -> None:
+        next(chunks)
+        playing.set()
+        list(chunks)
+
+    settings = Settings(timezone="Asia/Kolkata", data_dir=tmp_path, _env_file=None)
+    synth = FakeWorkerSynthesizer(settings, script)
+    monkeypatch.setattr(synth._speakers, "play_chunks", play)
+    synth.prepare()
+    speaker = threading.Thread(target=synth.speak, args=("Namaste.",), daemon=True)
+    speaker.start()
+    playing.wait(2)
+    try:
+        # Act
+        synth.stop()
+        speaker.join(1)
+
+        # Assert
+        assert playing.is_set()
+        assert not speaker.is_alive()
+        assert synth._process is not None and synth._process.poll() is None
+    finally:
+        synth.close()
 
 
 def test_worker_load_error_raises_voice_error_and_stops_process(tmp_path: Path) -> None:
