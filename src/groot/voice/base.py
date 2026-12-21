@@ -90,6 +90,10 @@ class Synthesizer(ABC):
     def stop(self) -> None:
         """Stops speaking at once. Called from another thread."""
 
+    def close(self) -> None:
+        """Stops speaking and releases any model or child process."""
+        self.stop()
+
 
 class WakeStream(ABC):
     """Listens for the wake phrase."""

@@ -116,10 +116,21 @@ final class VoiceLink {
         let old = process
         stop()
         failures = 0
-        for _ in 0..<60 where old?.isRunning == true {
+        for _ in 0..<30 where old?.isRunning == true {
             try? await Task.sleep(for: .milliseconds(100))
         }
-        if old?.isRunning == true { old?.terminate() }
+        if old?.isRunning == true {
+            old?.terminate()
+            for _ in 0..<30 where old?.isRunning == true {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        if let old, old.isRunning {
+            kill(old.processIdentifier, SIGKILL)
+            for _ in 0..<10 where old.isRunning {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
         start()
     }
 

@@ -221,6 +221,7 @@ class VoiceRuntime:
     def close(self) -> None:
         with self._lock:
             self._end_activity()
+            self._engines.synthesizer.close()
 
     def _start(self, activity: Callable[[], None], *, armed: bool) -> None:
         self._end_activity()

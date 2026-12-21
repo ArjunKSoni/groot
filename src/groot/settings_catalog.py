@@ -49,7 +49,16 @@ def _suggestions(settings: Settings) -> dict[str, list[str]]:
     Unlike choices these are hints: any other value is still accepted.
     """
     from groot.llm.registry import PROVIDERS
-    from groot.voice.models import KOKORO_SUGGESTED, VOSK_MODELS, WHISPER_MODELS
+    from groot.voice.models import (
+        INDIC_PARLER_VOICES,
+        KOKORO_SUGGESTED,
+        MAYA_VOICES,
+        PIPER_SUGGESTED,
+        SVARA_VOICES,
+        VEENA_VOICES,
+        VOSK_MODELS,
+        WHISPER_MODELS,
+    )
 
     found = {
         provider.model_setting: list(provider.known_models)
@@ -63,9 +72,57 @@ def _suggestions(settings: Settings) -> dict[str, list[str]]:
         "voice_vosk_model": sorted(set(VOSK_MODELS.values())),
         "holds_calendar_id": list(dict.fromkeys(["primary", *calendars])),
     }
-    if settings.voice_tts == "kokoro":
-        found["voice_tts_voice"] = list(KOKORO_SUGGESTED)
+    tts_voices: dict[str, tuple[str, ...]] = {
+        "kokoro": KOKORO_SUGGESTED,
+        "maya": MAYA_VOICES,
+        "svara": SVARA_VOICES,
+        "veena": VEENA_VOICES,
+        "indic_parler": INDIC_PARLER_VOICES,
+        "piper": PIPER_SUGGESTED,
+    }
+    if settings.voice_tts in tts_voices:
+        found["voice_tts_voice"] = list(tts_voices[settings.voice_tts])
     return found
+
+
+def _choice_labels() -> dict[str, dict[str, str]]:
+    from groot.voice.models import TTS_LABELS
+
+    return {
+        "voice_tts": dict(TTS_LABELS),
+        "voice_stt": {
+            "apple": "Apple Speech (Mac)",
+            "whisper": "Whisper (Local)",
+            "vosk": "Vosk (Lightweight)",
+        },
+        "voice_wake": {
+            "phrase": "Phrase (Transcriber)",
+            "vosk": "Vosk (Always-on light)",
+        },
+        "voice_mic": {
+            "apple": "Apple (Echo-cancelling)",
+            "portaudio": "PortAudio",
+        },
+        "voice_kokoro_model": {
+            "fp32": "fp32 (Best quality, 326 MB)",
+            "fp16": "fp16 (Balanced, 164 MB)",
+            "int8": "int8 (Smallest/fastest, 114 MB)",
+        },
+    }
+
+
+def _notes(settings: Settings) -> dict[str, str]:
+    from groot.voice.models import TTS_APPROX_SIZE, tts_model_ready
+
+    engine = settings.voice_tts
+    if engine in ("say", "espeak"):
+        return {}
+    size = TTS_APPROX_SIZE.get(engine, "")
+    if tts_model_ready(settings, engine):
+        return {"voice_tts": "Downloaded and ready."}
+    if size:
+        return {"voice_tts": f"Downloads when voice restarts ({size})."}
+    return {}
 
 
 async def live_suggestions(settings: Settings) -> dict[str, list[str]]:
@@ -130,6 +187,8 @@ def _shown(value: object) -> object:
 def catalog(settings: Settings, path: Path) -> dict[str, Any]:
     engines = _engine_choices()
     suggested = _suggestions(settings)
+    labels_by_name = _choice_labels()
+    notes = _notes(settings)
     entries = []
     for name, field in Settings.model_fields.items():
         extra = field.json_schema_extra if isinstance(field.json_schema_extra, dict) else {}
@@ -142,12 +201,16 @@ def catalog(settings: Settings, path: Path) -> dict[str, Any]:
                 "name": name,
                 "env": env_name(name),
                 "group": extra.get("group", "Other"),
+                "section": extra.get("section"),
+                "when": extra.get("when"),
                 "scope": extra.get("scope", "service"),
                 # A model provider's own setting: shown only while it is the provider.
                 "provider": extra.get("provider"),
                 "help": field.description or "",
+                "note": notes.get(name, ""),
                 "kind": _kind(field, choices),
                 "choices": choices,
+                "labels": labels_by_name.get(name, {}),
                 "suggestions": suggested.get(name, []),
                 "default": None if default is None else _shown(default),
                 "value": _shown(getattr(settings, name)),

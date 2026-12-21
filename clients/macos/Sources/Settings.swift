@@ -13,10 +13,18 @@ private struct Catalog: Decodable {
 
 private struct Setting: Identifiable, Decodable {
     let name, group, help, scope, kind: String
+    /// Optional subsection heading within a settings page.
+    let section: String?
+    /// Optional visibility conditions: visible when any listed setting matches.
+    let when: [String: [String]]?
     /// The model provider this setting is for; shown only while it is chosen.
     let provider: String?
+    /// Optional status line under the help text (e.g. download state/size).
+    let note: String?
     let value: JSONValue
     let choices: [String]
+    /// Optional display labels for choices; raw values remain in .env.
+    let labels: [String: String]?
     /// Values worth offering for free text; any other value still goes.
     let suggestions: [String]
     let in_env_file, from_environment: Bool
@@ -26,6 +34,21 @@ private struct Setting: Identifiable, Decodable {
     var initial: String { kind == "secret" ? "" : value.text }
     var typed: Bool { !["bool", "choice"].contains(kind) }
     var resettable: Bool { in_env_file && `default` != nil }
+
+    func label(for choice: String) -> String {
+        labels?[choice] ?? choice
+    }
+
+    func visible(in catalog: Catalog, provider chosen: String?) -> Bool {
+        if let provider, provider != chosen { return false }
+        guard let when, !when.isEmpty else { return true }
+        return when.contains { key, allowed in
+            guard let actual = catalog.settings.first(where: { $0.name == key })?.value.text else {
+                return false
+            }
+            return allowed.contains(actual)
+        }
+    }
 
     /// `voice_tts_voice` in Voice is "Text to speech voice": the group's own
     /// name is dropped, and the short forms are spelled out.
@@ -113,9 +136,15 @@ private final class Preferences: ObservableObject {
         asked = found
     }
 
-    /// What to offer for a setting: what the provider says first, then what is
-    /// known, then its own value. Nothing when there is nothing to suggest.
+    /// What to offer for a setting: live results when available, otherwise its
+    /// built-in suggestions (never stale voice lists from a previous engine).
     func suggestions(for entry: Setting) -> [String] {
+        if entry.name == "voice_tts_voice" {
+            let voices = entry.suggestions.isEmpty ? (asked[entry.name] ?? []) : entry.suggestions
+            return voices.reduce(into: [String]()) { kept, value in
+                if !value.isEmpty && !kept.contains(value) { kept.append(value) }
+            }
+        }
         let offered = (asked[entry.name] ?? []) + entry.suggestions
         guard !offered.isEmpty else { return [] }
         return (offered + [entry.value.text]).reduce(into: [String]()) { kept, value in
@@ -138,9 +167,21 @@ private final class Preferences: ObservableObject {
             message = output.error
             return false
         }
+        // Switching TTS clears the cached voice list and resets any voice name
+        // belonging to the previous engine so the new engine starts cleanly.
+        if entry.name == "voice_tts" {
+            asked.removeValue(forKey: "voice_tts_voice")
+            if let voiceSetting = catalog?.settings.first(where: { $0.name == "voice_tts_voice" }),
+               voiceSetting.in_env_file && !voiceSetting.from_environment {
+                _ = await Groot.run(["settings", "unset", "voice_tts_voice"])
+            }
+        }
         message = "\(entry.title) saved."
         await apply(entry.scope, entry.name)
         await reload()
+        if entry.name == "voice_tts" {
+            Task { await askSuggestions() }
+        }
         return true
     }
 }
@@ -170,6 +211,9 @@ private struct SettingRow: View {
                     .font(Typeface.detail)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if let note = entry.note, !note.isEmpty {
+                    Tag(note)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             control.disabled(entry.from_environment)
@@ -190,7 +234,9 @@ private struct SettingRow: View {
                 .controlSize(.small)
         case "choice":
             Picker(entry.title, selection: Binding(get: { draft }, set: choose)) {
-                ForEach(entry.choices, id: \.self) { Text($0).tag($0) }
+                ForEach(entry.choices, id: \.self) { choice in
+                    Text(entry.label(for: choice)).tag(choice)
+                }
             }
             .labelsHidden()
             .fixedSize()
@@ -208,13 +254,27 @@ private struct SettingRow: View {
                 .onSubmit(commit)
                 .onExitCommand { draft = entry.initial }
         default:
-            TextField("Not set", text: $draft)
+            TextField(entry.name == "voice_tts_voice" ? "Default for your language" : "Not set", text: $draft)
                 .padding(.trailing, offered.isEmpty ? 0 : 16)
                 .grootField()
                 .overlay(alignment: .trailing) {
-                    if !offered.isEmpty { SuggestionMenu(values: offered, current: entry.value.text, pick: choose) }
+                    if !offered.isEmpty {
+                        SuggestionMenu(
+                            values: offered,
+                            current: entry.value.text,
+                            defaultLabel: entry.name == "voice_tts_voice" ? "Default for your language" : nil,
+                            pick: { value in
+                                if value.isEmpty {
+                                    draft = ""
+                                    Task { await preferences.save(entry, nil) }
+                                } else {
+                                    choose(value)
+                                }
+                            }
+                        )
+                    }
                 }
-                .frame(width: 220)
+                .frame(width: 240)
                 .onSubmit(commit)
                 .onExitCommand { draft = entry.initial }
         }
@@ -279,6 +339,7 @@ private struct AppearanceRow: View {
 private struct SuggestionMenu: View {
     let values: [String]
     let current: String
+    var defaultLabel: String?
     let pick: (String) -> Void
 
     private var regions: [(region: String, values: [String])]? {
@@ -295,6 +356,12 @@ private struct SuggestionMenu: View {
 
     var body: some View {
         Menu {
+            if let defaultLabel {
+                Button { pick("") } label: {
+                    if current.isEmpty { Label(defaultLabel, systemImage: "checkmark") } else { Text(defaultLabel) }
+                }
+                Divider()
+            }
             if let regions {
                 ForEach(regions, id: \.region) { region in
                     Menu(region.region) {
@@ -509,23 +576,55 @@ private struct SettingsView: View {
     }
 
     private func settings(_ catalog: Catalog) -> some View {
-        // A model provider's own settings show only while it answers: choosing
-        // ChatGPT brings up its model menu, and hides the others.
+        // Provider- and engine-specific settings show only while selected.
         let chosen = catalog.settings.first { $0.name == "llm_provider" }?.value.text
-        let entries = catalog.settings.filter { $0.group == group && ($0.provider == nil || $0.provider == chosen) }
-        // The helper's own settings come first; they never touch the service.
+        let entries = catalog.settings.filter { $0.group == group && $0.visible(in: catalog, provider: chosen) }
         let local = group == "General"
-        return Card {
-            if local { AppearanceRow() }
-            ForEach(entries) { entry in
-                if local || entry.id != entries.first?.id { Divider().padding(.leading, 14) }
-                SettingRow(entry: entry, preferences: preferences)
-                    .disabled(!catalog.service_here && entry.scope == "service")
+        let hasSections = entries.contains { $0.section != nil }
+        return Group {
+            if hasSections {
+                let buckets = sectioned(entries)
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(buckets, id: \.title) { bucket in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(bucket.title)
+                                .font(Typeface.detail.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
+                            Card {
+                                ForEach(bucket.entries) { entry in
+                                    if entry.id != bucket.entries.first?.id { Divider().padding(.leading, 14) }
+                                    SettingRow(entry: entry, preferences: preferences)
+                                        .disabled(!catalog.service_here && entry.scope == "service")
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Card {
+                    if local { AppearanceRow() }
+                    ForEach(entries) { entry in
+                        if local || entry.id != entries.first?.id { Divider().padding(.leading, 14) }
+                        SettingRow(entry: entry, preferences: preferences)
+                            .disabled(!catalog.service_here && entry.scope == "service")
+                    }
+                }
             }
         }
         .id(preferences.revision)
         // Not .disabled: that would dim the whole page for the moment a save takes.
         .allowsHitTesting(!preferences.busy)
+    }
+
+    private func sectioned(_ entries: [Setting]) -> [(title: String, entries: [Setting])] {
+        let order = ["Speaking", "Listening", "Conversation", "Audio"]
+        let grouped = Dictionary(grouping: entries) { $0.section ?? "Other" }
+        let known = order.compactMap { title in grouped[title].map { (title: title, entries: $0) } }
+        let extras = grouped.keys.filter { !order.contains($0) }.sorted().compactMap { title in
+            grouped[title].map { (title: title, entries: $0) }
+        }
+        return known + extras
     }
 
     @ViewBuilder

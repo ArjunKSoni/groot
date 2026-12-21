@@ -176,3 +176,46 @@ def test_failed_validation_never_replaces_the_live_file(
     assert env.read_text() == original
     assert env.stat().st_ino == inode
     assert list(env.parent.iterdir()) == [env]
+
+
+@pytest.mark.parametrize(
+    ("engine", "expected", "forbidden"),
+    [
+        ("maya", "Ahana", "af_heart"),
+        ("svara", "English (Indian) (Female)", "Ahana"),
+        ("veena", "kavya", "Ahana"),
+        ("indic_parler", "Mary", "kavya"),
+        ("kokoro", "af_heart", "Ahana"),
+        ("piper", "en_US-lessac-medium", "Ahana"),
+    ],
+)
+def test_voice_suggestions_only_include_the_selected_engine(
+    settings: Settings, env: Path, engine: str, expected: str, forbidden: str
+) -> None:
+    # Arrange
+    settings.voice_tts = engine
+
+    # Act
+    rows = {entry["name"]: entry for entry in catalog(settings, env)["settings"]}
+
+    # Assert
+    assert expected in rows["voice_tts_voice"]["suggestions"]
+    assert forbidden not in rows["voice_tts_voice"]["suggestions"]
+
+
+def test_voice_catalog_carries_sections_visibility_labels_and_download_note(
+    settings: Settings, env: Path
+) -> None:
+    # Arrange
+    settings.voice_tts = "maya"
+
+    # Act
+    rows = {entry["name"]: entry for entry in catalog(settings, env)["settings"]}
+
+    # Assert
+    assert rows["voice_tts"]["section"] == "Speaking"
+    assert rows["voice_tts"]["labels"]["maya"].startswith("Maya 2 Native")
+    assert "Downloads when voice restarts" in rows["voice_tts"]["note"]
+    assert rows["voice_kokoro_model"]["when"] == {"voice_tts": ["kokoro"]}
+    assert rows["voice_whisper_model"]["when"] == {"voice_stt": ["whisper"]}
+    assert rows["voice_vosk_model"]["when"] == {"voice_stt": ["vosk"], "voice_wake": ["vosk"]}

@@ -8,7 +8,11 @@ complete, so a model that is there is whole.
 """
 
 import fnmatch
+import json
+import os
 import shutil
+import subprocess
+import sys
 import time
 import zipfile
 from collections.abc import Callable, Iterator
@@ -58,6 +62,144 @@ KOKORO_SUGGESTED = (
     "hm_omega",
     "hm_psi",
 )
+PIPER_SUGGESTED = ("en_US-lessac-medium", "hi_IN-pratham-medium")
+
+# Indian-language TTS models run inside isolated venvs in `<models_dir>/envs/`
+# so they add zero bloat to Groot's .venv and release all memory on switch.
+MAYA_REPO = "maya-research/maya2-native"
+MAYA_CODEC_REPO = "kyutai/moshiko-pytorch-bf16"
+MAYA_CODEC_FILE = "tokenizer-e351c8d8-checkpoint125.safetensors"
+MAYA_VOICES = (
+    "Ahana",
+    "Vaidehi",
+    "Malini",
+    "Charvi",
+    "Jahnavi",
+    "Anirban",
+    "Nakul",
+    "Vasant",
+    "Siddhant",
+    "Satvik",
+    "Abhay",
+    "Nivedita",
+    "Ishwari",
+    "Ritvik",
+    "Vrinda",
+    "Sreekar",
+    "Kayal",
+    "Shaunak",
+    "Akshat",
+    "Tanushree",
+)
+MAYA_DEFAULT_VOICE = "Ahana"
+MAYA_EXCLUDE_SUFFIXES = (".mp4", ".png", ".wav", ".md")
+
+SVARA_REPO = "mlx-community/svara-tts-v1-8bit"
+SNAC_REPO = "mlx-community/snac_24khz"
+SVARA_DEFAULT_VOICES = {"en": "English (Indian) (Female)", "hi": "Hindi (Female)"}
+SVARA_VOICES = (
+    "English (Indian) (Female)",
+    "English (Indian) (Male)",
+    "Hindi (Female)",
+    "Hindi (Male)",
+    "Bengali (Female)",
+    "Bengali (Male)",
+    "Marathi (Female)",
+    "Marathi (Male)",
+    "Telugu (Female)",
+    "Telugu (Male)",
+    "Kannada (Female)",
+    "Kannada (Male)",
+    "Tamil (Female)",
+    "Tamil (Male)",
+    "Malayalam (Female)",
+    "Malayalam (Male)",
+    "Gujarati (Female)",
+    "Gujarati (Male)",
+    "Punjabi (Female)",
+    "Punjabi (Male)",
+    "Assamese (Female)",
+    "Assamese (Male)",
+    "Bhojpuri (Female)",
+    "Bhojpuri (Male)",
+    "Magahi (Female)",
+    "Magahi (Male)",
+    "Maithili (Female)",
+    "Maithili (Male)",
+    "Chhattisgarhi (Female)",
+    "Chhattisgarhi (Male)",
+    "Bodo (Female)",
+    "Bodo (Male)",
+    "Dogri (Female)",
+    "Dogri (Male)",
+    "Nepali (Female)",
+    "Nepali (Male)",
+    "Sanskrit (Female)",
+    "Sanskrit (Male)",
+)
+
+VEENA_REPO = "maya-research/Veena"
+VEENA_DEFAULT_VOICE = "kavya"
+VEENA_VOICES = ("kavya", "agastya", "maitri", "vinaya")
+
+INDIC_PARLER_REPO = "ai4bharat/indic-parler-tts"
+INDIC_PARLER_DEFAULT_VOICES = {"en": "Mary", "hi": "Divya"}
+INDIC_PARLER_VOICES = (
+    "Mary",
+    "Thoma",
+    "Divya",
+    "Rohit",
+    "Aman",
+    "Rani",
+    "Swapna",
+    "Dinesh",
+    "Meera",
+    "Jatin",
+    "Aakash",
+    "Sneha",
+    "Kabir",
+    "Tisha",
+    "Chingkhei",
+    "Thoiba",
+    "Priya",
+    "Tarun",
+    "Gauri",
+    "Nisha",
+    "Raghav",
+    "Kavya",
+    "Ravi",
+    "Vikas",
+    "Riya",
+)
+TOKENIZER_FILES = (
+    "config.json",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "special_tokens_map.json",
+    "spiece.model",
+    "tokenizer.model",
+)
+MLX_PACKAGES = ("mlx-audio",)
+INDIC_PARLER_PACKAGES = ("parler-tts @ git+https://github.com/huggingface/parler-tts",)
+# Human-readable labels and approximate download sizes for Settings.
+TTS_LABELS = {
+    "say": "macOS Say (Built-in)",
+    "kokoro": "Kokoro-82M (Fast, natural)",
+    "maya": "Maya 2 Native (Hinglish, 2.5B)",
+    "svara": "Svara-TTS v1 (19 langs, 8-bit)",
+    "veena": "Veena (Hindi & English, 3B)",
+    "indic_parler": "Indic Parler-TTS (21 langs, gated)",
+    "piper": "Piper (Lightweight)",
+    "espeak": "eSpeak NG (Minimal)",
+}
+TTS_APPROX_SIZE = {
+    "kokoro": "~330 MB",
+    "maya": "~5.4 GB",
+    "svara": "~3.6 GB",
+    "veena": "~7.6 GB",
+    "indic_parler": "~3.8 GB (requires HF_TOKEN)",
+    "piper": "~60 MB",
+}
 # The Whisper sizes Groot offers; the .en ones are English only. Each is the
 # CTranslate2 conversion faster-whisper itself uses, at Systran/faster-whisper-<size>.
 WHISPER_MODELS = (
@@ -73,6 +215,7 @@ WHISPER_MODELS = (
 )
 WHISPER_REPO = "Systran/faster-whisper-{name}"
 HF_TREE = "https://huggingface.co/api/models/{repo}/tree/main"
+HF_TREE_RECURSIVE = "https://huggingface.co/api/models/{repo}/tree/main?recursive=true"
 HF_FILE = "https://huggingface.co/{repo}/resolve/main/{path}"
 # The files faster-whisper loads; the rest of each repository is not needed.
 WHISPER_FILES = (
@@ -197,6 +340,88 @@ def kokoro_voices_path(settings: Settings) -> Path:
     return settings.voice_models_dir / "kokoro" / KOKORO_VOICES_FILE
 
 
+def hf_cache_dir(settings: Settings) -> Path:
+    return settings.voice_models_dir / "hf" / "hub"
+
+
+def hf_repo_dir(settings: Settings, repo: str) -> Path:
+    return hf_cache_dir(settings) / f"models--{repo.replace('/', '--')}"
+
+
+def hf_snapshot_dir(settings: Settings, repo: str) -> Path:
+    return hf_repo_dir(settings, repo) / "snapshots" / "main"
+
+
+def _hf_ready(settings: Settings, repo: str, marker: str = "config.json") -> bool:
+    return (hf_snapshot_dir(settings, repo) / marker).is_file()
+
+
+def mlx_python(settings: Settings) -> Path:
+    return settings.voice_models_dir / "envs" / "mlx" / "bin" / "python"
+
+
+def indic_parler_python(settings: Settings) -> Path:
+    return settings.voice_models_dir / "envs" / "indic_parler" / "bin" / "python"
+
+
+def maya_voice(settings: Settings) -> str:
+    return settings.voice_tts_voice or MAYA_DEFAULT_VOICE
+
+
+def svara_voice(settings: Settings) -> str:
+    if settings.voice_tts_voice:
+        return settings.voice_tts_voice
+    return SVARA_DEFAULT_VOICES.get(language(settings.voice_locale), SVARA_DEFAULT_VOICES["en"])
+
+
+def veena_voice(settings: Settings) -> str:
+    return (settings.voice_tts_voice or VEENA_DEFAULT_VOICE).lower()
+
+
+def indic_parler_voice(settings: Settings) -> str:
+    if settings.voice_tts_voice:
+        return settings.voice_tts_voice
+    return INDIC_PARLER_DEFAULT_VOICES.get(
+        language(settings.voice_locale), INDIC_PARLER_DEFAULT_VOICES["en"]
+    )
+
+
+def tts_model_ready(settings: Settings, engine: str) -> bool:
+    """Whether `engine` is already downloaded and ready on disk (never downloads)."""
+    match engine:
+        case "say" | "espeak":
+            return True
+        case "piper":
+            path = piper_voice_path(settings)
+            return path.is_file() and path.with_suffix(".onnx.json").is_file()
+        case "kokoro":
+            return kokoro_model_path(settings).is_file() and kokoro_voices_path(settings).is_file()
+        case "maya":
+            return (
+                mlx_python(settings).is_file()
+                and _hf_ready(settings, MAYA_REPO, "model.safetensors.index.json")
+                and _hf_ready(settings, MAYA_CODEC_REPO, MAYA_CODEC_FILE)
+            )
+        case "svara":
+            return (
+                mlx_python(settings).is_file()
+                and _hf_ready(settings, SVARA_REPO, "model.safetensors")
+                and _hf_ready(settings, SNAC_REPO, "model.safetensors")
+            )
+        case "veena":
+            return (
+                mlx_python(settings).is_file()
+                and _hf_ready(settings, VEENA_REPO, "model.safetensors.index.json")
+                and _hf_ready(settings, SNAC_REPO, "model.safetensors")
+            )
+        case "indic_parler":
+            return indic_parler_python(settings).is_file() and _hf_ready(
+                settings, INDIC_PARLER_REPO, "model.safetensors"
+            )
+        case _:
+            return False
+
+
 def whisper_dir(settings: Settings) -> Path:
     return settings.voice_models_dir / "whisper"
 
@@ -225,7 +450,7 @@ def whisper_ready(settings: Settings) -> bool:
 
 
 def setup(settings: Settings, report: Report, *, http: httpx2.Client | None = None) -> None:
-    """Downloads every model the voice settings name that isn't here yet."""
+    """Downloads only the models the current voice settings name that aren't here yet."""
     uses = {settings.voice_stt, settings.voice_tts, settings.voice_wake}
     try:
         with _client(http) as client:
@@ -237,6 +462,14 @@ def setup(settings: Settings, report: Report, *, http: httpx2.Client | None = No
                 _piper(settings, report, client)
             if "kokoro" in uses:
                 _kokoro(settings, report, client)
+            if settings.voice_tts == "maya":
+                _maya(settings, report, client)
+            elif settings.voice_tts == "svara":
+                _svara(settings, report, client)
+            elif settings.voice_tts == "veena":
+                _veena(settings, report, client)
+            elif settings.voice_tts == "indic_parler":
+                _indic_parler(settings, report, client)
     except ImportError as exc:
         raise VoiceError("install the requested voice extras with uv sync before setup") from exc
     except httpx2.HTTPError as exc:
@@ -357,29 +590,282 @@ def _kokoro(settings: Settings, report: Report, http: httpx2.Client) -> None:
     report(Progress(label, ready=True))
 
 
+def _hf_token() -> str | None:
+    token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+    if token:
+        return token.strip()
+    token_file = Path.home() / ".cache" / "huggingface" / "token"
+    if token_file.is_file():
+        saved = token_file.read_text(encoding="utf-8").strip()
+        if saved:
+            return saved
+    return None
+
+
+def _hf_headers(token: str | None) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
+def _find_uv() -> str:
+    found = shutil.which("uv") or str(Path.home() / ".local" / "bin" / "uv")
+    if Path(found).is_file():
+        return found
+    raise VoiceError("uv is needed to install this voice runtime: install it from astral.sh/uv")
+
+
+def _ensure_venv(
+    settings: Settings,
+    env_name: str,
+    python_version: str,
+    packages: tuple[str, ...],
+    label: str,
+    report: Report,
+) -> Path:
+    env_dir = settings.voice_models_dir / "envs" / env_name
+    python = env_dir / "bin" / "python"
+    if python.is_file():
+        return python
+    if sys.platform != "darwin" and env_name == "mlx":
+        raise VoiceError(f"{label} needs Apple Silicon (macOS)")
+    uv = _find_uv()
+    report(Progress(label, 0, 0))
+    env = {
+        **os.environ,
+        "UV_CACHE_DIR": str(settings.voice_models_dir / "uv-cache"),
+        "UV_PYTHON_INSTALL_DIR": str(settings.voice_models_dir / "python"),
+    }
+    with _staging(env_dir.parent) as folder:
+        staged = folder / env_name
+        venv = subprocess.run(
+            [uv, "venv", "--quiet", "--python", python_version, str(staged)],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        if venv.returncode != 0:
+            raise VoiceError(f"could not create {label}: {venv.stderr.strip()[:200]}")
+        install = subprocess.run(
+            [uv, "pip", "install", "--quiet", *packages],
+            capture_output=True,
+            text=True,
+            env={**env, "VIRTUAL_ENV": str(staged)},
+        )
+        if install.returncode != 0:
+            raise VoiceError(f"could not install {label}: {install.stderr.strip()[:200]}")
+        staged.rename(env_dir)
+    report(Progress(label, ready=True))
+    return python
+
+
+def _hf_download_repo(
+    settings: Settings,
+    http: httpx2.Client,
+    repo: str,
+    label: str,
+    report: Report,
+    *,
+    marker: str,
+    include: tuple[str, ...] | None = None,
+    exclude_suffixes: tuple[str, ...] = (),
+    only_files: tuple[str, ...] | None = None,
+    recursive: bool = False,
+    token: str | None = None,
+) -> Path:
+    snapshot = hf_snapshot_dir(settings, repo)
+    if (snapshot / marker).is_file():
+        report(Progress(label, ready=True))
+        return snapshot
+
+    headers = _hf_headers(token)
+    if only_files is not None:
+        files = [_File(HF_FILE.format(repo=repo, path=name), name) for name in only_files]
+    else:
+        tree_url = (HF_TREE_RECURSIVE if recursive else HF_TREE).format(repo=repo)
+        reply = http.get(tree_url, headers=headers)
+        if reply.status_code in (401, 403):
+            raise VoiceError(
+                f"{repo} requires Hugging Face access: accept its terms at "
+                f"https://huggingface.co/{repo} and set HF_TOKEN or run `hf auth login`"
+            )
+        if reply.is_error:
+            raise VoiceError(f"cannot find {repo}: HTTP {reply.status_code}")
+        files = []
+        for entry in reply.json():
+            if entry.get("type") != "file":
+                continue
+            path = str(entry["path"])
+            if include is not None and not any(fnmatch.fnmatch(path, pat) for pat in include):
+                continue
+            if exclude_suffixes and path.endswith(exclude_suffixes):
+                continue
+            size = (entry.get("lfs") or {}).get("size") or entry.get("size")
+            files.append(_File(HF_FILE.format(repo=repo, path=path), path, size))
+    if not any(f.name == marker for f in files):
+        raise VoiceError(f"{repo} is missing expected file {marker}")
+
+    repo_dir = hf_repo_dir(settings, repo)
+    snapshots_parent = repo_dir / "snapshots"
+    with _staging(snapshots_parent) as folder:
+        staged = folder / "main"
+        staged.mkdir(parents=True, exist_ok=True)
+        _download(http, files, staged, label, report, headers=headers)
+        if snapshot.exists():
+            shutil.rmtree(snapshot)
+        staged.rename(snapshot)
+    refs = repo_dir / "refs"
+    refs.mkdir(parents=True, exist_ok=True)
+    (refs / "main").write_text("main", encoding="utf-8")
+    report(Progress(label, ready=True))
+    return snapshot
+
+
+def _maya(settings: Settings, report: Report, http: httpx2.Client) -> None:
+    _ensure_venv(settings, "mlx", "3.13", MLX_PACKAGES, "the MLX speech runtime", report)
+    _hf_download_repo(
+        settings,
+        http,
+        MAYA_CODEC_REPO,
+        "the Mimi audio codec",
+        report,
+        marker=MAYA_CODEC_FILE,
+        only_files=(MAYA_CODEC_FILE,),
+    )
+    _hf_download_repo(
+        settings,
+        http,
+        MAYA_REPO,
+        "the Maya 2 Native voice model",
+        report,
+        marker="model.safetensors.index.json",
+        exclude_suffixes=MAYA_EXCLUDE_SUFFIXES,
+        recursive=True,
+    )
+
+
+def _svara(settings: Settings, report: Report, http: httpx2.Client) -> None:
+    _ensure_venv(settings, "mlx", "3.13", MLX_PACKAGES, "the MLX speech runtime", report)
+    _hf_download_repo(
+        settings,
+        http,
+        SNAC_REPO,
+        "the SNAC audio codec",
+        report,
+        marker="model.safetensors",
+        only_files=("config.json", "model.safetensors"),
+    )
+    _hf_download_repo(
+        settings,
+        http,
+        SVARA_REPO,
+        "the Svara-TTS v1 voice model",
+        report,
+        marker="model.safetensors",
+        exclude_suffixes=(".md",),
+    )
+
+
+def _veena(settings: Settings, report: Report, http: httpx2.Client) -> None:
+    _ensure_venv(settings, "mlx", "3.13", MLX_PACKAGES, "the MLX speech runtime", report)
+    _hf_download_repo(
+        settings,
+        http,
+        SNAC_REPO,
+        "the SNAC audio codec",
+        report,
+        marker="model.safetensors",
+        only_files=("config.json", "model.safetensors"),
+    )
+    _hf_download_repo(
+        settings,
+        http,
+        VEENA_REPO,
+        "the Veena voice model",
+        report,
+        marker="model.safetensors.index.json",
+        exclude_suffixes=(".md",),
+    )
+
+
+def _indic_parler(settings: Settings, report: Report, http: httpx2.Client) -> None:
+    token = _hf_token()
+    _ensure_venv(
+        settings,
+        "indic_parler",
+        "3.12",
+        INDIC_PARLER_PACKAGES,
+        "the Indic Parler-TTS runtime",
+        report,
+    )
+    snapshot = _hf_download_repo(
+        settings,
+        http,
+        INDIC_PARLER_REPO,
+        "the Indic Parler-TTS voice model",
+        report,
+        marker="model.safetensors",
+        exclude_suffixes=(".md",),
+        token=token,
+    )
+    config_file = snapshot / "config.json"
+    if config_file.is_file():
+        config = json.loads(config_file.read_text(encoding="utf-8"))
+        encoder_repo = (config.get("text_encoder") or {}).get("_name_or_path")
+        if isinstance(encoder_repo, str) and "/" in encoder_repo:
+            _hf_download_repo(
+                settings,
+                http,
+                encoder_repo,
+                f"the tokenizer for {encoder_repo}",
+                report,
+                marker="tokenizer.json",
+                include=TOKENIZER_FILES,
+                token=token,
+            )
+
+
 @contextmanager
 def _staging(parent: Path) -> Iterator[Path]:
     """A hidden folder beside the models to download into. Its files move into
     place only once all of them arrived; whatever is left is deleted."""
     parent.mkdir(parents=True, exist_ok=True)
+    # Remove staging folders abandoned if a previous download was killed.
+    for leftover in parent.glob(".download-*"):
+        if leftover.is_dir():
+            shutil.rmtree(leftover, ignore_errors=True)
     with TemporaryDirectory(dir=parent, prefix=".download-") as folder:
         yield Path(folder)
 
 
 def _download(
-    http: httpx2.Client, files: list[_File], folder: Path, label: str, report: Report
+    http: httpx2.Client,
+    files: list[_File],
+    folder: Path,
+    label: str,
+    report: Report,
+    *,
+    headers: dict[str, str] | None = None,
 ) -> None:
     """Fetches `files` into `folder`, reporting bytes across all of them."""
-    sizes = [file.size if file.size is not None else _size(http, file.url) for file in files]
+    sizes = [
+        file.size if file.size is not None else _size(http, file.url, headers=headers)
+        for file in files
+    ]
     total = sum(sizes)
     done = 0
     last = 0.0
     report(Progress(label, 0, total))
     for file in files:
-        with http.stream("GET", file.url) as reply:
+        destination = folder / file.name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with http.stream("GET", file.url, headers=headers or {}) as reply:
+            if reply.status_code in (401, 403):
+                raise VoiceError(
+                    f"access denied downloading {label}: accept its terms on Hugging Face "
+                    "and set HF_TOKEN or run `hf auth login`"
+                )
             if reply.is_error:
                 raise VoiceError(f"cannot download {label}: HTTP {reply.status_code}")
-            with (folder / file.name).open("wb") as out:
+            with destination.open("wb") as out:
                 for chunk in reply.iter_bytes(CHUNK_BYTES):
                     out.write(chunk)
                     done += len(chunk)
@@ -389,9 +875,14 @@ def _download(
     report(Progress(label, done, max(total, done)))
 
 
-def _size(http: httpx2.Client, url: str) -> int:
+def _size(http: httpx2.Client, url: str, *, headers: dict[str, str] | None = None) -> int:
     """A file's size before downloading it; 0 when the server doesn't say."""
-    reply = http.head(url)
+    reply = http.head(url, headers=headers or {})
+    if reply.status_code in (401, 403):
+        raise VoiceError(
+            "access denied downloading model: accept its terms on Hugging Face "
+            "and set HF_TOKEN or run `hf auth login`"
+        )
     if reply.is_error:
         raise VoiceError(f"cannot download {url}: HTTP {reply.status_code}")
     return int(reply.headers.get("x-linked-size") or reply.headers.get("content-length") or 0)

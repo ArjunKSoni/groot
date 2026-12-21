@@ -234,3 +234,132 @@ def test_the_log_gets_a_line_per_tenth_of_a_download(capsys: pytest.CaptureFixtu
     lines = capsys.readouterr().err.splitlines()
     assert [line.split("(")[-1] for line in lines[:-1]] == ["0%)…", "10%)…", "99%)…"]
     assert lines[-1] == "voice: The Whisper model base is ready."
+
+
+def test_selecting_maya_downloads_only_maya_and_mimi_codec(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    from groot.voice.models import (
+        MAYA_CODEC_FILE,
+        MAYA_CODEC_REPO,
+        MAYA_REPO,
+        hf_snapshot_dir,
+        mlx_python,
+        tts_model_ready,
+    )
+
+    settings = voice_settings(tmp_path, voice_stt="apple", voice_tts="maya", voice_wake="phrase")
+    python = mlx_python(settings)
+    python.parent.mkdir(parents=True)
+    python.write_text("#!/bin/sh\n")
+    maya_tree = [
+        {"type": "file", "path": "config.json", "size": 5},
+        {"type": "file", "path": "model.safetensors.index.json", "size": 10},
+        {"type": "file", "path": "demo.mp4", "size": 999},
+        {"type": "file", "path": "samples/a.wav", "size": 999},
+    ]
+    requested: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requested.append(f"{request.method} {request.url.path}")
+        if request.url.path.startswith("/api/models/"):
+            return httpx2.Response(200, json=maya_tree)
+        content = b"x" * 10
+        return httpx2.Response(
+            200,
+            headers={"content-length": str(len(content))},
+            content=b"" if request.method == "HEAD" else content,
+        )
+
+    monkeypatch.setattr("groot.voice.models.sys.platform", "darwin")
+
+    # Act
+    setup(settings, lambda _: None, http=httpx2.Client(transport=httpx2.MockTransport(handler)))
+
+    # Assert
+    assert tts_model_ready(settings, "maya")
+    assert not tts_model_ready(settings, "svara")
+    assert not tts_model_ready(settings, "veena")
+    assert (hf_snapshot_dir(settings, MAYA_REPO) / "model.safetensors.index.json").is_file()
+    assert (hf_snapshot_dir(settings, MAYA_CODEC_REPO) / MAYA_CODEC_FILE).is_file()
+    assert not any(path.endswith((".mp4", ".wav")) for path in requested)
+
+
+def test_selecting_svara_downloads_svara_and_snac(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    from groot.voice.models import (
+        SNAC_REPO,
+        SVARA_REPO,
+        hf_snapshot_dir,
+        mlx_python,
+        tts_model_ready,
+    )
+
+    settings = voice_settings(tmp_path, voice_stt="apple", voice_tts="svara", voice_wake="phrase")
+    python = mlx_python(settings)
+    python.parent.mkdir(parents=True)
+    python.write_text("#!/bin/sh\n")
+    svara_tree = [
+        {"type": "file", "path": "config.json", "size": 5},
+        {"type": "file", "path": "model.safetensors", "size": 20},
+        {"type": "file", "path": "README.md", "size": 99},
+    ]
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.startswith("/api/models/"):
+            return httpx2.Response(200, json=svara_tree)
+        body = b"s" * 20
+        return httpx2.Response(
+            200,
+            headers={"content-length": str(len(body))},
+            content=b"" if request.method == "HEAD" else body,
+        )
+
+    monkeypatch.setattr("groot.voice.models.sys.platform", "darwin")
+
+    # Act
+    setup(settings, lambda _: None, http=httpx2.Client(transport=httpx2.MockTransport(handler)))
+
+    # Assert
+    assert tts_model_ready(settings, "svara")
+    assert (hf_snapshot_dir(settings, SVARA_REPO) / "model.safetensors").is_file()
+    assert (hf_snapshot_dir(settings, SNAC_REPO) / "model.safetensors").is_file()
+
+
+def test_gated_indic_parler_reports_huggingface_login_hint(tmp_path: Path) -> None:
+    # Arrange
+    from groot.voice.models import indic_parler_python
+
+    settings = voice_settings(
+        tmp_path, voice_stt="apple", voice_tts="indic_parler", voice_wake="phrase"
+    )
+    python = indic_parler_python(settings)
+    python.parent.mkdir(parents=True)
+    python.write_text("#!/bin/sh\n")
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(401)
+
+    # Act & Assert
+    with pytest.raises(VoiceError, match="HF_TOKEN"):
+        setup(settings, lambda _: None, http=httpx2.Client(transport=httpx2.MockTransport(handler)))
+
+
+def test_staging_removes_abandoned_download_folders(tmp_path: Path) -> None:
+    # Arrange
+    from groot.voice.models import _staging
+
+    stale = tmp_path / ".download-abandoned"
+    stale.mkdir()
+    (stale / "partial.bin").write_bytes(b"half")
+
+    # Act
+    with _staging(tmp_path):
+        exists_during = stale.exists()
+
+    # Assert
+    assert not exists_during
+    assert list(tmp_path.iterdir()) == []

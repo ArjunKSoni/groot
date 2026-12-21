@@ -30,6 +30,8 @@ def setting(
     help: str,
     scope: Scope = "service",
     provider: str | None = None,
+    section: str | None = None,
+    when: dict[str, tuple[str, ...]] | None = None,
     default_factory: Callable[[], Any] | None = None,
     **constraints: Any,
 ) -> Any:
@@ -37,8 +39,15 @@ def setting(
     its group, one line of help, and who reads it (the service, the clients on
     this machine, or both), so a change restarts the right program. A setting
     for one model provider names it, and Settings shows it only while that
-    provider is chosen."""
-    extra: JsonDict = {"group": group, "scope": scope, "provider": provider}
+    provider is chosen. `section` groups rows into cards on a page, and `when`
+    shows a row only while another setting matches one of the listed values."""
+    extra: JsonDict = {
+        "group": group,
+        "scope": scope,
+        "provider": provider,
+        "section": section,
+        "when": {key: list(values) for key, values in when.items()} if when else None,
+    }
     if default_factory is not None:
         return Field(
             default_factory=default_factory,
@@ -206,30 +215,35 @@ class Settings(BaseSettings):
     voice_locale: str = setting(
         "en-IN",
         group="Voice",
+        section="Speaking",
         help="The language you speak: en-IN, en-US, hi-IN...",
         scope="client",
     )
     voice_stt: str = setting(
         group="Voice",
+        section="Listening",
         help="Speech to text: apple (Mac), whisper or vosk.",
         scope="client",
         default_factory=_on_mac("apple", "whisper"),
     )
     voice_tts: str = setting(
         group="Voice",
-        help="Text to speech: say (Mac), kokoro (the most natural), piper or espeak.",
+        section="Speaking",
+        help="Text to speech engine. Heavy models download only when selected and stop "
+        "completely when you switch.",
         scope="both",
         default_factory=_on_mac("say", "piper"),
     )
     voice_tts_voice: str = setting(
         "",
         group="Voice",
-        help="The voice: a `say -v` name, a Kokoro voice (af_heart), a Piper voice "
-        "(en_US-lessac-medium) or an espeak voice. Empty: the default for your language.",
+        section="Speaking",
+        help="Voice for the selected speech engine. Empty uses its default for your language.",
         scope="both",
     )
     voice_wake: str = setting(
         group="Voice",
+        section="Listening",
         help="How wake phrases are heard: phrase (the transcriber) or vosk (a light listener).",
         scope="client",
         default_factory=_on_mac("phrase", "vosk"),
@@ -237,18 +251,21 @@ class Settings(BaseSettings):
     voice_wake_phrases: str = setting(
         "hey groot, groot",
         group="Voice",
+        section="Conversation",
         help="What wakes Groot while armed, comma separated.",
         scope="client",
     )
     voice_sleep_phrases: str = setting(
         "that's all, thanks groot, thank you groot, go to sleep",
         group="Voice",
+        section="Conversation",
         help="What puts Groot back to sleep, comma separated.",
         scope="client",
     )
     voice_interrupt_phrases: str = setting(
         "stop, wait, hold on, hang on, groot",
         group="Voice",
+        section="Conversation",
         help="What stops Groot mid-answer to listen, comma separated. The wake phrase does "
         "too; other speech and noise never do.",
         scope="client",
@@ -256,6 +273,7 @@ class Settings(BaseSettings):
     voice_awake_seconds: int = setting(
         20,
         group="Voice",
+        section="Conversation",
         help="Seconds of silence before an awake Groot sleeps again.",
         scope="client",
         ge=5,
@@ -264,6 +282,7 @@ class Settings(BaseSettings):
     voice_pause_seconds: float = setting(
         1.2,
         group="Voice",
+        section="Conversation",
         help="A pause this long ends what you are saying.",
         scope="client",
         ge=0.5,
@@ -272,11 +291,13 @@ class Settings(BaseSettings):
     voice_arm_at_start: bool = setting(
         False,
         group="Voice",
+        section="Conversation",
         help="Listen for wake phrases as soon as the voice runtime starts (the Pi).",
         scope="client",
     )
     voice_chimes: Literal["system", "tones", "off"] = setting(
         group="Voice",
+        section="Audio",
         help="Listening sounds: system (macOS sounds), tones, or off.",
         scope="client",
         default_factory=_on_mac("system", "tones"),
@@ -284,11 +305,15 @@ class Settings(BaseSettings):
     voice_whisper_model: str = setting(
         "base",
         group="Voice",
+        section="Listening",
+        when={"voice_stt": ("whisper",)},
         help="Whisper model: tiny, base, small... (.en models are English only).",
         scope="client",
     )
     voice_kokoro_model: Literal["fp32", "fp16", "int8"] = setting(
         group="Voice",
+        section="Speaking",
+        when={"voice_tts": ("kokoro",)},
         help="Kokoro's precision: fp32 sounds best (326 MB), int8 is smallest and fastest "
         "on a Pi (114 MB).",
         scope="client",
@@ -297,12 +322,15 @@ class Settings(BaseSettings):
     voice_vosk_model: str = setting(
         "",
         group="Voice",
+        section="Listening",
+        when={"voice_stt": ("vosk",), "voice_wake": ("vosk",)},
         help="Vosk model folder name in the models directory. Empty: the small one for your "
         "language.",
         scope="client",
     )
     voice_mic: str = setting(
         group="Voice",
+        section="Audio",
         help="Microphone: apple (Mac; takes out what the Mac plays, so music doesn't drown "
         "you out or get heard as a question) or portaudio.",
         scope="client",
@@ -311,6 +339,7 @@ class Settings(BaseSettings):
     voice_input_device: str = setting(
         "",
         group="Voice",
+        section="Audio",
         help="Input device, by name (`groot voice-devices`); by number only with the portaudio "
         "microphone. Empty: the default.",
         scope="client",
@@ -318,6 +347,7 @@ class Settings(BaseSettings):
     voice_output_device: str = setting(
         "",
         group="Voice",
+        section="Audio",
         help="Speaker, by name or number (`groot voice-devices`). Empty: the default.",
         scope="both",
     )

@@ -323,19 +323,33 @@ def cmd_voice(settings: Settings, args: argparse.Namespace) -> None:
     # progress for the client (the Mac's panel and Settings, the Pi's journal).
     setup(settings, lambda progress: emit(progress.event()))
     transcriber = build_transcriber(settings)
+    synthesizer = build_synthesizer(settings)
     engines = Engines(
         transcriber=transcriber,
-        synthesizer=build_synthesizer(settings),
+        synthesizer=synthesizer,
         wake=build_wake(settings, transcriber),
         microphone=build_microphone(settings),
         chimes=build_chimes(settings),
     )
-    engines.prepare()
+    try:
+        engines.prepare()
+    except BaseException:
+        synthesizer.close()
+        raise
     abilities = ClientAbilities(name=args.client, can_fill=args.fill, can_control=args.control)
     runtime = VoiceRuntime(settings, engines, HttpService(settings), emit, abilities)
+    import signal
+
+    def _stop_on_term(_signum: int, _frame: object) -> None:
+        raise KeyboardInterrupt
+
+    previous_term = signal.signal(signal.SIGTERM, _stop_on_term)
     try:
         asyncio.run(serve(runtime, settings.voice_socket_path, stdio=args.stdio))
     except KeyboardInterrupt:
+        pass
+    finally:
+        signal.signal(signal.SIGTERM, previous_term)
         runtime.close()
 
 
