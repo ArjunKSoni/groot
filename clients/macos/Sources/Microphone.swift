@@ -6,7 +6,7 @@ import CoreAudio
 /// `Groot --mic [name]`: records the microphone (the default one, or the input
 /// device with this name) with voice processing on, which removes whatever
 /// this Mac is playing, music from any app and Groot's own voice, and lowers
-/// background noise. Other audio is turned down as little as macOS allows.
+/// background noise. Other audio is turned down a little while someone speaks.
 /// It stays running for the voice runtime, which sends `start` and `stop`
 /// lines on stdin to open and close the microphone: setting up voice
 /// processing takes a third of a second, starting it again a sixth. While

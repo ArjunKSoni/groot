@@ -90,8 +90,8 @@ On a Mac the helper records the microphone with Apple's voice processing
 any app, a video, or Groot's own answer, is taken out before anything
 listens, so it neither drowns your voice nor reaches Groot as words: lyrics
 are not heard as a follow-up question or a stop phrase. Background noise is
-lowered too. While the microphone is open, macOS turns other audio down as
-little as it allows. It needs a second to adjust when a sound starts, so the
+lowered too. While you speak, macOS turns other audio down a little, and back
+up when you stop. It needs a second to adjust when a sound starts, so the
 first words of a new song can still get through.
 
 Sound from another device, such as a TV or a speaker in the room, is not
