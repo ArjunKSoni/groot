@@ -24,8 +24,10 @@ func recordMicrophone(device name: String?) throws {
         guard status == noErr else { throw HelperError("Cannot use the microphone \(name).") }
     }
     try input.setVoiceProcessingEnabled(true)
+    // The level counts only with advanced ducking, which also lowers other
+    // audio only while someone speaks; without it macOS ducks it hard throughout.
     input.voiceProcessingOtherAudioDuckingConfiguration = .init(
-        enableAdvancedDucking: false, duckingLevel: .min)
+        enableAdvancedDucking: true, duckingLevel: .min)
     // Voice processing reports several identical channels; the first is enough.
     let captured = input.outputFormat(forBus: 0)
     guard let mono = AVAudioFormat(standardFormatWithSampleRate: captured.sampleRate, channels: 1),
