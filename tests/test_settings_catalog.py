@@ -7,8 +7,10 @@ from pydantic import SecretStr
 from groot.config import Settings
 from groot.errors import ConfigError, LLMError, VoiceError
 from groot.llm.anthropic import AnthropicProvider
+from groot.llm.chatgpt import ChatGPTProvider
 from groot.llm.openai import OpenAIProvider
 from groot.llm.openai_compatible import OpenAICompatibleProvider
+from groot.llm.registry import PROVIDERS
 from groot.settings_catalog import catalog, change, live_suggestions
 from groot.voice.registry import SYNTHESIZERS, TRANSCRIBERS, WAKE_DETECTORS
 
@@ -52,6 +54,7 @@ def test_free_text_settings_come_with_suggestions(settings: Settings, env: Path)
 
     # Assert
     assert rows["anthropic_model"]["suggestions"][0] == "claude-opus-5-5"
+    assert rows["chatgpt_model"]["suggestions"][0] == "gpt-6.2-sol"
     assert "Asia/Kolkata" in rows["timezone"]["suggestions"]
     assert "base.en" in rows["voice_whisper_model"]["suggestions"]
     assert rows["holds_calendar_id"]["suggestions"] == [
@@ -70,6 +73,9 @@ async def test_live_suggestions_keep_what_answered_and_skip_what_failed(
     async def listed(cls: type, settings: Settings) -> list[str]:
         return ["claude-opus-5-5", "claude-sonnet-5-5"]
 
+    async def plan(cls: type, settings: Settings) -> list[str]:
+        return ["gpt-6.3-astra", "gpt-6.2-sol"]
+
     async def unreachable(cls: type, settings: Settings) -> list[str]:
         raise LLMError("Could not reach OpenAI.")
 
@@ -80,6 +86,7 @@ async def test_live_suggestions_keep_what_answered_and_skip_what_failed(
         raise VoiceError("install PortAudio")
 
     monkeypatch.setattr(AnthropicProvider, "list_models", classmethod(listed))
+    monkeypatch.setattr(ChatGPTProvider, "list_models", classmethod(plan))
     monkeypatch.setattr(OpenAIProvider, "list_models", classmethod(unreachable))
     monkeypatch.setattr(OpenAICompatibleProvider, "list_models", classmethod(none_listed))
     monkeypatch.setattr("groot.voice.audio.device_names", no_audio)
@@ -91,10 +98,25 @@ async def test_live_suggestions_keep_what_answered_and_skip_what_failed(
 
     # Assert
     assert found["anthropic_model"] == ["claude-opus-5-5", "claude-sonnet-5-5"]
+    assert found["chatgpt_model"] == ["gpt-6.3-astra", "gpt-6.2-sol"]
     assert found["voice_tts_voice"] == ["Aman", "Lekha"]
     assert "openai_model" not in found
     assert "compat_model" not in found
     assert "voice_input_device" not in found
+
+
+def test_a_providers_own_settings_name_it(settings: Settings, env: Path) -> None:
+    # Act
+    rows = {entry["name"]: entry for entry in catalog(settings, env)["settings"]}
+
+    # Assert
+    assert rows["chatgpt_model"]["provider"] == "chatgpt"
+    assert rows["anthropic_model"]["provider"] == "anthropic"
+    assert rows["openai_model"]["provider"] == "openai"
+    assert rows["compat_api_key"]["provider"] == "openai_compatible"
+    assert rows["llm_provider"]["provider"] is None
+    assert rows["effort"]["provider"] is None
+    assert {row["provider"] for row in rows.values()} - {None} <= set(PROVIDERS)
 
 
 def test_change_keeps_comments_order_and_owner_only_access(env: Path) -> None:

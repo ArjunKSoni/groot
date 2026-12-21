@@ -29,13 +29,16 @@ def setting(
     group: str,
     help: str,
     scope: Scope = "service",
+    provider: str | None = None,
     default_factory: Callable[[], Any] | None = None,
     **constraints: Any,
 ) -> Any:
     """A setting with what `groot settings` and the helper's Settings window show:
     its group, one line of help, and who reads it (the service, the clients on
-    this machine, or both), so a change restarts the right program."""
-    extra: JsonDict = {"group": group, "scope": scope}
+    this machine, or both), so a change restarts the right program. A setting
+    for one model provider names it, and Settings shows it only while that
+    provider is chosen."""
+    extra: JsonDict = {"group": group, "scope": scope, "provider": provider}
     if default_factory is not None:
         return Field(
             default_factory=default_factory,
@@ -83,12 +86,20 @@ class Settings(BaseSettings):
     llm_provider: str = setting(
         "anthropic", group="Model", help="Which model provider answers questions."
     )
-    anthropic_model: str = setting("claude-opus-5-5", group="Model", help="Anthropic model.")
+    anthropic_model: str = setting(
+        "claude-opus-5-5", group="Model", help="Anthropic model.", provider="anthropic"
+    )
     openai_model: str = setting(
-        "", group="Model", help="OpenAI model, to use or compare OpenAI models."
+        "",
+        group="Model",
+        help="OpenAI model, to use or compare OpenAI models.",
+        provider="openai",
     )
     chatgpt_model: str = setting(
-        "gpt-6.2-sol", group="Model", help="Model for your ChatGPT plan after groot chatgpt-login."
+        "gpt-6.2-sol",
+        group="Model",
+        help="Model for your ChatGPT plan after groot chatgpt-login.",
+        provider="chatgpt",
     )
     # Any OpenAI-compatible Chat Completions server, such as OCP on your Claude
     # subscription (docs/ocp.md). Plain http only to this machine.
@@ -97,12 +108,19 @@ class Settings(BaseSettings):
         group="Model",
         help="OpenAI-compatible server (OCP): https, or http to this machine.",
         scope="both",
+        provider="openai_compatible",
     )
     compat_model: str = setting(
-        "claude-opus-5-5", group="Model", help="Model name on the compatible server."
+        "claude-opus-5-5",
+        group="Model",
+        help="Model name on the compatible server.",
+        provider="openai_compatible",
     )
     compat_api_key: SecretStr = setting(
-        SecretStr(""), group="Model", help="Key for the compatible server, if it needs one."
+        SecretStr(""),
+        group="Model",
+        help="Key for the compatible server, if it needs one.",
+        provider="openai_compatible",
     )
     # The longest request body the server takes, in characters. OCP refuses
     # anything over its CLAUDE_MAX_BODY_SIZE (5,242,880 by default) with a 413;
@@ -111,6 +129,7 @@ class Settings(BaseSettings):
         5_000_000,
         group="Model",
         help="Longest request the compatible server takes, in characters.",
+        provider="openai_compatible",
         ge=100_000,
     )
     effort: Effort = setting("medium", group="Model", help="How hard the model thinks.")

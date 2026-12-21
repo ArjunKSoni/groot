@@ -56,6 +56,15 @@ INCLUDE: list[ResponseIncludable] = ["reasoning.encrypted_content"]
 class ChatGPTProvider(BaseLLMProvider):
     name = "chatgpt"
     model_setting = "chatgpt_model"
+    # The models OpenAI's Sign in with ChatGPT guide names, for when the plan can't be asked.
+    known_models = ("gpt-6.2-sol", "gpt-6.1-sol")
+
+    @classmethod
+    async def list_models(cls, settings: Settings) -> list[str]:
+        """The models the signed-in plan offers, in the plan's own order."""
+        provider = cls(settings)
+        async with provider.client():
+            return await provider.plan_models()
 
     def __init__(
         self,
@@ -79,6 +88,23 @@ class ChatGPTProvider(BaseLLMProvider):
                 api_key=self._tokens.access_token, base_url=RESOURCE, max_retries=0
             )
         return self._client
+
+    async def plan_models(self) -> list[str]:
+        """The plan's catalog at /models names each model by `slug`. Only those
+        it marks `visibility: list` are meant to be offered; the rest are internal."""
+        with mapped_errors(SERVICE, credentials_hint=LOGIN_HINT), _plan_errors():
+            catalog = await self.client().get("/models", cast_to=object)
+        models = catalog.get("models") if isinstance(catalog, dict) else None
+        if not isinstance(models, list):
+            raise LLMError(f"{SERVICE} sent a model list Groot could not read.")
+        return [
+            model["slug"]
+            for model in models
+            if isinstance(model, dict)
+            and isinstance(model.get("slug"), str)
+            and model.get("visibility") == "list"
+            and model.get("supported_in_api", True)
+        ]
 
     def open_session(self, *, system: str, tools: Sequence[ToolSpec]) -> LLMSession:
         return ChatGPTSession(self, system=system, tools=[to_tool_param(t) for t in tools])

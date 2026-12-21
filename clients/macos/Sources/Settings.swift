@@ -13,6 +13,8 @@ private struct Catalog: Decodable {
 
 private struct Setting: Identifiable, Decodable {
     let name, group, help, scope, kind: String
+    /// The model provider this setting is for; shown only while it is chosen.
+    let provider: String?
     let value: JSONValue
     let choices: [String]
     /// Values worth offering for free text; any other value still goes.
@@ -500,7 +502,10 @@ private struct SettingsView: View {
     }
 
     private func settings(_ catalog: Catalog) -> some View {
-        let entries = catalog.settings.filter { $0.group == group }
+        // A model provider's own settings show only while it answers: choosing
+        // ChatGPT brings up its model menu, and hides the others.
+        let chosen = catalog.settings.first { $0.name == "llm_provider" }?.value.text
+        let entries = catalog.settings.filter { $0.group == group && ($0.provider == nil || $0.provider == chosen) }
         // The helper's own settings come first; they never touch the service.
         let local = group == "General"
         return Card {

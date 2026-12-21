@@ -140,6 +140,8 @@ def catalog(settings: Settings, path: Path) -> dict[str, Any]:
                 "env": env_name(name),
                 "group": extra.get("group", "Other"),
                 "scope": extra.get("scope", "service"),
+                # A model provider's own setting: shown only while it is the provider.
+                "provider": extra.get("provider"),
                 "help": field.description or "",
                 "kind": _kind(field, choices),
                 "choices": choices,

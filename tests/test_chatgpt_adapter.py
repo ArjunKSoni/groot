@@ -282,3 +282,46 @@ def test_registered_with_a_default_model(tmp_path: Path) -> None:
     # Assert
     assert isinstance(llm, ChatGPTProvider)
     assert llm.model == "gpt-6.2-sol"
+
+
+async def test_plan_offers_only_the_models_it_lists_in_its_own_order(tmp_path: Path) -> None:
+    # Arrange
+    sent: list[httpx2.Request] = []
+    catalog = {
+        "models": [
+            {"slug": "gpt-6.3-astra", "visibility": "list", "supported_in_api": True},
+            {"slug": "gpt-reserve", "visibility": "hide", "supported_in_api": True},
+            {"slug": "gpt-6.2-sol", "visibility": "list", "supported_in_api": True},
+            {"slug": "gpt-app-only", "visibility": "list", "supported_in_api": False},
+            {"visibility": "list"},
+        ]
+    }
+    llm = provider(tmp_path, [httpx2.Response(200, json=catalog)], sent)
+
+    # Act
+    models = await llm.plan_models()
+
+    # Assert
+    assert models == ["gpt-6.3-astra", "gpt-6.2-sol"]
+    assert sent[0].url.path == "/v1/models"
+    assert sent[0].headers["authorization"] == "Bearer plan-token"
+
+
+async def test_a_model_list_that_cannot_be_read_is_an_error(tmp_path: Path) -> None:
+    # Arrange
+    llm = provider(tmp_path, [httpx2.Response(200, json={"data": []})], [])
+
+    # Act & Assert
+    with pytest.raises(LLMError, match="model list"):
+        await llm.plan_models()
+
+
+async def test_signed_out_lists_no_models_and_names_the_login_command(tmp_path: Path) -> None:
+    # Arrange
+    sent: list[httpx2.Request] = []
+    llm = provider(tmp_path, [], sent, auth=tmp_path / "missing.json")
+
+    # Act & Assert
+    with pytest.raises(LLMError, match="groot chatgpt-login"):
+        await llm.plan_models()
+    assert sent == []
