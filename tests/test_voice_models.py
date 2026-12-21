@@ -19,7 +19,7 @@ from groot.voice.models import (
     whisper_model_path,
 )
 
-WHISPER_TREE = [
+WHISPER_TREE: list[dict[str, Any]] = [
     {"type": "file", "path": "config.json", "size": 10},
     {"type": "file", "path": "model.bin", "size": 30, "lfs": {"size": 3000}},
     {"type": "file", "path": "tokenizer.json", "size": 20},
@@ -33,13 +33,15 @@ def voice_settings(tmp_path: Path, **values: Any) -> Settings:
     return Settings(timezone="Asia/Kolkata", data_dir=tmp_path, _env_file=None, **values)
 
 
-def server(files: dict[str, bytes], requested: list[str]) -> httpx2.Client:
+def server(
+    files: dict[str, bytes], requested: list[str], tree: list[dict[str, Any]] = WHISPER_TREE
+) -> httpx2.Client:
     """A fake model host: the Hugging Face tree listing, then plain files by path."""
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         requested.append(f"{request.method} {request.url.path}")
         if request.url.path.startswith("/api/models/"):
-            return httpx2.Response(200, json=WHISPER_TREE)
+            return httpx2.Response(200, json=tree)
         name = request.url.path.rsplit("/", 1)[-1]
         if name not in files:
             return httpx2.Response(404)
@@ -84,6 +86,50 @@ def test_a_missing_whisper_model_is_downloaded_with_progress(tmp_path: Path) -> 
     assert reports[-2].done == reports[-2].total == 3035
     assert reports[-1] == Progress("the Whisper model base", ready=True)
     assert [p.name for p in folder.parent.iterdir()] == ["base"]
+
+
+def test_cpu_turbo_uses_the_converted_model_repository(tmp_path: Path) -> None:
+    # Arrange
+    settings = voice_settings(
+        tmp_path,
+        voice_stt="whisper",
+        voice_whisper_model="large-v3-turbo",
+        voice_wake="phrase",
+        voice_tts="say",
+    )
+    requested: list[str] = []
+
+    # Act
+    setup(settings, lambda _: None, http=server(whisper_files(), requested))
+
+    # Assert
+    assert "GET /dropbox-dash/faster-whisper-large-v3-turbo/resolve/main/model.bin" in requested
+
+
+@pytest.mark.parametrize("engine", ["mlx_whisper", "vaani", "qwen3_asr"])
+def test_mlx_speech_setup_downloads_only_the_selected_recognizer(
+    engine: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    from groot.voice.models import MLX_RECOGNIZERS, hf_snapshot_dir, mlx_python
+
+    settings = voice_settings(tmp_path, voice_stt=engine, voice_wake="apple", voice_tts="say")
+    monkeypatch.setattr("groot.voice.models.mlx_supported", lambda: True)
+    python = mlx_python(settings)
+    python.parent.mkdir(parents=True)
+    python.touch()
+    files = {"config.json": b"{}", "merges.txt": b"a b", "model.safetensors": b"weights"}
+    tree = [{"type": "file", "path": name, "size": len(body)} for name, body in files.items()]
+    tree.append({"type": "file", "path": "example.py", "size": 42})
+    requested: list[str] = []
+    repo = MLX_RECOGNIZERS[engine]
+
+    # Act
+    setup(settings, lambda _: None, http=server(files, requested, tree))
+
+    # Assert
+    assert all(repo in url for url in requested)
+    assert {p.name for p in hf_snapshot_dir(settings, repo).iterdir()} == files.keys()
 
 
 def test_a_model_already_here_is_not_downloaded_again(tmp_path: Path) -> None:

@@ -12,6 +12,7 @@ from groot.voice.base import Microphone, Synthesizer, Transcriber, WakeDetector
 from groot.voice.mic.apple import AppleMicrophone
 from groot.voice.mic.portaudio import PortAudioMicrophone
 from groot.voice.stt.apple import AppleTranscriber
+from groot.voice.stt.mlx import MLXWhisperTranscriber, QwenTranscriber, VaaniTranscriber
 from groot.voice.stt.vosk import VoskTranscriber
 from groot.voice.stt.whisper import WhisperTranscriber
 from groot.voice.tts.espeak import EspeakSynthesizer
@@ -22,13 +23,16 @@ from groot.voice.tts.piper import PiperSynthesizer
 from groot.voice.tts.say import SaySynthesizer
 from groot.voice.tts.svara import SvaraSynthesizer
 from groot.voice.tts.veena import VeenaSynthesizer
-from groot.voice.wake.phrase import PhraseWake
+from groot.voice.wake.phrase import AppleWake, PhraseWake
 from groot.voice.wake.vosk import VoskWake
 
 TRANSCRIBERS: dict[str, type[Transcriber]] = {
     AppleTranscriber.name: AppleTranscriber,
     VoskTranscriber.name: VoskTranscriber,
     WhisperTranscriber.name: WhisperTranscriber,
+    MLXWhisperTranscriber.name: MLXWhisperTranscriber,
+    VaaniTranscriber.name: VaaniTranscriber,
+    QwenTranscriber.name: QwenTranscriber,
 }
 SYNTHESIZERS: dict[str, type[Synthesizer]] = {
     SaySynthesizer.name: SaySynthesizer,
@@ -41,6 +45,7 @@ SYNTHESIZERS: dict[str, type[Synthesizer]] = {
     EspeakSynthesizer.name: EspeakSynthesizer,
 }
 WAKE_DETECTORS: dict[str, type[WakeDetector]] = {
+    AppleWake.name: AppleWake,
     PhraseWake.name: PhraseWake,
     VoskWake.name: VoskWake,
 }

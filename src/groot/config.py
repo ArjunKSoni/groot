@@ -222,7 +222,8 @@ class Settings(BaseSettings):
     voice_stt: str = setting(
         group="Voice",
         section="Listening",
-        help="Speech to text: apple (Mac), whisper or vosk.",
+        help="Recognize questions locally. MLX uses the Apple Silicon GPU. "
+        "Models download when first selected.",
         scope="client",
         default_factory=_on_mac("apple", "whisper"),
     )
@@ -244,7 +245,7 @@ class Settings(BaseSettings):
     voice_wake: str = setting(
         group="Voice",
         section="Listening",
-        help="How wake phrases are heard: phrase (the transcriber) or vosk (a light listener).",
+        help="Use the question recognizer, Apple Speech on Mac, or a lightweight Vosk listener.",
         scope="client",
         default_factory=_on_mac("phrase", "vosk"),
     )
@@ -307,7 +308,8 @@ class Settings(BaseSettings):
         group="Voice",
         section="Listening",
         when={"voice_stt": ("whisper",)},
-        help="Whisper model: tiny, base, small... (.en models are English only).",
+        help="CPU Whisper model. Try small, large-v3-turbo or large-v3. "
+        "Models ending in .en are English only.",
         scope="client",
     )
     voice_kokoro_model: Literal["fp32", "fp16", "int8"] = setting(

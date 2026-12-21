@@ -55,6 +55,10 @@ class Transcriber(ABC):
         """Recognize the wake phrase and any question in the same breath."""
         return self.open()
 
+    def close(self) -> None:
+        """Release resources held between utterances."""
+        return
+
 
 class Microphone(AudioInput):
     """Where the voice comes from: `voice_mic` names it, `voice_input_device` the device."""
@@ -117,6 +121,8 @@ class WakeDetector(ABC):
     """Hears wake phrases using the configured transcriber or its own model."""
 
     name: ClassVar[str]
+    # Recent audio to replay when detection and transcription use different engines.
+    preroll_seconds = 1.5
 
     def __init__(self, settings: Settings, transcriber: Transcriber) -> None:
         self.settings = settings

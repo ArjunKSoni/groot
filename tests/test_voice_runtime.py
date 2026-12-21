@@ -17,7 +17,9 @@ from groot.voice.chimes import Chimes
 from groot.voice.endpoint import Endpointer
 from groot.voice.link import log_emitter, send, serve
 from groot.voice.phrases import after_wake, phrases
+from groot.voice.registry import build_wake
 from groot.voice.runtime import ClientAbilities, Engines, VoiceRuntime
+from groot.voice.stt.apple import AppleTranscriber
 from groot.voice.wake.phrase import PhraseWake
 
 
@@ -259,6 +261,54 @@ def test_wake_recognizer_keeps_the_question_in_the_same_breath(device: Device) -
     # Arrange
     device.mic.say("private background words <name>, what time", silence=0)
     device.mic.say("is it?")
+
+    # Act
+    device.command("arm")
+    device.wait("reply")
+
+    # Assert
+    assert [request["text"] for request in device.requests] == ["what time is it?"]
+
+
+class AppleWords(Words):
+    def feed(self, frame: bytes) -> bool:
+        return super().feed(frame.replace(b"Bengaluru", b"the city"))
+
+
+@pytest.mark.parametrize("partial", [True, False])
+def test_apple_can_wake_a_batch_recognizer_without_answering_the_question_itself(
+    device: Device, settings: Settings, monkeypatch: pytest.MonkeyPatch, partial: bool
+) -> None:
+    # Arrange
+    settings.voice_wake = "apple"
+    device.listener.streams_words = False
+    monkeypatch.setattr(AppleTranscriber, "open_wake", lambda self: AppleWords(partial))
+    monkeypatch.setattr(AppleTranscriber, "open", lambda self: Words(True))
+    device.runtime._engines.wake = build_wake(settings, device.listener)
+    device.mic.say("unrelated speech")
+    device.mic.say("Hey Groot, what time is it in Bengaluru?", silence=25)
+
+    # Act
+    device.command("arm")
+    device.wait("reply")
+
+    # Assert
+    assert [request["text"] for request in device.requests] == ["what time is it in Bengaluru?"]
+
+
+@pytest.mark.parametrize("partial", [True, False])
+def test_missing_name_uses_only_the_question_verified_by_apple(
+    device: Device, settings: Settings, monkeypatch: pytest.MonkeyPatch, partial: bool
+) -> None:
+    # Arrange
+    settings.voice_wake = "apple"
+    device.listener.streams_words = False
+    monkeypatch.setattr(AppleTranscriber, "open_wake", lambda self: WakeWords(partial))
+    monkeypatch.setattr(AppleTranscriber, "open", lambda self: Words(True))
+    device.runtime._engines.wake = build_wake(settings, device.listener)
+    device.mic.say("private words before the wake phrase")
+    device.mic.say("Hey <name>", silence=0)
+    device.mic.say("what time is it?", silence=25)
 
     # Act
     device.command("arm")

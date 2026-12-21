@@ -321,6 +321,7 @@ def cmd_voice(settings: Settings, args: argparse.Namespace) -> None:
         raise GrootError("voice fill and control require the Mac helper over --stdio")
     emit = stdout_emitter() if args.stdio else log_emitter()
     synthesizer = build_synthesizer(settings)
+    transcriber = build_transcriber(settings)
 
     def _stop_on_term(_signum: int, _frame: object) -> None:
         raise KeyboardInterrupt
@@ -329,7 +330,6 @@ def cmd_voice(settings: Settings, args: argparse.Namespace) -> None:
     try:
         # Report missing model downloads to the Mac helper or the Pi's journal.
         setup(settings, lambda progress: emit(progress.event()))
-        transcriber = build_transcriber(settings)
         engines = Engines(
             transcriber=transcriber,
             synthesizer=synthesizer,
@@ -345,6 +345,7 @@ def cmd_voice(settings: Settings, args: argparse.Namespace) -> None:
         pass
     finally:
         signal.signal(signal.SIGTERM, previous_term)
+        transcriber.close()
         synthesizer.close()
 
 

@@ -55,8 +55,10 @@ which. ⌥⇧Space opens the Groot panel for a typed question.
    the speakers; it stops and listens only when you say a stop phrase
    (`voice_interrupt_phrases`: “stop”, “wait”, “hold on”, “hang on”,
    “Groot”) or the wake phrase. “Wait, what about Friday?” asks what
-   follows; “stop” alone just listens. With Whisper, which only transcribes
-   at the end, either wake phrase stops it. **Esc** always stops the answer.
+   follows; “stop” alone just listens. With a batch recognizer such as Whisper,
+   choose Apple Speech for wake detection to hear stop phrases too. With
+   phrase or Vosk wake detection, use the wake phrase to interrupt a batch
+   recognizer. **Esc** always stops the answer.
    On a Mac, Groot's own voice is taken out of what the microphone hears
    (see [Music and other sound](#music-and-other-sound)); elsewhere, without
    headphones, the recognizer can miss a short stop word said under it: say
@@ -117,10 +119,11 @@ groot voice-ctl status
 
 | Setting | Choices |
 | --- | --- |
-| `voice_stt` | `apple` on Mac, `whisper`, `vosk` |
+| `voice_stt` | `apple` on Mac, `whisper`, `vosk`, plus `mlx_whisper`, `vaani` and `qwen3_asr` on Apple Silicon |
+| `voice_whisper_model` | CPU Whisper model, including `small`, `large-v3-turbo` and `large-v3` |
 | `voice_tts` | `say` on Mac, `kokoro` (the most natural), `piper`, `espeak` with eSpeak NG installed |
 | `voice_kokoro_model` | Kokoro's precision: `fp32` on Mac (326 MB, best), `fp16`, `int8` on a Pi (114 MB) |
-| `voice_wake` | `phrase` uses the selected transcriber, `vosk` uses a limited vocabulary |
+| `voice_wake` | `phrase` uses the selected transcriber, `apple` uses Apple Speech on Mac, `vosk` uses a limited vocabulary |
 | `voice_mic` | `apple` on Mac takes out what the Mac plays, `portaudio` records as is |
 | `voice_chimes` | `system` on Mac, `tones`, `off` |
 | `voice_wake_phrases`, `voice_sleep_phrases`, `voice_interrupt_phrases` | Comma-separated phrases |
@@ -154,6 +157,23 @@ Check recognition without the microphone:
 say -o clients/macos/build/q.aiff "Am I free on Thursday between three and five?"
 clients/macos/build/Groot.app/Contents/MacOS/Groot --transcribe clients/macos/build/q.aiff en-IN
 ```
+
+## Indian English recognition
+
+In **Settings → Voice → Listening**, choose **Whisper Large V3 Turbo (MLX)**
+and set **Wake** to **Apple Speech (Mac)**. Apple listens for the wake name
+while armed. Groot replays recent audio locally to the chosen recognizer so it
+can transcribe a question that starts in the same breath. If that recognizer
+misses the name or the question, Groot checks Apple's transcript. Only words
+after the wake phrase go to the service. Hold-to-talk and follow-ups use the
+selected recognizer directly.
+
+The MLX options run on Apple Silicon and use the Whisper extra for speech
+detection. Each downloads on first use and returns text after a pause.
+Choose `mlx_whisper` for Large V3 Turbo, `vaani` for Vaani-1 tuned for
+Indian English and Hindi, or `qwen3_asr` for Qwen3 ASR 0.6B in 8-bit precision.
+For CPU recognition, choose `whisper` and select its model separately.
+Vosk automatically picks Indian English for `en-IN` with its model field blank.
 
 ## Hindi and voices
 

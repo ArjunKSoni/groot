@@ -28,6 +28,7 @@ def test_catalog_describes_every_setting_without_exposing_secrets(
     # Arrange
     settings.compat_api_key = SecretStr("private-value")
     monkeypatch.setattr("groot.voice.models.mlx_supported", lambda: True)
+    monkeypatch.setattr("groot.settings_catalog.sys.platform", "darwin")
 
     # Act
     data = catalog(settings, env)
@@ -40,6 +41,8 @@ def test_catalog_describes_every_setting_without_exposing_secrets(
     assert rows["google_client_secret"]["value"] is False
     assert "private-value" not in json.dumps(data)
     assert rows["voice_stt"]["choices"] == sorted(TRANSCRIBERS)
+    assert "Whisper Large V3 Turbo" in rows["voice_stt"]["labels"]["mlx_whisper"]
+    assert "large-v3-turbo" in rows["voice_whisper_model"]["suggestions"]
     assert rows["voice_tts"]["choices"] == sorted(SYNTHESIZERS)
     assert rows["voice_wake"]["choices"] == sorted(WAKE_DETECTORS)
     assert rows["voice_mic"]["choices"] == sorted(MICROPHONES)
@@ -58,6 +61,7 @@ def test_voice_catalog_omits_mlx_engines_on_unsupported_machines(
 
     # Assert
     assert {"maya", "svara", "veena"}.isdisjoint(rows["voice_tts"]["choices"])
+    assert {"mlx_whisper", "vaani", "qwen3_asr"}.isdisjoint(rows["voice_stt"]["choices"])
     assert "indic_parler" in rows["voice_tts"]["choices"]
 
 

@@ -36,14 +36,12 @@ from groot.voice.base import (
     Transcriber,
     TranscriptStream,
     WakeDetector,
+    WakeStream,
 )
 from groot.voice.chimes import Chimes, Cue
 from groot.voice.endpoint import Endpointer
 from groot.voice.phrases import after_wake, is_only, phrases
 
-# Audio kept from before the wake phrase was noticed, so "Hey Groot, what's on
-# tomorrow?" said in one breath keeps its question.
-PREROLL_SECONDS = 1.5
 # Audio kept from while Groot spoke, so the stop phrase and what follows it
 # reach the question: words are reported a second or two late, and a stop
 # word counts only once the next word has settled it.
@@ -219,11 +217,12 @@ class VoiceRuntime:
                 raise VoiceError("unknown voice command")
 
     def close(self) -> None:
-        with self._lock:
-            try:
-                self._end_activity()
-            finally:
-                self._engines.synthesizer.close()
+        with (
+            self._lock,
+            contextlib.closing(self._engines.synthesizer),
+            contextlib.closing(self._engines.transcriber),
+        ):
+            self._end_activity()
 
     def _start(self, activity: Callable[[], None], *, armed: bool) -> None:
         self._end_activity()
@@ -323,7 +322,9 @@ class VoiceRuntime:
             self._engines.chimes.play(Cue.ASLEEP)
 
     def _wait_for_wake(self, source: FrameSource) -> str | None:
-        recent: deque[bytes] = deque(maxlen=round(PREROLL_SECONDS / FRAME_SECONDS))
+        recent: deque[bytes] = deque(
+            maxlen=round(self._engines.wake.preroll_seconds / FRAME_SECONDS)
+        )
         wake = self._engines.wake.open()
         try:
             while True:
@@ -334,11 +335,45 @@ class VoiceRuntime:
                 if wake.feed(frame):
                     self._engines.chimes.play(Cue.LISTEN)
                     self._set("listening")
+                    if self._engines.wake.transcriber is not self._engines.transcriber:
+                        return self._replay_wake(source, list(recent), wake)
                     if wake.utterance is not None:
                         return wake.utterance
                     return self._hear(source, list(recent), wake.take_stream())
         finally:
             wake.close()
+
+    def _replay_wake(
+        self, source: FrameSource, recent: list[bytes], wake: WakeStream
+    ) -> str | None:
+        """Prefer the question recognizer. If it drops the name, use the wake
+        recognizer's own words so after_wake can still verify the boundary."""
+        if wake.utterance is not None:
+            stream = self._engines.transcriber.open()
+            try:
+                for frame in recent:
+                    stream.feed(frame)
+                said = stream.finish()
+            except BaseException:
+                stream.cancel()
+                raise
+            return said if after_wake(said, self._wake_phrases) else wake.utterance
+
+        fallback = wake.take_stream()
+        try:
+            heard = self._hear(source, recent, fallback=fallback)
+            if (
+                fallback is not None
+                and heard is not None
+                and not after_wake(heard, self._wake_phrases)
+            ):
+                verified = fallback.finish()
+                fallback = None
+                return verified
+            return heard
+        finally:
+            if fallback is not None:
+                fallback.cancel()
 
     def _awake(self, said: str | None) -> None:
         while said is not None:
@@ -380,7 +415,12 @@ class VoiceRuntime:
             raise _Stopped
 
     def _hear(
-        self, source: FrameSource, preroll: list[bytes], live: TranscriptStream | None = None
+        self,
+        source: FrameSource,
+        preroll: list[bytes],
+        live: TranscriptStream | None = None,
+        *,
+        fallback: TranscriptStream | None = None,
     ) -> str | None:
         """One thing said, ended by a pause; None after the configured time without words."""
         stream = live or self._engines.transcriber.open()
@@ -392,7 +432,7 @@ class VoiceRuntime:
                 endpointer.sounded(at, loudness(frame))
                 if live is None and stream.feed(frame):
                     endpointer.heard(at)
-            if live is not None:
+            if live is not None or fallback is not None:
                 # The wake stream has already consumed the preroll. Keep its
                 # transcript and time the pause from the detected wake word.
                 endpointer.heard(at)
@@ -400,6 +440,8 @@ class VoiceRuntime:
                 fresh = self._read(source)
                 if fresh is None:
                     continue
+                if fallback is not None:
+                    fallback.feed(fresh)
                 at += FRAME_SECONDS
                 level = loudness(fresh)
                 self._emit({"event": "level", "level": level})

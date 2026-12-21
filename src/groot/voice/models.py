@@ -168,6 +168,16 @@ TOKENIZER_FILES = (
     "tokenizer.model",
 )
 MLX_ENGINES = frozenset({"maya", "svara", "veena"})
+MLX_RECOGNIZERS = {
+    "mlx_whisper": "mlx-community/whisper-large-v3-turbo-asr-fp16",
+    "vaani": "sorika-labs/vaani-1-asr",
+    "qwen3_asr": "mlx-community/Qwen3-ASR-0.6B-8bit",
+}
+MLX_STT_LABELS = {
+    "mlx_whisper": "Whisper Large V3 Turbo (MLX)",
+    "vaani": "Vaani-1 (Indian English & Hindi, MLX)",
+    "qwen3_asr": "Qwen3 ASR 0.6B (8-bit MLX)",
+}
 MLX_PACKAGES = ("mlx-audio>=0.6.12,<0.7",)
 INDIC_PARLER_PACKAGES = (
     "parler-tts @ git+https://github.com/huggingface/parler-tts@d108732cd57788ec86bc857d99a6cabd66663d68",
@@ -193,8 +203,7 @@ TTS_APPROX_SIZE = {
     "indic_parler": "~3.8 GB (requires HF_TOKEN)",
     "piper": "~60 MB",
 }
-# The Whisper sizes Groot offers; the .en ones are English only. Each is the
-# CTranslate2 conversion faster-whisper itself uses, at Systran/faster-whisper-<size>.
+# CTranslate2 models for faster-whisper on CPU. The .en variants are English only.
 WHISPER_MODELS = (
     "tiny",
     "tiny.en",
@@ -205,8 +214,10 @@ WHISPER_MODELS = (
     "medium",
     "medium.en",
     "large-v3",
+    "large-v3-turbo",
 )
 WHISPER_REPO = "Systran/faster-whisper-{name}"
+WHISPER_TURBO_REPO = "dropbox-dash/faster-whisper-large-v3-turbo"
 HF_TREE = "https://huggingface.co/api/models/{repo}/tree/main"
 HF_TREE_RECURSIVE = "https://huggingface.co/api/models/{repo}/tree/main?recursive=true"
 HF_FILE = "https://huggingface.co/{repo}/resolve/main/{path}"
@@ -458,12 +469,28 @@ def whisper_ready(settings: Settings) -> bool:
 def setup(settings: Settings, report: Report, *, http: httpx2.Client | None = None) -> None:
     """Downloads only the models the current voice settings name that aren't here yet."""
     uses = {settings.voice_stt, settings.voice_tts, settings.voice_wake}
-    if settings.voice_tts in MLX_ENGINES and not mlx_supported():
-        raise VoiceError(f"{settings.voice_tts} needs an Apple Silicon Mac")
-    if uses.isdisjoint({"vosk", "whisper", "piper", "kokoro", "indic_parler", *MLX_ENGINES}):
+    mlx_stt = settings.voice_stt in MLX_RECOGNIZERS
+    needs_mlx = mlx_stt or settings.voice_tts in MLX_ENGINES
+    if needs_mlx and not mlx_supported():
+        raise VoiceError("MLX speech engines need an Apple Silicon Mac")
+    if not needs_mlx and uses.isdisjoint({"vosk", "whisper", "piper", "kokoro", "indic_parler"}):
         return
     try:
         with _setup_lock(settings.voice_models_dir), _client(http) as client:
+            if needs_mlx:
+                _ensure_venv(
+                    settings, "mlx", "3.13", MLX_PACKAGES, "the MLX speech runtime", report
+                )
+            if mlx_stt:
+                _hf_download_repo(
+                    settings,
+                    client,
+                    MLX_RECOGNIZERS[settings.voice_stt],
+                    MLX_STT_LABELS[settings.voice_stt],
+                    report,
+                    marker="model.safetensors",
+                    include=("*.json", "merges.txt", "model.safetensors"),
+                )
             if "vosk" in uses:
                 _vosk(settings, report, client)
             if "whisper" in uses:
@@ -542,6 +569,8 @@ def _whisper(settings: Settings, report: Report, http: httpx2.Client) -> None:
     label = f"the Whisper model {name}"
     if not whisper_ready(settings):
         repo = name if "/" in name else WHISPER_REPO.format(name=name)
+        if name in ("large-v3-turbo", "turbo"):
+            repo = WHISPER_TURBO_REPO
         files = _whisper_files(http, repo)
         with _staging(whisper_dir(settings)) as folder:
             model = folder / "model"
@@ -763,7 +792,6 @@ def _hf_download_repo(
 
 
 def _maya(settings: Settings, report: Report, http: httpx2.Client) -> None:
-    _ensure_venv(settings, "mlx", "3.13", MLX_PACKAGES, "the MLX speech runtime", report)
     _hf_download_repo(
         settings,
         http,
@@ -786,7 +814,6 @@ def _maya(settings: Settings, report: Report, http: httpx2.Client) -> None:
 
 
 def _svara(settings: Settings, report: Report, http: httpx2.Client) -> None:
-    _ensure_venv(settings, "mlx", "3.13", MLX_PACKAGES, "the MLX speech runtime", report)
     _hf_download_repo(
         settings,
         http,
@@ -808,7 +835,6 @@ def _svara(settings: Settings, report: Report, http: httpx2.Client) -> None:
 
 
 def _veena(settings: Settings, report: Report, http: httpx2.Client) -> None:
-    _ensure_venv(settings, "mlx", "3.13", MLX_PACKAGES, "the MLX speech runtime", report)
     _hf_download_repo(
         settings,
         http,

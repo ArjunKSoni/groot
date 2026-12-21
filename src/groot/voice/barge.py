@@ -4,8 +4,8 @@ The microphone stays open while an awake Groot speaks, and it keeps speaking
 through background noise, other people talking and its own voice coming back
 from the speakers. Only a clear call stops it: a stop phrase
 (`voice_interrupt_phrases`: "stop", "wait", "hold on"...) or the wake phrase.
-With an engine that only transcribes at the end (Whisper), the wake detector
-listens and only the wake phrase stops it.
+When questions are transcribed at the end, a streaming wake recognizer can
+still listen for stop phrases. Otherwise only a wake phrase stops speech.
 """
 
 from groot.voice.base import Transcriber, TranscriptStream, WakeDetector, WakeStream
@@ -78,6 +78,7 @@ def listen_over(
     spoken: str, transcriber: Transcriber, wake: WakeDetector, stops: list[list[str]]
 ) -> WakeStream:
     """Listens while Groot says `spoken`: `feed` is True once someone stops it."""
-    if transcriber.streams_words:
-        return _StopListener(transcriber.open(), spoken, stops)
+    listener = transcriber if transcriber.streams_words else wake.transcriber
+    if listener.streams_words:
+        return _StopListener(listener.open(), spoken, stops)
     return wake.open()

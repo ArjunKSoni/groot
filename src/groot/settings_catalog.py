@@ -8,6 +8,7 @@ then rewrites that one line of `.env`.
 
 import asyncio
 import os
+import sys
 from collections.abc import Awaitable, Callable
 from functools import partial
 from pathlib import Path
@@ -28,16 +29,20 @@ Kind = Literal["bool", "int", "float", "text", "path", "choice", "secret"]
 def _engine_choices() -> dict[str, Callable[[], list[str]]]:
     """Settings whose choices are a registry's names."""
     from groot.llm.registry import PROVIDERS
-    from groot.voice.models import MLX_ENGINES, mlx_supported
+    from groot.voice.models import MLX_ENGINES, MLX_RECOGNIZERS, mlx_supported
     from groot.voice.registry import MICROPHONES, SYNTHESIZERS, TRANSCRIBERS, WAKE_DETECTORS
 
     return {
         "llm_provider": lambda: sorted(PROVIDERS),
-        "voice_stt": lambda: sorted(TRANSCRIBERS),
+        "voice_stt": lambda: sorted(
+            TRANSCRIBERS if mlx_supported() else TRANSCRIBERS.keys() - MLX_RECOGNIZERS.keys()
+        ),
         "voice_tts": lambda: sorted(
             SYNTHESIZERS if mlx_supported() else SYNTHESIZERS.keys() - MLX_ENGINES
         ),
-        "voice_wake": lambda: sorted(WAKE_DETECTORS),
+        "voice_wake": lambda: sorted(
+            WAKE_DETECTORS if sys.platform == "darwin" else WAKE_DETECTORS.keys() - {"apple"}
+        ),
         "voice_mic": lambda: sorted(MICROPHONES),
     }
 
@@ -89,16 +94,18 @@ def _suggestions(settings: Settings) -> dict[str, list[str]]:
 
 
 def _choice_labels() -> dict[str, dict[str, str]]:
-    from groot.voice.models import TTS_LABELS
+    from groot.voice.models import MLX_STT_LABELS, TTS_LABELS
 
     return {
         "voice_tts": dict(TTS_LABELS),
         "voice_stt": {
             "apple": "Apple Speech (Mac)",
-            "whisper": "Whisper (Local)",
+            **MLX_STT_LABELS,
+            "whisper": "Whisper (CPU)",
             "vosk": "Vosk (Lightweight)",
         },
         "voice_wake": {
+            "apple": "Apple Speech (Mac)",
             "phrase": "Phrase (Transcriber)",
             "vosk": "Vosk (Always-on light)",
         },
