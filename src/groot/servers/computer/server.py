@@ -1,9 +1,11 @@
 """The computer server: doing what the user asked on their Mac, step by step.
 
-Each tool is one step (a click, a drag, some typing, a key, opening an app or a site)
-that the macOS helper performs while the user watches; every step answers with
-a fresh screenshot of the display the task's app is on, with that app brought
-to the front. The helper is the guard, in code the model cannot talk past: it
+Each tool is one step (a click, a drag, some typing, a key, opening an app or a
+site, moving a window to another display) that the macOS helper performs while
+the user watches. The helper waits until the screen has answered the step (it
+changed, then held still), says so when nothing changed, and answers with a
+fresh screenshot of the display the task's app is on, with that app brought to
+the front. The helper is the guard, in code the model cannot talk past: it
 acts only during a question it sent, refuses
 terminals, password managers and password fields, asks the user before a
 Send/Buy/Delete-style click or a Return that sends a message, and stops at Esc.
@@ -43,11 +45,12 @@ KEY_NAMES = (
     "page_up",
     "page_down",
 )
-KEY_PATTERN = rf"^({'|'.join(KEY_NAMES)}|f([1-9]|1[0-2])|[a-z0-9])$"
+KEY_PATTERN = rf"^({'|'.join(KEY_NAMES)}|f([1-9]|1[0-2])|[a-z0-9\[\]])$"
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 type Step = list[TextContent | ImageContent]
 Coordinate = Annotated[int, Field(ge=0, le=20_000)]
+DisplayNumber = Annotated[int, Field(ge=1, le=16)]
 Point = Annotated[list[Coordinate], Field(min_length=2, max_length=2)]
 Modifier = Literal["command", "shift", "option", "control"]
 
@@ -65,10 +68,14 @@ def build_server(helper: Helper) -> MCPServer:
         return as_content(await helper.send(command))
 
     @server.tool()
-    async def screenshot() -> Step:
+    async def screenshot(display: DisplayNumber | None = None) -> Step:
         """See the display the app you work in is on. Start a task with this unless
-        opening an app or a site is enough to begin."""
-        return await step({"action": "screenshot"})
+        opening an app or a site is enough to begin. With several displays, `display`
+        (1 is the main one) sees another; clicking there works in that display's pixels."""
+        command: dict[str, Any] = {"action": "screenshot"}
+        if display is not None:
+            command["display"] = display
+        return await step(command)
 
     @server.tool()
     async def click(
@@ -97,7 +104,7 @@ def build_server(helper: Helper) -> MCPServer:
     ) -> Step:
         """Press one key in the task app, with modifiers held: "return", "tab", "escape", "space",
         "delete", arrows ("up"...), "home", "end", "page_up", "page_down", "f1"-"f12",
-        or a letter or digit (with "command" for shortcuts like command+l).
+        or a letter, digit, "[" or "]" (with "command" for shortcuts like command+l).
 
         Return in a messaging or mail app, which sends, first asks the user.
         """
@@ -105,15 +112,19 @@ def build_server(helper: Helper) -> MCPServer:
 
     @server.tool()
     async def scroll(
-        x: Coordinate,
-        y: Coordinate,
         direction: Literal["up", "down", "left", "right"],
         amount: Annotated[int, Field(ge=1, le=25)] = 5,
+        x: Coordinate | None = None,
+        y: Coordinate | None = None,
     ) -> Step:
-        """Scroll the content under (x, y) by `amount` lines."""
-        return await step(
-            {"action": "scroll", "x": x, "y": y, "direction": direction, "amount": amount}
-        )
+        """Scroll the content under (x, y) by `amount` lines. Without x and y, scroll
+        the middle of the task app's front window: no screenshot needed first."""
+        if (x is None) != (y is None):
+            raise ToolError("give both x and y, or neither")
+        command: dict[str, Any] = {"action": "scroll", "direction": direction, "amount": amount}
+        if x is not None:
+            command |= {"x": x, "y": y}
+        return await step(command)
 
     @server.tool()
     async def drag(
@@ -157,6 +168,12 @@ def build_server(helper: Helper) -> MCPServer:
         return await step({"action": "open_url", "url": checked_url(url), "app": app})
 
     @server.tool()
+    async def move_window(display: DisplayNumber | Literal["next"]) -> Step:
+        """Move the task app's front window to another display: its number (1 is the
+        main one) or "next". It is centred there and shrunk to fit."""
+        return await step({"action": "move_window", "display": display})
+
+    @server.tool()
     async def wait(seconds: Annotated[float, Field(ge=0.5, le=10)] = 2) -> Step:
         """Wait for a page or app to finish loading, then see the screen."""
         return await step({"action": "wait", "seconds": seconds})
@@ -176,7 +193,15 @@ def as_content(reply: HelperReply) -> Step:
     if reply.screen is None:
         return [TextContent(type="text", text=reply.note or "Done.")]
     screen = reply.screen
-    about = f"Screen: {screen.width}x{screen.height} pixels. Front app: {screen.app or 'unknown'}."
+    where = (
+        f", display {screen.display} of {screen.displays} ({screen.display_name})"
+        if screen.displays > 1
+        else ""
+    )
+    about = (
+        f"Screen: {screen.width}x{screen.height} pixels{where}. "
+        f"Front app: {screen.app or 'unknown'}."
+    )
     return [
         TextContent(type="text", text=f"{reply.note} {about}".strip()),
         ImageContent(type="image", data=screen.image_base64, mime_type="image/jpeg"),

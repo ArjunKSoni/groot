@@ -3,7 +3,6 @@
 import json
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
 
 import httpx2
 import pytest
@@ -13,7 +12,13 @@ from groot.agent.loop import AgentLoop, AgentRun, Outcome
 from groot.agent.prompt import build_user_turn
 from groot.config import Settings
 from groot.llm.base import ImageInput, ModelTurn
-from groot.servers.computer.helper import NOT_RUNNING, HelperReply, HttpHelper, Screenshot
+from groot.servers.computer.helper import (
+    NOT_RUNNING,
+    HelperReply,
+    HttpHelper,
+    Screenshot,
+    parse_reply,
+)
 from groot.servers.computer.server import DRAG_POINTS
 from groot.servers.computer.server import build_server as build_computer_server
 from groot.servers.memory.server import build_server as build_memory_server
@@ -21,28 +26,18 @@ from groot.storage.actions import ActionStore
 from groot.storage.database import connect
 from groot.storage.writes import WriteLog
 from groot.tools.hub import CallResult, ToolHub
-from tests.conftest import IST, ScriptedProvider, shipped_spec, text_turn, tool_turn
+from tests.conftest import (
+    IST,
+    FakeHelper,
+    ScriptedProvider,
+    shipped_spec,
+    text_turn,
+    tool_turn,
+)
 
 pytestmark = pytest.mark.anyio
 
 NOW = datetime(2026, 12, 19, 21, 0, tzinfo=IST)
-SCREEN = Screenshot(image_base64="AAAA", width=1568, height=980, app="Google Chrome")
-
-
-class FakeHelper:
-    """Records each step and answers with a screenshot, or refuses with `refusal`."""
-
-    def __init__(self, refusal: str | None = None) -> None:
-        self.commands: list[dict[str, Any]] = []
-        self._refusal = refusal
-
-    async def send(self, command: dict[str, Any]) -> HelperReply:
-        self.commands.append(command)
-        if self._refusal:
-            raise ToolError(self._refusal)
-        if command["action"] == "confirm":
-            return HelperReply(note="The user said yes.")
-        return HelperReply(note="Done.", screen=SCREEN)
 
 
 async def call(helper: FakeHelper, tool: str, arguments: dict[str, object]) -> CallResult:
@@ -84,6 +79,95 @@ async def test_only_steps_on_the_mac_are_marked_as_mac_steps(tmp_path: Path) -> 
     assert unmarked == {"memory"}
 
 
+async def test_a_screenshot_can_show_another_display() -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    await call(helper, "screenshot", {"display": 2})
+
+    # Assert
+    assert helper.commands == [{"action": "screenshot", "display": 2}]
+
+
+async def test_with_several_displays_the_model_is_told_which_it_sees() -> None:
+    # Arrange
+    helper = FakeHelper()
+    helper.screen = Screenshot(
+        image_base64="AAAA",
+        width=1568,
+        height=880,
+        app="Notes",
+        display=2,
+        displays=2,
+        display_name="DELL U2720Q",
+    )
+
+    # Act
+    result = await call(helper, "screenshot", {})
+
+    # Assert
+    assert helper.commands == [{"action": "screenshot"}]
+    assert "1568x880 pixels, display 2 of 2 (DELL U2720Q). Front app: Notes." in result.content
+
+
+async def test_with_one_display_nothing_is_said_about_displays() -> None:
+    # Act
+    result = await call(FakeHelper(), "screenshot", {})
+
+    # Assert
+    assert "display" not in result.content
+
+
+@pytest.mark.parametrize("display", [2, "next"])
+async def test_a_window_moves_to_another_display(display: int | str) -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    await call(helper, "move_window", {"display": display})
+
+    # Assert
+    assert helper.commands == [{"action": "move_window", "display": display}]
+
+
+@pytest.mark.parametrize("display", [0, 17, "other"])
+async def test_a_display_must_be_a_number_or_next(display: int | str) -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    result = await call(helper, "move_window", {"display": display})
+
+    # Assert
+    assert result.is_error
+    assert helper.commands == []
+
+
+def test_the_helpers_display_fields_are_read() -> None:
+    # Arrange
+    body = {
+        "ok": True,
+        "note": "Clicked.",
+        "screen": {
+            "image_base64": "AAAA",
+            "width": 10,
+            "height": 5,
+            "app": "Notes",
+            "display": 3,
+            "displays": 3,
+            "display_name": "LG",
+        },
+    }
+
+    # Act
+    reply = parse_reply(body)
+
+    # Assert
+    assert reply.screen is not None
+    assert (reply.screen.display, reply.screen.displays, reply.screen.display_name) == (3, 3, "LG")
+
+
 async def test_typed_text_is_one_clean_line() -> None:
     # Arrange
     helper = FakeHelper()
@@ -93,6 +177,40 @@ async def test_typed_text_is_one_clean_line() -> None:
 
     # Assert
     assert helper.commands == [{"action": "type", "text": "never gonna give you up"}]
+
+
+async def test_a_scroll_without_a_point_scrolls_the_front_window() -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    await call(helper, "scroll", {"direction": "down", "amount": 8})
+
+    # Assert
+    assert helper.commands == [{"action": "scroll", "direction": "down", "amount": 8}]
+
+
+async def test_a_scroll_needs_both_coordinates_or_neither() -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    result = await call(helper, "scroll", {"direction": "down", "x": 10})
+
+    # Assert
+    assert result.is_error
+    assert helper.commands == []
+
+
+async def test_command_bracket_goes_back() -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    await call(helper, "press_key", {"key": "[", "modifiers": ["command"]})
+
+    # Assert
+    assert helper.commands == [{"action": "key", "key": "[", "modifiers": ["command"]}]
 
 
 @pytest.mark.parametrize(

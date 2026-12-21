@@ -37,6 +37,43 @@ click into another app during a task, Groot brings its app back at the next
 step. Each screenshot shows the display that app is on, so it works on any
 display. Screenshots can still include other windows on that display.
 
+## Several displays
+
+With more than one display, every screenshot tells the model which one it
+shows, such as "display 2 of 2 (DELL U2720Q)". Displays are numbered the same
+way every time: the main display is 1, the others follow left to right. The
+model can:
+
+- **Look at another display** (`screenshot` with `display`), then click, drag
+  or scroll there. Screenshots follow the task's app again once a step picks one.
+- **Move the task's window to another display** (`move_window`), by number or
+  to the next one. The window is centred there and shrunk to fit. A full-screen
+  window can't be moved.
+
+So "move Chrome to my other monitor" or "on my second screen, click Reply" work
+as tasks. If a display is unplugged or changes resolution after a screenshot,
+Groot refuses the next click on it and takes a new look.
+
+## Waiting for the screen
+
+After each step Groot waits only until the screen has answered, instead of a
+fixed time. Just before the step it takes a small gray picture of the
+display, then looks again every few hundredths of a second:
+
+| Step | Done when | Nothing changed after | At most |
+| --- | --- | --- | --- |
+| click, key, typing, scroll, drag, moving a window | the screen changed, then held still for 0.2 s | 0.8 s | 1.5 s |
+| opening an app or a web address | the screen changed, then held still for 0.5 s | 3 s | 4 s |
+
+A small change, such as a checkbox ticking, counts. When nothing changed, the
+step's note says "The screen didn't change.", so the model doesn't take a
+click that did nothing as done; an instant command says "Nothing changed on
+screen." out loud (a scroll at the end of a page, say). Groot's own windows and
+off-limits apps are left out of these pictures, which are never stored or sent
+anywhere. A video playing on that display keeps the screen moving, so steps
+there wait the full time. Without Screen Recording, a step waits a fixed 0.6 s
+(2 s to open something).
+
 Groot remembers which window each spot in a screenshot belongs to. If you move
 that window before the click, the click follows it. If the window closed,
 changed size or is covered, Groot refuses the click and takes a new look. It
@@ -85,6 +122,34 @@ box: the steps go to the helper over loopback only.
   the model never sees them. Password fields are never typed into. Shortcuts
   that log out, lock the screen or force-quit are refused.
 
+## Instant commands
+
+Simple navigation runs at once, without asking the model. Say or type exactly
+one of these phrases and nothing more:
+
+| Say | Does |
+| --- | --- |
+| "scroll down" / "scroll up" (add "a little", "a lot" or "3 times") | Scrolls the middle of the app's front window |
+| "page down" / "page up" | Presses Page Down or Page Up |
+| "scroll to the top" / "scroll to the bottom" | Presses ⌘↑ or ⌘↓ |
+| "next tab" / "previous tab" | Presses ⌃⇥ or ⌃⇧⇥ |
+| "go back" / "go forward", "reload", "new tab", "tab 3" | Presses ⌘[, ⌘], ⌘R, ⌘T or ⌘3, only when a web browser is in front |
+| "move this to the other screen", "move it to the main monitor", "move this window to display 2" | Moves the app's front window to that display |
+| "again", "keep going", "a little more" | Repeats the last one within 15 seconds ("a little more" scrolls half as far) |
+
+"Hey Groot", "please" and "can you" around the phrase are fine. Anything more,
+such as "scroll down to the comments" or "go back to the inbox", goes to the
+model as usual, as does "go back" outside a browser (⌘[ outdents code, ⌘R
+replies in Mail). An instant command takes about a second instead of several,
+and isn't read aloud: the screen shows it worked. If a step is refused, Groot
+says why.
+
+Instant commands go through the same checks as the model's steps: only from
+the helper, only while it answers, stopped by Esc, and under the same
+`ControlRules`. They never join the conversation, so a follow-up question to
+the model starts from what's on screen. Turn them off with
+`groot settings set instant_commands false`.
+
 ## Drawing and dragging
 
 A drag stays within one window. Groot presses at the first point, moves
@@ -107,8 +172,8 @@ refused for the rest of the conversation (say "new question" to start fresh).
 
 ## Limits
 
-- One step takes a few seconds (a screenshot and a model call), so a task with
-  ten steps takes about half a minute.
+- One step takes a few seconds (waiting for the screen, a screenshot and a
+  model call), so a task with ten steps takes about half a minute.
 - Groot can't see an app on another desktop without switching to it, so a
   task in a full-screen app takes over that screen while it runs.
 - It can't click the menu bar or the Dock: it opens apps and addresses

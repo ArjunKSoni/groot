@@ -30,14 +30,14 @@ those.
 | Package | Owns | Imports from groot |
 | --- | --- | --- |
 | `config.py`, `errors.py` | Settings and the error hierarchy | nothing |
-| `domain/` | Shared concepts: `CalendarEvent`, `MailMessage`, verdicts, permission levels and the policy, text hygiene | config, errors |
+| `domain/` | Shared concepts: `CalendarEvent`, `MailMessage`, verdicts, permission levels and the policy, text hygiene, request timings | config, errors |
 | `llm/` | The neutral model interface, the Anthropic, ChatGPT-plan, OpenAI and OpenAI-compatible (OCP) adapters, the ChatGPT sign-in, the registry | config, errors, domain |
 | `notify/` | The one outbound path (a macOS banner, or one fixed Telegram or Discord chat), used only by jobs | config, errors, domain |
 | `tools/` | The server registry (Groot's own `config/servers.toml` and yours in `~/.groot/servers.toml`), managing it (`manage.py`, for `groot mcp` and Settings), the one MCP connection (`connect.py`) and the hub | config, domain, llm |
-| `storage/` | SQLite schema and repositories: request log, pending actions, the write log, alerts, briefings | domain, llm |
+| `storage/` | SQLite schema and repositories: request log with stage timings, pending actions, the write log, alerts, briefings | domain, llm |
 | `memory/` | Reading `profile.md` | config |
-| `agent/` | The loop, prompts, mail triage | domain, llm, tools, storage |
-| `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, evals | agent and everything below it |
+| `agent/` | The loop, prompts, instant commands, mail triage | domain, llm, tools, storage |
+| `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, evals, the `groot perf` report | agent and everything below it |
 | `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP | domain, errors, tools.connect |
 | `servers/` | First-party MCP servers (`rules`, `memory`, `reminders`, `todos`, `workspace`, `computer`, `desk`), each runnable as `python -m` | domain, integrations, tools.registry |
 | `voice/` | Shared microphone, wake detection, endpointing, transcription, speech engines and client commands | client, config, errors |
@@ -93,8 +93,10 @@ loop never imports a server or an integration.
    showed at that point wherever it has moved, and sends input directly to
    that window. `ControlInput.swift` builds the events, setting the point
    within the window that AppKit reads (`WindowLocation`), and draws a
-   click-through pointer. The helper replies with a screenshot of the display
-   the app is on, excluding both pointers, Groot's own windows and off-limits apps.
+   click-through pointer. It then waits until the display has changed and
+   held still, or not changed at all (`ControlScreen.swift`), and replies with
+   a screenshot of the display the app is on (or the one the model asked to
+   see), excluding both pointers, Groot's own windows and off-limits apps.
 4. The screenshot goes back to the model in the tool result. It is other
    people's text, so the run is tainted (`untrusted_content`). The transcript
    only grows between requests, so each step reads the one before it from the
@@ -109,6 +111,14 @@ loop never imports a server or an integration.
    so it keeps them all.
 5. Esc stops the helper's `groot ask` and makes the endpoint refuse every
    further step, so the run ends at its next step whatever the model wants.
+
+An instant command ("scroll down", "next tab", `agent/instant.py`) skips step
+2: `handle(event)` matches the whole question against a fixed list of
+phrases, and `AgentLoop.run_instant` sends its steps through the same
+`_execute` as the model's calls (registry level, `can_control`, `decide`),
+without opening a model session. "Go back" and the other browser keys first
+take a screenshot step to check that a browser is in front, and otherwise
+hand the question to the model.
 
 ## A timer, end to end
 
@@ -187,7 +197,7 @@ Never edit one that has shipped.
 | Memory, to-dos and physical tools refused after untrusted content | `RunState.read_untrusted`, `clean_run_only` in the registry |
 | A run carrying the screen starts tainted; screen text cannot close its block | `agent/loop.py`, `agent/prompt.py` (`build_user_turn`) |
 | Fills offered only to clients that can type, one per answer, never submitted | `local_input` in `domain/permissions.py`, `agent/loop.py`, `clients/macos/Sources/Fill.swift` |
-| Steps on the Mac only from the helper, only while it answers, stopped by Esc | `local_control`, `can_control` in `agent/loop.py`; `Controller` in `clients/macos/Sources/Control.swift` |
+| Steps on the Mac only from the helper, only while it answers, stopped by Esc, instant commands included | `local_control`, `can_control` in `agent/loop.py` (`_execute`, `run_instant`); `Controller` in `clients/macos/Sources/Control.swift` |
 | Off-limits apps, password fields, and a yes before sending, buying or deleting, in code | `clients/macos/Sources/ControlRules.swift` (checked by `Groot --self-test`) |
 | The control endpoint is loopback only, with a per-launch token only the user can read | `ControlServer` in `Control.swift`, `servers/computer/helper.py` |
 | No raw fields reach the model | `domain/calendar.py`, `domain/mail.py` (`for_model`), `domain/text.py` |

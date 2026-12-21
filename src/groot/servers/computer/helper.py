@@ -27,6 +27,10 @@ class Screenshot:
     width: int
     height: int
     app: str
+    # Which display this is, of how many: 1 is the main display.
+    display: int = 1
+    displays: int = 1
+    display_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -82,5 +86,8 @@ def parse_reply(body: dict[str, Any]) -> HelperReply:
             width=int(screen["width"]),
             height=int(screen["height"]),
             app=str(screen.get("app", "")),
+            display=int(screen.get("display", 1)),
+            displays=int(screen.get("displays", 1)),
+            display_name=str(screen.get("display_name", "")),
         ),
     )

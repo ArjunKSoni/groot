@@ -11,8 +11,10 @@
 // the one Groot opened or last clicked. Before each step that app is brought to
 // the front (to its desktop, if it is on another), because macOS drops clicks
 // on windows of an app that isn't. The user's own pointer is never moved.
-// Every step answers with a screenshot of the display that app is on, without
-// Groot's own windows or any off-limits app.
+// Every step waits until the screen has answered it (ControlScreen.swift), then
+// answers with a screenshot of the display that app is on, without Groot's own
+// windows or any off-limits app. With several displays, the model may look at
+// another one or move the task's window to it.
 
 import AppKit
 import ApplicationServices
@@ -36,7 +38,12 @@ final class Controller {
     weak var voice: VoiceLink?
     private let pointer = ControlPointer()
     /// The app the task works in, kept in front while steps run.
-    private var targetApp: NSRunningApplication?
+    private var targetApp: NSRunningApplication? {
+        didSet { chosenDisplay = nil }
+    }
+    /// A display the model asked to see; screenshots follow the task's app again
+    /// once a step picks an app.
+    private var chosenDisplay: CGDirectDisplayID?
     private(set) var didControl = false
 
     init(panel: Panel) {
@@ -98,12 +105,13 @@ final class Controller {
     }
 
     private func perform(_ action: String, _ command: JSON) async throws -> String {
-        if action != "screenshot" && action != "wait" && !Permissions.accessibility {
+        if !["screenshot", "wait"].contains(action) && !Permissions.accessibility {
             throw HelperError("Groot needs Accessibility to act on this Mac: grant it from Groot's menu.")
         }
         if action == "type" || action == "key" { try await bringForward() }
         switch action {
         case "screenshot":
+            if let number = command["display"] as? NSNumber { try choose(display: number.intValue) }
             return ""
         case "wait":
             try await Task.sleep(for: .seconds(min(10, max(0.5, try Self.number(command, "seconds")))))
@@ -123,6 +131,8 @@ final class Controller {
             return try await openApp(try Self.string(command, "name"))
         case "open_url":
             return try await openURL(try Self.string(command, "url"), in: command["app"] as? String)
+        case "move_window":
+            return try await moveWindow(to: command["display"])
         default:
             throw HelperError("Groot's helper doesn't know the step “\(action)”.")
         }
@@ -142,13 +152,13 @@ final class Controller {
         let up: NSEvent.EventType = right ? .rightMouseUp : .leftMouseUp
         pointer.show(at: point)
         defer { pointer.hide() }
+        let watch = try await watching()
         // An open menu tracks the real pointer and ignores posted clicks, but
         // its items take a press. Never retry a press that may have succeeded.
         if !right, clicks == 1, let item = target.menuItem {
             let result = AXUIElementPerformAction(item, kAXPressAction as CFString)
             if result == .success {
-                try await settle()
-                return "Chose the menu item."
+                return try await settled(watch, "Chose the menu item.")
             }
             guard result == .actionUnsupported else { throw HelperError("Groot couldn't verify the click.") }
         }
@@ -158,8 +168,7 @@ final class Controller {
             window.post(press)
             window.post(release)
         }
-        try await settle()
-        return clicks == 2 ? "Double-clicked." : "Clicked."
+        return try await settled(watch, clicks == 2 ? "Double-clicked." : "Clicked.")
     }
 
     private func drag(_ command: JSON) async throws -> String {
@@ -192,6 +201,7 @@ final class Controller {
 
         pointer.show(at: origin)
         defer { pointer.hide() }
+        let watch = try await watching()
         // Always have a matching release ready, even on cancellation or Esc.
         var release = try window.mouse(up, at: origin, flags: flags)
         do {
@@ -206,8 +216,7 @@ final class Controller {
                 try await Task.sleep(for: .seconds(pause))
             }
         }
-        try await settle()
-        return "Dragged."
+        return try await settled(watch, "Dragged.")
     }
 
     /// The path with a point at least every few screen points, so a stroke is
@@ -227,6 +236,7 @@ final class Controller {
 
     private func type(_ text: String) async throws -> String {
         let app = try keyboardTarget(typing: true)
+        let watch = try await watching()
         // Short runs of UTF-16, never splitting a character, typed as they are.
         var run: [UniChar] = []
         for character in text.replacingOccurrences(of: "\n", with: " ") {
@@ -237,8 +247,7 @@ final class Controller {
             }
         }
         if !run.isEmpty { try await typeRun(run, in: app) }
-        try await settle()
-        return "Typed."
+        return try await settled(watch, "Typed.")
     }
 
     private func typeRun(_ units: [UniChar], in app: NSRunningApplication) async throws {
@@ -263,18 +272,23 @@ final class Controller {
         let flags = KeyCodes.flags(modifiers)
         try await bringForward()
         guard try keyboardTarget(typing: false) == app else { throw HelperError("The keyboard target changed.") }
+        let watch = try await watching()
         for keyDown in [true, false] {
             let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: keyDown)
             event?.flags = flags
             event?.postToPid(app.processIdentifier)
         }
-        try await settle()
-        return "Pressed \((modifiers.sorted() + [key]).joined(separator: "+"))."
+        return try await settled(watch, "Pressed \((modifiers.sorted() + [key]).joined(separator: "+")).")
     }
 
     private func scroll(_ command: JSON) async throws -> String {
-        let target = try await target(at: try Self.pixel(command))
-        let window = target.window, point = target.point
+        let window: ControlWindow, point: CGPoint
+        if command["x"] == nil {
+            (window, point) = try await middleOfFrontWindow()
+        } else {
+            let target = try await target(at: try Self.pixel(command))
+            (window, point) = (target.window, target.point)
+        }
         let amount = Int32(min(25, max(1, try Self.number(command, "amount"))))
         let (vertical, horizontal): (Int32, Int32) =
             switch command["direction"] as? String {
@@ -285,17 +299,17 @@ final class Controller {
             }
         pointer.show(at: point)
         defer { pointer.hide() }
+        let watch = try await watching()
         window.post(try window.wheel(at: point, vertical: vertical, horizontal: horizontal))
-        try await settle()
-        return "Scrolled."
+        return try await settled(watch, "Scrolled.")
     }
 
     private func openApp(_ name: String) async throws -> String {
         let url = try Apps.find(name)
+        let watch = try await watching(everyDisplay: true)
         let app = try await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
         targetApp = app
-        try await Task.sleep(for: .milliseconds(1500))
-        return "Opened \(url.deletingPathExtension().lastPathComponent)."
+        return try await settled(watch, "Opened \(url.deletingPathExtension().lastPathComponent).", .opening)
     }
 
     private func openURL(_ address: String, in appName: String?) async throws -> String {
@@ -313,11 +327,58 @@ final class Controller {
         if case .refuse(let reason) = ControlRules.app(Bundle(url: browser)?.bundleIdentifier ?? "") {
             throw HelperError(reason)
         }
+        let watch = try await watching(everyDisplay: true)
         let app = try await NSWorkspace.shared.open(
             [url], withApplicationAt: browser, configuration: NSWorkspace.OpenConfiguration())
         targetApp = app
-        try await Task.sleep(for: .milliseconds(2000))
-        return "Opened the address."
+        return try await settled(watch, "Opened the address.", .opening)
+    }
+
+    /// Moves the task app's front window to display `choice` (a number, or
+    /// "next" for the one after its own), centred and shrunk to fit.
+    private func moveWindow(to choice: Any?) async throws -> String {
+        guard let app = targetApp, !app.isTerminated else {
+            throw HelperError("There is no app window to move. Click into it, then ask again.")
+        }
+        let name = app.localizedName ?? "That app"
+        try await bringForward()
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        guard
+            let window = AX.element(element, kAXFocusedWindowAttribute) ?? AX.element(element, kAXMainWindowAttribute),
+            let frame = AX.frame(window)
+        else { throw HelperError("\(name) has no window to move.") }
+        let displays = Display.all()
+        guard displays.count > 1 else { throw HelperError("This Mac has only one display.") }
+        let current = Display.most(of: frame, in: displays)
+        let destination: Display
+        switch choice {
+        case let number as NSNumber:
+            guard let found = displays.first(where: { $0.number == number.intValue }) else {
+                throw HelperError("There is no display \(number.intValue): this Mac has \(displays.count).")
+            }
+            destination = found
+        case "next" as String:
+            destination = displays[(current?.number ?? 0) % displays.count]
+        default:
+            throw HelperError("“display” must be a display number or \"next\".")
+        }
+        if destination == current {
+            throw HelperError("\(name) is already on display \(destination.number) (\(destination.name)).")
+        }
+        let place = destination.placement(for: frame.size)
+        let watch = try await watching(everyDisplay: true)
+        var origin = place.origin, size = place.size
+        guard let position = AXValueCreate(.cgPoint, &origin), let extent = AXValueCreate(.cgSize, &size),
+            AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, position) == .success
+        else { throw HelperError("Groot couldn't move \(name)'s window. Is it full screen?") }
+        if size != frame.size {
+            AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, extent)
+            AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, position)
+        }
+        guard let moved = AX.frame(window), Display.most(of: moved, in: displays) == destination else {
+            throw HelperError("\(name)'s window didn't move. Is it full screen?")
+        }
+        return try await settled(watch, "Moved \(name) to display \(destination.number) (\(destination.name)).")
     }
 
     // MARK: Seeing
@@ -331,21 +392,11 @@ final class Controller {
         }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let windows = ControlWindow.visible()
-        let area = targetApp.flatMap { app in windows.first { $0.pid == app.processIdentifier && $0.layer == 0 } }?
-            .frame
-        let pointer = CGEvent(source: nil)?.location ?? .zero
-        let covered = { (display: SCDisplay) -> Double in
-            let bounds = CGDisplayBounds(display.displayID)
-            guard let area else { return bounds.contains(pointer) ? 1 : 0 }
-            let overlap = bounds.intersection(area)
-            return overlap.isNull ? 0 : overlap.width * overlap.height
-        }
-        guard let display = content.displays.max(by: { covered($0) < covered($1) }) else {
-            throw HelperError("Groot couldn't find a display.")
-        }
-        let hidden = content.applications.filter {
-            $0.processID == getpid() || ControlRules.offLimits.contains($0.bundleIdentifier)
-        }
+        let displays = Display.all()
+        guard let shown = taskDisplay(displays, windows: windows),
+            let display = content.displays.first(where: { $0.displayID == shown.id })
+        else { throw HelperError("Groot couldn't find a display.") }
+        let hidden = content.applications.filter(Self.hidden)
         let filter = SCContentFilter(display: display, excludingApplications: hidden, exceptingWindows: [])
         let scale = Double(filter.pointPixelScale)
         let pixels = (width: Double(display.width) * scale, height: Double(display.height) * scale)
@@ -364,11 +415,68 @@ final class Controller {
             windows: windows,
             width: image.width, height: image.height,
             pointsPerPixel: Double(display.width) / Double(image.width),
-            origin: CGDisplayBounds(display.displayID).origin)
+            display: shown.id, bounds: shown.bounds)
         return [
             "image_base64": jpeg.base64EncodedString(), "width": image.width, "height": image.height,
             "app": NSWorkspace.shared.frontmostApplication?.localizedName ?? "",
+            "display": shown.number, "displays": displays.count, "display_name": shown.name,
         ]
+    }
+
+    /// The display a task step is about: the one the model asked to see, else
+    /// the one holding most of the task app's front window, else the one with
+    /// the user's pointer.
+    private func taskDisplay(_ displays: [Display], windows: [ControlWindow]) -> Display? {
+        if let chosen = displays.first(where: { $0.id == chosenDisplay }) { return chosen }
+        if let app = targetApp,
+            let window = windows.first(where: { $0.pid == app.processIdentifier && $0.layer == 0 }),
+            let display = Display.most(of: window.frame, in: displays)
+        {
+            return display
+        }
+        let pointer = CGEvent(source: nil)?.location ?? .zero
+        return displays.first { $0.bounds.contains(pointer) } ?? displays.first
+    }
+
+    /// Screenshots show display `number` until a step picks an app.
+    private func choose(display number: Int) throws {
+        let displays = Display.all()
+        guard let display = displays.first(where: { $0.number == number }) else {
+            throw HelperError("There is no display \(number): this Mac has \(displays.count).")
+        }
+        chosenDisplay = display.id
+    }
+
+    /// Never in a screenshot: Groot's own windows and off-limits apps.
+    private static func hidden(_ app: SCRunningApplication) -> Bool {
+        app.processID == getpid() || ControlRules.offLimits.contains(app.bundleIdentifier)
+    }
+
+    /// Starts watching the task's display (or every display, for a step that
+    /// may put a window on any of them) just before a step acts. Nil without
+    /// Screen Recording: the step then waits a fixed time.
+    private func watching(everyDisplay: Bool = false) async throws -> ScreenWatch? {
+        guard Permissions.screenRecording else { return nil }
+        let displays = Display.all()
+        let watched =
+            everyDisplay
+            ? displays.map(\.id) : taskDisplay(displays, windows: ControlWindow.visible()).map { [$0.id] } ?? []
+        return try await ScreenWatch.start(watched, hidden: Self.hidden)
+    }
+
+    /// `note` once the screen has answered the step, saying so when nothing
+    /// changed, so the model doesn't take a step that did nothing as done.
+    private func settled(_ watch: ScreenWatch?, _ note: String, _ patience: Patience = .input) async throws
+        -> String
+    {
+        guard let watch else {
+            try await Task.sleep(for: patience == .input ? .milliseconds(600) : .seconds(2))
+            return note
+        }
+        let changed = try await watch.settle(
+            on: { [self] in taskDisplay(Display.all(), windows: ControlWindow.visible())?.id }, patience: patience,
+            check: { [self] in try checkActive() })
+        return changed ? note : "\(note) The screen didn't change."
     }
 
     // MARK: Asking the user
@@ -485,6 +593,18 @@ final class Controller {
         return try Target(at: spot.point, window: spot.window, app: app)
     }
 
+    /// The middle of the task app's front window: where a scroll without a
+    /// point goes, so "scroll down" needs no screenshot first.
+    private func middleOfFrontWindow() async throws -> (ControlWindow, CGPoint) {
+        guard let app = targetApp, !app.isTerminated else {
+            throw HelperError("There is no app to scroll. Click into it, then ask again.")
+        }
+        try await bringForward()
+        guard let window = ControlWindow.visible().first(where: { $0.pid == app.processIdentifier && $0.layer == 0 })
+        else { throw HelperError("\(app.localizedName ?? "That app") has no window to scroll.") }
+        return (window, CGPoint(x: window.frame.midX, y: window.frame.midY))
+    }
+
     private func verified(_ original: Target, at pixel: (x: Int, y: Int)) async throws -> Target {
         try checkActive()
         let latest = try await target(at: pixel)
@@ -496,10 +616,6 @@ final class Controller {
 
     private static func pixel(_ command: JSON) throws -> (x: Int, y: Int) {
         (Int(try number(command, "x")), Int(try number(command, "y")))
-    }
-
-    private func settle() async throws {
-        try await Task.sleep(for: .milliseconds(600))
     }
 
     private static func string(_ command: JSON, _ key: String) throws -> String {
@@ -519,13 +635,19 @@ private struct Geometry {
     let width: Int
     let height: Int
     let pointsPerPixel: Double
-    let origin: CGPoint
+    /// The display the screenshot showed, and where it was then.
+    let display: CGDirectDisplayID
+    let bounds: CGRect
 
     func point(x: Int, y: Int) throws -> CGPoint {
         guard (0..<width).contains(x), (0..<height).contains(y) else {
             throw HelperError("(\(x), \(y)) is outside the screenshot, which is \(width)x\(height) pixels.")
         }
-        return CGPoint(x: origin.x + Double(x) * pointsPerPixel, y: origin.y + Double(y) * pointsPerPixel)
+        guard CGDisplayIsActive(display) != 0, CGDisplayBounds(display) == bounds else {
+            throw HelperError("The display changed since that screenshot. Take a new one.")
+        }
+        return CGPoint(
+            x: bounds.minX + Double(x) * pointsPerPixel, y: bounds.minY + Double(y) * pointsPerPixel)
     }
 }
 
@@ -640,6 +762,7 @@ private enum KeyCodes {
             "f7": kVK_F7, "f8": kVK_F8, "f9": kVK_F9, "f10": kVK_F10, "f11": kVK_F11, "f12": kVK_F12,
             "0": kVK_ANSI_0, "1": kVK_ANSI_1, "2": kVK_ANSI_2, "3": kVK_ANSI_3, "4": kVK_ANSI_4,
             "5": kVK_ANSI_5, "6": kVK_ANSI_6, "7": kVK_ANSI_7, "8": kVK_ANSI_8, "9": kVK_ANSI_9,
+            "[": kVK_ANSI_LeftBracket, "]": kVK_ANSI_RightBracket,
         ]
         let letters = [
             kVK_ANSI_A, kVK_ANSI_B, kVK_ANSI_C, kVK_ANSI_D, kVK_ANSI_E, kVK_ANSI_F, kVK_ANSI_G, kVK_ANSI_H,

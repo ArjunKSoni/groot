@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from groot.config import REPO_ROOT, Settings
 from groot.domain.calendar import HoldCalendar
@@ -24,6 +25,7 @@ from groot.llm.base import (
     ToolSpec,
     Usage,
 )
+from groot.servers.computer.helper import HelperReply, Screenshot
 from groot.servers.rules.server import build_server
 from groot.servers.rules.sources import FixtureCalendarSource, FixtureMailSource
 from groot.tools.registry import ServerSpec, load_servers
@@ -177,3 +179,24 @@ class ScriptedProvider(BaseLLMProvider):
         self.systems.append(system)
         self.prompts.append(prompt)
         return StructuredResult(data=self.structured.pop(0), usage=Usage(50, 10))
+
+
+class FakeHelper:
+    """The Mac helper: records each step and answers `note` with a screenshot of
+    `app` in front, or refuses with `refusal`."""
+
+    def __init__(
+        self, refusal: str | None = None, *, app: str = "Google Chrome", note: str = "Done."
+    ) -> None:
+        self.commands: list[dict[str, Any]] = []
+        self._refusal = refusal
+        self._note = note
+        self.screen = Screenshot(image_base64="AAAA", width=1568, height=980, app=app)
+
+    async def send(self, command: dict[str, Any]) -> HelperReply:
+        self.commands.append(command)
+        if self._refusal:
+            raise ToolError(self._refusal)
+        if command["action"] == "confirm":
+            return HelperReply(note="The user said yes.")
+        return HelperReply(note=self._note, screen=self.screen)
