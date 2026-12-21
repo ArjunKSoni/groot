@@ -118,7 +118,8 @@ groot voice-ctl status
 | Setting | Choices |
 | --- | --- |
 | `voice_stt` | `apple` on Mac, `whisper`, `vosk` |
-| `voice_tts` | `say` on Mac, `piper`, `espeak` with eSpeak NG installed |
+| `voice_tts` | `say` on Mac, `kokoro` (the most natural), `piper`, `espeak` with eSpeak NG installed |
+| `voice_kokoro_model` | Kokoro's precision: `fp32` on Mac (326 MB, best), `fp16`, `int8` on a Pi (114 MB) |
 | `voice_wake` | `phrase` uses the selected transcriber, `vosk` uses a limited vocabulary |
 | `voice_mic` | `apple` on Mac takes out what the Mac plays, `portaudio` records as is |
 | `voice_chimes` | `system` on Mac, `tones`, `off` |
@@ -126,15 +127,22 @@ groot voice-ctl status
 | `voice_pause_seconds`, `voice_awake_seconds` | End-of-turn pause and silent time before sleep |
 | `voice_arm_at_start` | Defaults to false on the Mac. The Pi installer sets true. |
 
-Install the optional engines you want, select them, then download the
-configured models and restart the helper. Keep the same extras on later
-syncs. The default Mac engines use Apple's speech assets and system voice.
+Install the optional engines you want and select them. Voice downloads any
+model the settings name that isn't on disk yet each time it starts, showing
+how much has arrived: in the Settings window's status bar on the Mac, in
+`journalctl --user -u groot-voice.service` on a Pi. Changing a model in Settings
+restarts voice, so the new one downloads then. `groot settings set` in a terminal
+downloads it with a progress line, and `groot voice-setup` does it by hand.
+Keep the same extras on later syncs. The default Mac engines use Apple's
+speech assets and system voice.
 
 ```sh
-uv sync --locked --extra voice --extra whisper --extra vosk --extra piper
+uv sync --locked --extra voice --extra whisper --extra vosk --extra piper --extra kokoro
 .venv/bin/groot settings set voice_stt whisper
-.venv/bin/groot voice-setup
 ```
+
+Models go to the `models/` folder in Groot's data directory. A download that
+stops halfway leaves nothing behind and starts again next time.
 
 On a machine without the helper, start `groot voice` and use
 `groot voice-ctl arm`, `disarm`, `toggle`, `stop` or `status` from
@@ -155,7 +163,16 @@ newest recognizer. Hindi uses the dictation recognizer, whose model macOS
 installs only for languages you enable: add Hindi under System Settings →
 Keyboard → Dictation → Languages first.
 
-Answers are spoken in the system voice. For a different one, list them with
+For the most natural answers, set `voice_tts` to `kokoro` (Kokoro-82M, on
+device). It speaks a sentence at a time, so speech starts after about a third of
+a second on a recent Mac. Its voices are named by language: `af_heart` (the
+default) or `af_bella` for American English, `bf_emma` and `bm_george` for
+British, and `hf_alpha`, `hf_beta`, `hm_omega` or `hm_psi` for an Indian accent. Words are
+pronounced in the language you speak (`voice_locale`): English answers stay English in
+an Indian voice, and with `hi-IN` the same voices speak Hindi. On a Pi it is slower than Piper,
+so keep Piper there unless the quality is worth the wait.
+
+With `say`, answers are spoken in the system voice. For a different one, list them with
 `say -v '?'` and set `GROOT_VOICE_TTS_VOICE`, for example `Rishi` (English,
 India) or `Lekha` (Hindi). Download more in System Settings → Accessibility →
 Spoken Content → System Voice → Manage Voices.

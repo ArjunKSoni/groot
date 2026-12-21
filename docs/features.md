@@ -275,7 +275,7 @@ test.
 | --- | --- |
 | `settings` | Lists settings and engine choices. Use `--json`, `set NAME VALUE` or `unset NAME`. |
 | `mcp` | MCP servers, Groot's own and yours: `list`, `add NAME -- CMD…` or `--url URL` (with `--env`/`--header KEY`, asked without echo), `tools NAME` to start it and list its tools, `level NAME TOOL read`, `on`/`off`, `remove`, `presets`. |
-| `voice` | Runs voice locally. `voice-devices` lists audio devices, `voice-setup` downloads selected models and `voice-ctl` handles arm, disarm, toggle, stop and status. |
+| `voice` | Runs voice locally. `voice-devices` lists audio devices, `voice-setup` downloads selected models (voice also does this itself when it starts) and `voice-ctl` handles arm, disarm, toggle, stop and status. |
 | `init` | Creates the data folder, API token, `profile.md` and an example `rulebook.toml`. |
 | `serve` | Runs the service on `127.0.0.1:8765`. |
 | `google-login` | Signs in to the assistant's Google account. |
@@ -406,7 +406,8 @@ All in `.env` (see `.env.example`).
 | `GROOT_TELEGRAM_BOT_TOKEN` / `_CHAT_ID` | empty | Telegram channel. |
 | `GROOT_DISCORD_WEBHOOK_URL` | empty | Discord channel. |
 | `GROOT_VOICE_LOCALE` | `en-IN` | Language you speak (`hi-IN` for Hindi). |
-| `GROOT_VOICE_TTS_VOICE` | empty | Voice for answers and reminders, e.g. `Rishi`, `Lekha`. |
+| `GROOT_VOICE_TTS_VOICE` | empty | Voice for answers and reminders, e.g. `Rishi`, `Lekha`, or Kokoro's `af_heart`. |
+| `GROOT_VOICE_KOKORO_MODEL` | `fp32` on Mac, `int8` elsewhere | Kokoro's precision. |
 | `GROOT_VOICE_MIC` | `apple` on Mac | `apple` takes out what the Mac plays; `portaudio` records as is. |
 
 ## 20. Extending Groot

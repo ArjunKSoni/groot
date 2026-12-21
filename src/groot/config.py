@@ -217,15 +217,15 @@ class Settings(BaseSettings):
     )
     voice_tts: str = setting(
         group="Voice",
-        help="Text to speech: say (Mac), piper or espeak.",
+        help="Text to speech: say (Mac), kokoro (the most natural), piper or espeak.",
         scope="both",
         default_factory=_on_mac("say", "piper"),
     )
     voice_tts_voice: str = setting(
         "",
         group="Voice",
-        help="The voice: a `say -v` name, a Piper voice (en_US-lessac-medium) or an espeak "
-        "voice. Empty: the default for your language.",
+        help="The voice: a `say -v` name, a Kokoro voice (af_heart), a Piper voice "
+        "(en_US-lessac-medium) or an espeak voice. Empty: the default for your language.",
         scope="both",
     )
     voice_wake: str = setting(
@@ -286,6 +286,13 @@ class Settings(BaseSettings):
         group="Voice",
         help="Whisper model: tiny, base, small... (.en models are English only).",
         scope="client",
+    )
+    voice_kokoro_model: Literal["fp32", "fp16", "int8"] = setting(
+        group="Voice",
+        help="Kokoro's precision: fp32 sounds best (326 MB), int8 is smallest and fastest "
+        "on a Pi (114 MB).",
+        scope="client",
+        default_factory=_on_mac("fp32", "int8"),
     )
     voice_vosk_model: str = setting(
         "",

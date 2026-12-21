@@ -1,0 +1,236 @@
+import io
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import httpx2
+import pytest
+
+from groot.config import Settings
+from groot.errors import VoiceError
+from groot.voice.link import log_emitter
+from groot.voice.models import (
+    Progress,
+    kokoro_model_path,
+    kokoro_voices_path,
+    piper_voice_path,
+    setup,
+    vosk_model_path,
+    whisper_model_path,
+)
+
+WHISPER_TREE = [
+    {"type": "file", "path": "config.json", "size": 10},
+    {"type": "file", "path": "model.bin", "size": 30, "lfs": {"size": 3000}},
+    {"type": "file", "path": "tokenizer.json", "size": 20},
+    {"type": "file", "path": "vocabulary.txt", "size": 5},
+    {"type": "file", "path": "README.md", "size": 99},
+    {"type": "directory", "path": "extra"},
+]
+
+
+def voice_settings(tmp_path: Path, **values: Any) -> Settings:
+    return Settings(timezone="Asia/Kolkata", data_dir=tmp_path, _env_file=None, **values)
+
+
+def server(files: dict[str, bytes], requested: list[str]) -> httpx2.Client:
+    """A fake model host: the Hugging Face tree listing, then plain files by path."""
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requested.append(f"{request.method} {request.url.path}")
+        if request.url.path.startswith("/api/models/"):
+            return httpx2.Response(200, json=WHISPER_TREE)
+        name = request.url.path.rsplit("/", 1)[-1]
+        if name not in files:
+            return httpx2.Response(404)
+        body = files[name]
+        headers = {"content-length": str(len(body))}
+        return httpx2.Response(
+            200, headers=headers, content=b"" if request.method == "HEAD" else body
+        )
+
+    return httpx2.Client(transport=httpx2.MockTransport(handler))
+
+
+def whisper_files() -> dict[str, bytes]:
+    return {
+        "config.json": b"c" * 10,
+        "model.bin": b"m" * 3000,
+        "tokenizer.json": b"t" * 20,
+        "vocabulary.txt": b"v" * 5,
+    }
+
+
+def test_a_missing_whisper_model_is_downloaded_with_progress(tmp_path: Path) -> None:
+    # Arrange
+    settings = voice_settings(tmp_path, voice_stt="whisper", voice_tts="say", voice_wake="phrase")
+    reports: list[Progress] = []
+    requested: list[str] = []
+
+    # Act
+    setup(settings, reports.append, http=server(whisper_files(), requested))
+
+    # Assert
+    folder = whisper_model_path(settings)
+    assert sorted(p.name for p in folder.iterdir()) == [
+        "config.json",
+        "model.bin",
+        "tokenizer.json",
+        "vocabulary.txt",
+    ]
+    assert (folder / "model.bin").stat().st_size == 3000
+    assert "GET /Systran/faster-whisper-base/resolve/main/README.md" not in requested
+    assert reports[0] == Progress("the Whisper model base", 0, 3035)
+    assert reports[-2].done == reports[-2].total == 3035
+    assert reports[-1] == Progress("the Whisper model base", ready=True)
+    assert [p.name for p in folder.parent.iterdir()] == ["base"]
+
+
+def test_a_model_already_here_is_not_downloaded_again(tmp_path: Path) -> None:
+    # Arrange
+    settings = voice_settings(tmp_path, voice_stt="whisper", voice_tts="say", voice_wake="phrase")
+    whisper_model_path(settings).mkdir(parents=True)
+    (whisper_model_path(settings) / "model.bin").write_bytes(b"m")
+    reports: list[Progress] = []
+    requested: list[str] = []
+
+    # Act
+    setup(settings, reports.append, http=server({}, requested))
+
+    # Assert
+    assert requested == []
+    assert reports == [Progress("the Whisper model base", ready=True)]
+
+
+def test_a_failed_download_leaves_no_model_behind(tmp_path: Path) -> None:
+    # Arrange
+    settings = voice_settings(tmp_path, voice_stt="whisper", voice_tts="say", voice_wake="phrase")
+    files = whisper_files()
+    del files["vocabulary.txt"]
+
+    # Act & Assert
+    with pytest.raises(VoiceError, match="HTTP 404"):
+        setup(settings, lambda _: None, http=server(files, []))
+    assert list(whisper_model_path(settings).parent.iterdir()) == []
+
+
+def test_a_piper_voice_arrives_as_its_model_and_config(tmp_path: Path) -> None:
+    # Arrange
+    settings = voice_settings(tmp_path, voice_stt="apple", voice_tts="piper", voice_wake="phrase")
+    files = {
+        "en_US-lessac-medium.onnx": b"o" * 400,
+        "en_US-lessac-medium.onnx.json": b"{}",
+    }
+    reports: list[Progress] = []
+
+    # Act
+    setup(settings, reports.append, http=server(files, []))
+
+    # Assert
+    target = piper_voice_path(settings)
+    assert target.read_bytes() == b"o" * 400
+    assert target.with_suffix(".onnx.json").read_bytes() == b"{}"
+    assert sorted(p.name for p in target.parent.iterdir()) == sorted(files)
+    assert reports[0].total == 402
+    assert reports[-1].ready
+
+
+def test_kokoro_downloads_its_model_and_voices(tmp_path: Path) -> None:
+    # Arrange
+    settings = voice_settings(
+        tmp_path,
+        voice_stt="apple",
+        voice_tts="kokoro",
+        voice_wake="phrase",
+        voice_kokoro_model="int8",
+    )
+    files = {"kokoro-v1.0.int8.onnx": b"k" * 500, "voices-v1.0.bin": b"v" * 50}
+    reports: list[Progress] = []
+
+    # Act
+    setup(settings, reports.append, http=server(files, []))
+
+    # Assert
+    assert kokoro_model_path(settings).read_bytes() == b"k" * 500
+    assert kokoro_voices_path(settings).read_bytes() == b"v" * 50
+    assert sorted(p.name for p in kokoro_model_path(settings).parent.iterdir()) == sorted(files)
+    assert reports[0] == Progress("the Kokoro voice model (int8)", 0, 550)
+    assert reports[-1].ready
+
+
+def test_a_new_kokoro_precision_fetches_only_the_model(tmp_path: Path) -> None:
+    # Arrange
+    settings = voice_settings(
+        tmp_path,
+        voice_stt="apple",
+        voice_tts="kokoro",
+        voice_wake="phrase",
+        voice_kokoro_model="fp16",
+    )
+    kokoro_voices_path(settings).parent.mkdir(parents=True)
+    kokoro_voices_path(settings).write_bytes(b"v")
+    requested: list[str] = []
+
+    # Act
+    setup(settings, lambda _: None, http=server({"kokoro-v1.0.fp16.onnx": b"k"}, requested))
+
+    # Assert
+    assert [line.rsplit("/", 1)[-1] for line in requested] == [
+        "kokoro-v1.0.fp16.onnx",
+        "kokoro-v1.0.fp16.onnx",
+    ]
+    assert kokoro_model_path(settings).is_file()
+
+
+def test_a_vosk_model_is_unpacked_into_place(tmp_path: Path) -> None:
+    # Arrange
+    settings = voice_settings(tmp_path, voice_stt="vosk", voice_tts="say", voice_wake="phrase")
+    name = vosk_model_path(settings).name
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr(f"{name}/am/final.mdl", b"model")
+
+    # Act
+    setup(settings, lambda _: None, http=server({f"{name}.zip": archive.getvalue()}, []))
+
+    # Assert
+    target = vosk_model_path(settings)
+    assert (target / "am" / "final.mdl").read_bytes() == b"model"
+    assert [p.name for p in target.parent.iterdir()] == [name]
+
+
+@pytest.mark.parametrize(
+    ("progress", "said"),
+    [
+        (
+            Progress("the Whisper model base", 46_000_000, 148_000_000),
+            "Downloading the Whisper model base: 46 MB of 148 MB (31%)…",
+        ),
+        (
+            Progress("the Whisper model base", 500_000, 0),
+            "Downloading the Whisper model base: 500 KB…",
+        ),
+        (Progress("the Whisper model base", ready=True), "The Whisper model base is ready."),
+    ],
+)
+def test_progress_reads_as_a_sentence(progress: Progress, said: str) -> None:
+    # Act
+    message = progress.describe()
+
+    # Assert
+    assert message == said
+
+
+def test_the_log_gets_a_line_per_tenth_of_a_download(capsys: pytest.CaptureFixture[str]) -> None:
+    # Arrange
+    emit = log_emitter()
+    steps = [Progress("the Whisper model base", done, 100) for done in (0, 3, 9, 10, 15, 99)]
+
+    # Act
+    for progress in [*steps, Progress("the Whisper model base", ready=True)]:
+        emit(progress.event())
+
+    # Assert
+    lines = capsys.readouterr().err.splitlines()
+    assert [line.split("(")[-1] for line in lines[:-1]] == ["0%)…", "10%)…", "99%)…"]
+    assert lines[-1] == "voice: The Whisper model base is ready."

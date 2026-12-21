@@ -49,7 +49,7 @@ def _suggestions(settings: Settings) -> dict[str, list[str]]:
     Unlike choices these are hints: any other value is still accepted.
     """
     from groot.llm.registry import PROVIDERS
-    from groot.voice.models import VOSK_MODELS, WHISPER_MODELS
+    from groot.voice.models import KOKORO_SUGGESTED, VOSK_MODELS, WHISPER_MODELS
 
     found = {
         provider.model_setting: list(provider.known_models)
@@ -63,6 +63,8 @@ def _suggestions(settings: Settings) -> dict[str, list[str]]:
         "voice_vosk_model": sorted(set(VOSK_MODELS.values())),
         "holds_calendar_id": list(dict.fromkeys(["primary", *calendars])),
     }
+    if settings.voice_tts == "kokoro":
+        found["voice_tts_voice"] = list(KOKORO_SUGGESTED)
     return found
 
 

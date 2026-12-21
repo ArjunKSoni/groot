@@ -11,6 +11,17 @@ struct VoiceEvent: Decodable {
     let reply: Reply?
     let turn: Int?
     let id: String?
+    // A model download: how far along it is, and whether it is in place.
+    let percent: Int?
+    let ready: Bool?
+}
+
+/// Where downloading the speech models stands, for Settings and the menu.
+struct VoiceSetup {
+    let message: String
+    let percent: Int?
+    var ready = false
+    var failed = false
 }
 
 @MainActor
@@ -22,8 +33,11 @@ final class VoiceLink {
     private var question: (id: String, answer: (String) -> Void)?
     private(set) var ready = false
     private(set) var issue: String?
+    /// Whether this start downloaded a model, so its outcome is worth telling.
+    private var settingUp = false
     var receive: ((VoiceEvent) -> Void)?
     var disconnected: (() -> Void)?
+    var setupChanged: ((VoiceSetup) -> Void)?
 
     func start() {
         guard process == nil else { return }
@@ -56,6 +70,10 @@ final class VoiceLink {
                 guard let self, self.process === child else { return }
                 self.stop()
                 self.issue = message?.hasPrefix("groot: ") == true ? message : "Voice stopped unexpectedly."
+                if self.settingUp, let issue = self.issue {
+                    self.settingUp = false
+                    self.setupChanged?(VoiceSetup(message: issue, percent: nil, failed: true))
+                }
                 self.failures = Date().timeIntervalSince(started) < 15 ? self.failures + 1 : 0
                 if self.failures < 3 {
                     self.retry = Task {
@@ -128,9 +146,26 @@ final class VoiceLink {
     }
 
     private func handle(_ event: VoiceEvent) {
+        if event.event == "setup", let message = event.message {
+            // Until voice is ready, the download is what the menu and the
+            // hotkeys report; a model already in place needs no mention.
+            if event.ready != true {
+                settingUp = true
+                issue = message
+            }
+            if settingUp {
+                setupChanged?(VoiceSetup(message: message, percent: event.percent,
+                                         ready: event.ready == true))
+            }
+            return
+        }
         if event.event == "ready" {
             ready = true
             issue = nil
+            if settingUp {
+                settingUp = false
+                setupChanged?(VoiceSetup(message: "Voice is ready.", percent: 100, ready: true))
+            }
         }
         if event.event == "said" || event.event == "heard_one" {
             guard let current = question, current.id == event.id else { return }

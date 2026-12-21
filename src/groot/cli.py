@@ -28,6 +28,7 @@ from groot.memory.profile import PROFILE_TEMPLATE
 if TYPE_CHECKING:
     # Imported lazily at run time: it loads the MCP SDK, which most commands never need.
     from groot.tools.manage import Draft
+    from groot.voice.models import Progress
 
 RULEBOOK_EXAMPLE = REPO_ROOT / "config" / "rulebook.example.toml"
 JOBS = get_args(JobName)
@@ -306,6 +307,7 @@ def cmd_run_job(settings: Settings, args: argparse.Namespace) -> None:
 def cmd_voice(settings: Settings, args: argparse.Namespace) -> None:
     from groot.voice.chimes import build_chimes
     from groot.voice.link import log_emitter, serve, stdout_emitter
+    from groot.voice.models import setup
     from groot.voice.registry import (
         build_microphone,
         build_synthesizer,
@@ -316,6 +318,10 @@ def cmd_voice(settings: Settings, args: argparse.Namespace) -> None:
 
     if (args.fill or args.control) and (sys.platform != "darwin" or not args.stdio):
         raise GrootError("voice fill and control require the Mac helper over --stdio")
+    emit = stdout_emitter() if args.stdio else log_emitter()
+    # Models the settings name and this machine lacks arrive first, with
+    # progress for the client (the Mac's panel and Settings, the Pi's journal).
+    setup(settings, lambda progress: emit(progress.event()))
     transcriber = build_transcriber(settings)
     engines = Engines(
         transcriber=transcriber,
@@ -324,7 +330,6 @@ def cmd_voice(settings: Settings, args: argparse.Namespace) -> None:
         microphone=build_microphone(settings),
         chimes=build_chimes(settings),
     )
-    emit = stdout_emitter() if args.stdio else log_emitter()
     engines.prepare()
     abilities = ClientAbilities(name=args.client, can_fill=args.fill, can_control=args.control)
     runtime = VoiceRuntime(settings, engines, HttpService(settings), emit, abilities)
@@ -345,11 +350,40 @@ def cmd_voice_ctl(settings: Settings, args: argparse.Namespace) -> None:
 def cmd_voice_setup(settings: Settings, _: argparse.Namespace) -> None:
     from groot.voice.models import setup
 
-    setup(settings, print)
+    setup(settings, _setup_printer())
     print(
         f"Voice: hears with {settings.voice_stt}, wakes with {settings.voice_wake}, "
         f"speaks with {settings.voice_tts}. Try it: `groot voice`."
     )
+
+
+def _fetch_voice_models(name: str) -> None:
+    """After a voice model setting changes at a terminal, download what it now
+    names, with progress, so voice starts at once. The Mac's Settings window
+    is no terminal: the voice runtime it restarts downloads and reports instead."""
+    from groot.voice.models import MODEL_SETTINGS, setup
+
+    if name in MODEL_SETTINGS and sys.stdout.isatty():
+        setup(Settings(), _setup_printer())
+
+
+def _setup_printer() -> Callable[["Progress"], None]:
+    """Model downloads on a terminal: one line that fills in place. Elsewhere
+    (a log), a line per tenth, so the log doesn't fill up."""
+    live = sys.stdout.isatty()
+    shown: dict[str, int | None] = {}
+
+    def report(progress: "Progress") -> None:
+        if live:
+            end = "\n" if progress.ready else ""
+            print(f"\r\033[K{progress.describe()}", end=end, flush=True)
+            return
+        step = None if progress.percent is None else progress.percent // 10
+        if progress.ready or shown.get(progress.model, -1) != step:
+            shown[progress.model] = step
+            print(progress.describe(), flush=True)
+
+    return report
 
 
 def cmd_voice_devices(settings: Settings, _: argparse.Namespace) -> None:
@@ -379,10 +413,12 @@ def cmd_settings(settings: Settings, args: argparse.Namespace) -> None:
             value = line.rstrip("\n")
         change(path, args.name, value)
         print(f"Set {args.name} in {path}. Restart Groot for it to take effect.")
+        _fetch_voice_models(args.name)
         return
     if args.action == "unset":
         change(path, args.name, None)
         print(f"{args.name} is back to its default.")
+        _fetch_voice_models(args.name)
         return
     if args.action == "suggest":
         from groot.settings_catalog import live_suggestions

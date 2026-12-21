@@ -67,6 +67,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             onRelease: { [weak self] key in MainActor.assumeIsolated { self?.released(key) } })
         control.voice = voice
         voice.receive = { [weak self] event in self?.voiceEvent(event) }
+        voice.setupChanged = { [weak self] setup in self?.settingsWindow?.voiceSetup(setup) }
         voice.disconnected = { [weak self] in
             guard let self else { return }
             self.armed = false

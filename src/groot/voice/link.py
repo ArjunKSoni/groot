@@ -39,6 +39,8 @@ def log_emitter() -> Emit:
     """For a runtime on its own: state changes and errors, one line each, to stderr
     (the journal, under systemd). Never what was heard or answered."""
     lock = threading.Lock()
+    # Model downloads: a line per tenth of each, not every progress event.
+    logged: dict[str, object] = {}
 
     def emit(event: dict[str, Any]) -> None:
         kind = event.get("event")
@@ -46,6 +48,13 @@ def log_emitter() -> Emit:
             line = f"voice: {event['state']}"
         elif kind == "error":
             line = "voice error"
+        elif kind == "setup":
+            percent = event.get("percent")
+            step = "ready" if event.get("ready") else None if percent is None else percent // 10
+            if logged.get(event["model"], -1) == step:
+                return
+            logged[event["model"]] = step
+            line = f"voice: {event['message']}"
         else:
             return
         with lock:

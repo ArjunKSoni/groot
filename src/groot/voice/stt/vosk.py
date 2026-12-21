@@ -28,7 +28,9 @@ def model(path: Path) -> "vosk.Model":
     if find_spec("vosk") is None:
         raise VoiceError("vosk needs `uv sync --extra voice --extra vosk`")
     if not path.exists():
-        raise VoiceError(f"the Vosk model {path.name} is not downloaded: run `groot voice-setup`")
+        raise VoiceError(
+            f"the Vosk model {path.name} is not downloaded: restart voice to download it"
+        )
     return load_model(path)
 
 
