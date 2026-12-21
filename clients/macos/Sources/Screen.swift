@@ -56,6 +56,20 @@ enum AX {
         return (found as! AXUIElement)  // the type was checked on the line above
     }
 
+    /// Where an element is on the screen, in the window list's coordinates.
+    static func frame(_ element: AXUIElement) -> CGRect? {
+        guard let position = value(element, kAXPositionAttribute), CFGetTypeID(position) == AXValueGetTypeID(),
+            let size = value(element, kAXSizeAttribute), CFGetTypeID(size) == AXValueGetTypeID()
+        else { return nil }
+        var origin = CGPoint.zero
+        var extent = CGSize.zero
+        // The types were checked on the lines above.
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+            AXValueGetValue(size as! AXValue, .cgSize, &extent)
+        else { return nil }
+        return CGRect(origin: origin, size: extent)
+    }
+
     static func children(_ element: AXUIElement) -> [AXUIElement] {
         value(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
     }

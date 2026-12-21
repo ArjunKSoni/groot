@@ -28,13 +28,14 @@ Kind = Literal["bool", "int", "float", "text", "path", "choice", "secret"]
 def _engine_choices() -> dict[str, Callable[[], list[str]]]:
     """Settings whose choices are a registry's names."""
     from groot.llm.registry import PROVIDERS
-    from groot.voice.registry import SYNTHESIZERS, TRANSCRIBERS, WAKE_DETECTORS
+    from groot.voice.registry import MICROPHONES, SYNTHESIZERS, TRANSCRIBERS, WAKE_DETECTORS
 
     return {
         "llm_provider": lambda: sorted(PROVIDERS),
         "voice_stt": lambda: sorted(TRANSCRIBERS),
         "voice_tts": lambda: sorted(SYNTHESIZERS),
         "voice_wake": lambda: sorted(WAKE_DETECTORS),
+        "voice_mic": lambda: sorted(MICROPHONES),
     }
 
 

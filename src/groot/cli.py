@@ -304,10 +304,14 @@ def cmd_run_job(settings: Settings, args: argparse.Namespace) -> None:
 
 
 def cmd_voice(settings: Settings, args: argparse.Namespace) -> None:
-    from groot.voice.audio import Microphone
     from groot.voice.chimes import build_chimes
     from groot.voice.link import log_emitter, serve, stdout_emitter
-    from groot.voice.registry import build_synthesizer, build_transcriber, build_wake
+    from groot.voice.registry import (
+        build_microphone,
+        build_synthesizer,
+        build_transcriber,
+        build_wake,
+    )
     from groot.voice.runtime import ClientAbilities, Engines, HttpService, VoiceRuntime
 
     if (args.fill or args.control) and (sys.platform != "darwin" or not args.stdio):
@@ -317,7 +321,7 @@ def cmd_voice(settings: Settings, args: argparse.Namespace) -> None:
         transcriber=transcriber,
         synthesizer=build_synthesizer(settings),
         wake=build_wake(settings, transcriber),
-        microphone=Microphone(settings.voice_input_device),
+        microphone=build_microphone(settings),
         chimes=build_chimes(settings),
     )
     emit = stdout_emitter() if args.stdio else log_emitter()
@@ -353,7 +357,10 @@ def cmd_voice_devices(settings: Settings, _: argparse.Namespace) -> None:
 
     for line in list_devices():
         print(line)
-    print("Set GROOT_VOICE_INPUT_DEVICE / GROOT_VOICE_OUTPUT_DEVICE to a number or a name.")
+    print(
+        "Set GROOT_VOICE_INPUT_DEVICE / GROOT_VOICE_OUTPUT_DEVICE to a name, or a number "
+        "(the input device's number only with GROOT_VOICE_MIC=portaudio)."
+    )
 
 
 # Settings: `.env`, one line at a time

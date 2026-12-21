@@ -1,6 +1,7 @@
 // The menu bar helper owns hotkeys, the panel and guarded Mac actions.
-// VoiceLink drives the shared on-device runtime. Only --listen and --transcribe
-// run Apple's recognizer here, without starting the app or opening a microphone.
+// VoiceLink drives the shared on-device runtime. --listen and --transcribe run
+// Apple's recognizer here, and --mic records the microphone for the runtime,
+// all without starting the app.
 
 import AVFoundation
 import AppKit
@@ -599,6 +600,15 @@ enum Main {
                 }
             }
             dispatchMain()
+        }
+        if arguments.count >= 2, arguments[1] == "--mic" {
+            do {
+                try recordMicrophone(device: arguments.count > 2 ? arguments[2] : nil)
+                exit(0)
+            } catch {
+                FileHandle.standardError.write(Data("\(error)\n".utf8))
+                exit(1)
+            }
         }
         if arguments.count >= 3, arguments[1] == "--transcribe" {
             let locale = Locale(identifier: arguments.count > 3 ? arguments[3] : "en-IN")

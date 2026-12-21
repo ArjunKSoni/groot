@@ -2,12 +2,11 @@
 and on Linux alike. Everything is 16 kHz mono 16-bit PCM in 100 ms frames."""
 
 import math
-import queue
 import threading
 from abc import ABC, abstractmethod
 from array import array
 from types import ModuleType
-from typing import Any, Literal
+from typing import Literal
 
 from groot.errors import VoiceError
 
@@ -17,7 +16,7 @@ FRAME_SECONDS = FRAME_SAMPLES / SAMPLE_RATE
 FRAME_BYTES = FRAME_SAMPLES * 2
 
 
-def _sounddevice() -> ModuleType:
+def portaudio() -> ModuleType:
     try:
         import sounddevice
     except (ImportError, OSError) as exc:
@@ -67,47 +66,6 @@ class AudioOutput(ABC):
     def stop(self) -> None: ...
 
 
-class Microphone(AudioInput):
-    def __init__(self, device_setting: str = "") -> None:
-        self._device = device(device_setting)
-
-    def open(self) -> FrameSource:
-        return _MicStream(self._device)
-
-
-class _MicStream(FrameSource):
-    def __init__(self, chosen: int | str | None) -> None:
-        sounddevice = _sounddevice()
-
-        self._frames: queue.Queue[bytes] = queue.Queue()
-
-        def captured(data: Any, frames: int, time: Any, status: object) -> None:
-            self._frames.put(bytes(data))
-
-        try:
-            self._stream = sounddevice.RawInputStream(
-                samplerate=SAMPLE_RATE,
-                blocksize=FRAME_SAMPLES,
-                device=chosen,
-                channels=1,
-                dtype="int16",
-                callback=captured,
-            )
-            self._stream.start()
-        except (sounddevice.PortAudioError, ValueError) as exc:
-            raise VoiceError(f"cannot open the microphone: {exc}") from exc
-
-    def read(self, timeout: float) -> bytes | None:
-        try:
-            return self._frames.get(timeout=timeout)
-        except queue.Empty:
-            return None
-
-    def close(self) -> None:
-        self._stream.stop()
-        self._stream.close()
-
-
 class Speakers(AudioOutput):
     """Plays in small pieces so `stop` takes effect within a tenth of a second."""
 
@@ -116,7 +74,7 @@ class Speakers(AudioOutput):
         self._stopped = threading.Event()
 
     def play(self, pcm: bytes, rate: int) -> None:
-        sounddevice = _sounddevice()
+        sounddevice = portaudio()
 
         self._stopped.clear()
         piece = rate // 10 * 2
@@ -143,7 +101,7 @@ class Speakers(AudioOutput):
 
 def _devices() -> list[tuple[int, str, list[str]]]:
     """Each audio device: its number, its name, and whether it records ("in") or plays ("out")."""
-    sounddevice = _sounddevice()
+    sounddevice = portaudio()
     devices = []
     for index, info in enumerate(sounddevice.query_devices()):
         kinds = [

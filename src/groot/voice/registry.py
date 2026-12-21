@@ -1,12 +1,16 @@
-"""Speech engine registry. A new engine is a file in stt/, tts/ or wake/ plus one line here.
+"""Speech engine registry. A new engine is a file in stt/, tts/, wake/ or mic/ plus one
+line here.
 
 Every engine is open to every client: which one runs is a setting
-(GROOT_VOICE_STT, GROOT_VOICE_TTS, GROOT_VOICE_WAKE), never a client's choice.
+(GROOT_VOICE_STT, GROOT_VOICE_TTS, GROOT_VOICE_WAKE,
+GROOT_VOICE_MIC), never a client's choice.
 """
 
 from groot.config import Settings
 from groot.errors import ConfigError
-from groot.voice.base import Synthesizer, Transcriber, WakeDetector
+from groot.voice.base import Microphone, Synthesizer, Transcriber, WakeDetector
+from groot.voice.mic.apple import AppleMicrophone
+from groot.voice.mic.portaudio import PortAudioMicrophone
 from groot.voice.stt.apple import AppleTranscriber
 from groot.voice.stt.vosk import VoskTranscriber
 from groot.voice.stt.whisper import WhisperTranscriber
@@ -31,6 +35,11 @@ WAKE_DETECTORS: dict[str, type[WakeDetector]] = {
     VoskWake.name: VoskWake,
 }
 
+MICROPHONES: dict[str, type[Microphone]] = {
+    AppleMicrophone.name: AppleMicrophone,
+    PortAudioMicrophone.name: PortAudioMicrophone,
+}
+
 
 def _pick[T](engines: dict[str, type[T]], chosen: str, what: str) -> type[T]:
     try:
@@ -50,3 +59,7 @@ def build_synthesizer(settings: Settings) -> Synthesizer:
 
 def build_wake(settings: Settings, transcriber: Transcriber) -> WakeDetector:
     return _pick(WAKE_DETECTORS, settings.voice_wake, "wake engine")(settings, transcriber)
+
+
+def build_microphone(settings: Settings) -> Microphone:
+    return _pick(MICROPHONES, settings.voice_mic, "microphone")(settings)

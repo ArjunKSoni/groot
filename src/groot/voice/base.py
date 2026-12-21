@@ -1,5 +1,5 @@
-"""What every speech engine provides. Engines live in `stt/`, `tts/` and
-`wake/`; the runtime knows only these classes, and `registry.py` names them.
+"""What every speech engine provides. Engines live in `stt/`, `tts/`, `wake/`
+and `mic/`; the runtime knows only these classes, and `registry.py` names them.
 
 Audio is always 16 kHz mono 16-bit PCM, in frames of 100 ms (`audio.py`).
 """
@@ -8,6 +8,7 @@ from abc import ABC, abstractmethod
 from typing import ClassVar
 
 from groot.config import Settings
+from groot.voice.audio import AudioInput
 
 
 class TranscriptStream(ABC):
@@ -53,6 +54,20 @@ class Transcriber(ABC):
     def open_wake(self) -> TranscriptStream:
         """Recognize the wake phrase and any question in the same breath."""
         return self.open()
+
+
+class Microphone(AudioInput):
+    """Where the voice comes from: `voice_mic` names it, `voice_input_device` the device."""
+
+    name: ClassVar[str]
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+
+    @abstractmethod
+    def prepare(self) -> None:
+        """Checks it can run here once, before the first `open`; raises
+        VoiceError saying what is missing."""
 
 
 class Synthesizer(ABC):

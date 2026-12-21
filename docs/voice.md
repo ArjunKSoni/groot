@@ -57,9 +57,10 @@ which. ⌥⇧Space opens the Groot panel for a typed question.
    “Groot”) or the wake phrase. “Wait, what about Friday?” asks what
    follows; “stop” alone just listens. With Whisper, which only transcribes
    at the end, either wake phrase stops it. **Esc** always stops the answer.
-   Without headphones the microphone also hears Groot's own voice, and the
-   recognizer can miss a short stop word said under it: say it clearly,
-   or use Esc.
+   On a Mac, Groot's own voice is taken out of what the microphone hears
+   (see [Music and other sound](#music-and-other-sound)); elsewhere, without
+   headphones, the recognizer can miss a short stop word said under it: say
+   it clearly, or use Esc.
 4. Say **“that’s all”** or **“thanks Groot”**, or stay quiet for 20 seconds.
    Groot waits for the wake phrase again, keeping the conversation.
 5. Press **⌥⇧/** again or choose **Disarm Groot** to close the microphone.
@@ -82,6 +83,22 @@ For screen questions, disarm and hold **⌥⇧S**. A spoken yes or no applies
 only to a visible Mac step confirmation. Pending writes always require
 separate review on the Mac or phone.
 
+## Music and other sound
+
+On a Mac the helper records the microphone with Apple's voice processing
+(`voice_mic` `apple`, the default). Whatever the Mac itself plays, music from
+any app, a video, or Groot's own answer, is taken out before anything
+listens, so it neither drowns your voice nor reaches Groot as words: lyrics
+are not heard as a follow-up question or a stop phrase. Background noise is
+lowered too. While the microphone is open, macOS turns other audio down as
+little as it allows. It needs a second to adjust when a sound starts, so the
+first words of a new song can still get through.
+
+Sound from another device, such as a TV or a speaker in the room, is not
+removed: it is heard like any voice. `voice_mic` `portaudio` records the
+microphone as is, as on Linux and the Raspberry Pi. With the apple microphone,
+choose `voice_input_device` by name (`groot voice-devices`).
+
 ## Settings and engines
 
 Open **Settings…** from the seedling menu or run `groot settings`. Both
@@ -103,6 +120,7 @@ groot voice-ctl status
 | `voice_stt` | `apple` on Mac, `whisper`, `vosk` |
 | `voice_tts` | `say` on Mac, `piper`, `espeak` with eSpeak NG installed |
 | `voice_wake` | `phrase` uses the selected transcriber, `vosk` uses a limited vocabulary |
+| `voice_mic` | `apple` on Mac takes out what the Mac plays, `portaudio` records as is |
 | `voice_chimes` | `system` on Mac, `tones`, `off` |
 | `voice_wake_phrases`, `voice_sleep_phrases`, `voice_interrupt_phrases` | Comma-separated phrases |
 | `voice_pause_seconds`, `voice_awake_seconds` | End-of-turn pause and silent time before sleep |

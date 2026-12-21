@@ -294,10 +294,18 @@ class Settings(BaseSettings):
         "language.",
         scope="client",
     )
+    voice_mic: str = setting(
+        group="Voice",
+        help="Microphone: apple (Mac; takes out what the Mac plays, so music doesn't drown "
+        "you out or get heard as a question) or portaudio.",
+        scope="client",
+        default_factory=_on_mac("apple", "portaudio"),
+    )
     voice_input_device: str = setting(
         "",
         group="Voice",
-        help="Microphone, by name or number (`groot voice-devices`). Empty: the default.",
+        help="Input device, by name (`groot voice-devices`); by number only with the portaudio "
+        "microphone. Empty: the default.",
         scope="client",
     )
     voice_output_device: str = setting(

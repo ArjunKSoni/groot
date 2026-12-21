@@ -10,9 +10,9 @@ import pytest
 
 from groot.config import Settings
 from groot.errors import VoiceError
-from groot.voice.audio import FRAME_SECONDS, AudioInput, FrameSource
+from groot.voice.audio import FRAME_SECONDS, FrameSource
 from groot.voice.barge import after_interrupt, talks_over
-from groot.voice.base import Synthesizer, Transcriber, TranscriptStream
+from groot.voice.base import Microphone, Synthesizer, Transcriber, TranscriptStream
 from groot.voice.chimes import Chimes
 from groot.voice.endpoint import Endpointer
 from groot.voice.link import log_emitter, send, serve
@@ -21,11 +21,15 @@ from groot.voice.runtime import ClientAbilities, Engines, VoiceRuntime
 from groot.voice.wake.phrase import PhraseWake
 
 
-class Microphone(AudioInput, FrameSource):
-    def __init__(self) -> None:
+class Room(Microphone, FrameSource):
+    def __init__(self, settings: Settings) -> None:
+        super().__init__(settings)
         self.frames: queue.Queue[bytes] = queue.Queue()
         self.turns: list[list[str]] = []
         self.opened = False
+
+    def prepare(self) -> None:
+        pass
 
     def open(self) -> FrameSource:
         self.opened = True
@@ -99,7 +103,7 @@ class Listener(Transcriber):
 class Speaker(Synthesizer):
     """Says each answer in `lasting` seconds, unless stopped first."""
 
-    def __init__(self, settings: Settings, mic: Microphone) -> None:
+    def __init__(self, settings: Settings, mic: Room) -> None:
         super().__init__(settings)
         self.mic = mic
         self.lasting = 0.0
@@ -123,7 +127,7 @@ class Speaker(Synthesizer):
 class Device:
     def __init__(self, settings: Settings, *, desktop: bool = False) -> None:
         self.events: queue.Queue[dict[str, Any]] = queue.Queue()
-        self.mic = Microphone()
+        self.mic = Room(settings)
         self.listener = Listener(settings)
         self.speaker = Speaker(settings, self.mic)
         self.requests: list[dict[str, object]] = []

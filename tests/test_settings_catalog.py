@@ -12,7 +12,7 @@ from groot.llm.openai import OpenAIProvider
 from groot.llm.openai_compatible import OpenAICompatibleProvider
 from groot.llm.registry import PROVIDERS
 from groot.settings_catalog import catalog, change, live_suggestions
-from groot.voice.registry import SYNTHESIZERS, TRANSCRIBERS, WAKE_DETECTORS
+from groot.voice.registry import MICROPHONES, SYNTHESIZERS, TRANSCRIBERS, WAKE_DETECTORS
 
 
 @pytest.fixture
@@ -41,6 +41,7 @@ def test_catalog_describes_every_setting_without_exposing_secrets(
     assert rows["voice_stt"]["choices"] == sorted(TRANSCRIBERS)
     assert rows["voice_tts"]["choices"] == sorted(SYNTHESIZERS)
     assert rows["voice_wake"]["choices"] == sorted(WAKE_DETECTORS)
+    assert rows["voice_mic"]["choices"] == sorted(MICROPHONES)
     assert rows["voice_stt"]["in_env_file"]
     assert "chatgpt" in rows["llm_provider"]["choices"]
 

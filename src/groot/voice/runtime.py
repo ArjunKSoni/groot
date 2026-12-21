@@ -28,9 +28,15 @@ from typing import Any, Protocol
 from groot import client
 from groot.config import Settings
 from groot.errors import GrootError, VoiceError
-from groot.voice.audio import FRAME_SECONDS, AudioInput, FrameSource, loudness
+from groot.voice.audio import FRAME_SECONDS, FrameSource, loudness
 from groot.voice.barge import after_interrupt, listen_over
-from groot.voice.base import Synthesizer, Transcriber, TranscriptStream, WakeDetector
+from groot.voice.base import (
+    Microphone,
+    Synthesizer,
+    Transcriber,
+    TranscriptStream,
+    WakeDetector,
+)
 from groot.voice.chimes import Chimes, Cue
 from groot.voice.endpoint import Endpointer
 from groot.voice.phrases import after_wake, is_only, phrases
@@ -72,13 +78,14 @@ class Engines:
     transcriber: Transcriber
     synthesizer: Synthesizer
     wake: WakeDetector
-    microphone: AudioInput
+    microphone: Microphone
     chimes: Chimes
 
     def prepare(self) -> None:
         self.transcriber.prepare()
         self.synthesizer.prepare()
         self.wake.prepare()
+        self.microphone.prepare()
 
 
 @dataclass(frozen=True)
