@@ -21,7 +21,7 @@ TIMEOUT_SECONDS = 120.0
 
 @dataclass(frozen=True)
 class Screenshot:
-    """The main display as a JPEG, in the pixels the model clicks in."""
+    """The display the task's app is on, as a JPEG, in the pixels the model clicks in."""
 
     image_base64: str
     width: int

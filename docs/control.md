@@ -24,21 +24,24 @@ something, and when a write waits for your OK.
 ## Working alongside Groot
 
 A green arrow labelled **Groot** marks each click, scroll or drag. Your pointer
-stays yours. Clicks pass through the arrow, and it goes away when the step
+stays yours: Groot sends its clicks and keys to the app itself and never moves
+your mouse. Clicks pass through the arrow, and it goes away when the step
 ends. The little seedling beside your own pointer is a separate activity
 indicator. Toggle it with ⌥⇧B.
 
-Keep the part of the target window Groot needs visible on the main display.
-You can work in a different app alongside it. Groot sends input directly to
-the target app and asks macOS to open apps and links without taking focus.
-It checks the window again before acting and checks the focused field before
-sending keys. If you move or cover the target between a screenshot and a
-click, Groot refuses the click.
+A task works in one app at a time: the one in front when you asked, or the one
+Groot opened or last clicked. Before each step Groot brings that app to the
+front, switching to its desktop if it is on another one or in full screen,
+because macOS ignores clicks on windows of an app that isn't in front. If you
+click into another app during a task, Groot brings its app back at the next
+step. Each screenshot shows the display that app is on, so it works on any
+display. Screenshots can still include other windows on that display.
 
-Some apps ignore background input or bring themselves forward. Groot shares
-your desktop, so avoid working in the same window during a task. It never
-falls back to driving your mouse. Main-display screenshots can still include
-other visible work.
+Groot remembers which window each spot in a screenshot belongs to. If you move
+that window before the click, the click follows it. If the window closed,
+changed size or is covered, Groot refuses the click and takes a new look. It
+checks the focused field before typing. Menus and pop-ups the app opens can be
+clicked too; Groot picks a menu's item through Accessibility.
 
 ## Setting it up
 
@@ -92,8 +95,8 @@ Esc halfway through, Groot releases the button where it stopped.
 
 ## What the model sees
 
-Each step sends the model a screenshot of your main display with both pointers
-hidden, scaled to at most 1568 pixels across (about 2,000 tokens). Groot never
+Each step sends the model a screenshot of the display Groot's app is on, with
+both pointers hidden, scaled to at most 1568 pixels across (about 2,000 tokens). Groot never
 saves these screenshots. The model sees every screenshot of a task until
 there are twelve, then only the latest three, and so on in batches. Dropping
 them in batches helps keep the conversation in the prompt cache.
@@ -106,7 +109,10 @@ refused for the rest of the conversation (say "new question" to start fresh).
 
 - One step takes a few seconds (a screenshot and a model call), so a task with
   ten steps takes about half a minute.
-- Main display only.
+- Groot can't see an app on another desktop without switching to it, so a
+  task in a full-screen app takes over that screen while it runs.
+- It can't click the menu bar or the Dock: it opens apps and addresses
+  directly and uses an app's own windows, menus and shortcuts.
 - A task may take up to `GROOT_CONTROL_MAX_STEPS` (40) rounds.
 - The confirmation rule for Return knows desktop messaging apps by name. In a
   web app such as WhatsApp Web, it relies on the model asking first.

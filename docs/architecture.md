@@ -88,11 +88,13 @@ loop never imports a server or an integration.
 3. `servers/computer` passes each step to the helper. `ControlRules` refuses
    off-limits apps and password fields, or asks the user (**Do it** / **Stop** in the Groot panel, clicked or said: `Confirm.swift`)
    before a Send/Buy/Delete-style click or a Return in a messaging app. Then the
-   helper checks the window against the last screenshot and sends input
-   directly to the target application. `ControlInput.swift` builds events
-   for that window and draws a click-through pointer. The helper replies
-   with a screenshot of the main display, excluding both pointers, Groot's
-   own windows and off-limits apps.
+   helper brings the task's app to the front through Accessibility (macOS
+   drops clicks on an app that isn't), finds the window the last screenshot
+   showed at that point wherever it has moved, and sends input directly to
+   that window. `ControlInput.swift` builds the events, setting the point
+   within the window that AppKit reads (`WindowLocation`), and draws a
+   click-through pointer. The helper replies with a screenshot of the display
+   the app is on, excluding both pointers, Groot's own windows and off-limits apps.
 4. The screenshot goes back to the model in the tool result. It is other
    people's text, so the run is tainted (`untrusted_content`). The transcript
    only grows between requests, so each step reads the one before it from the

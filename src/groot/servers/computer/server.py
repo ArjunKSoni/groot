@@ -2,8 +2,9 @@
 
 Each tool is one step (a click, a drag, some typing, a key, opening an app or a site)
 that the macOS helper performs while the user watches; every step answers with
-a fresh screenshot of the main display. The helper is the guard, in code the
-model cannot talk past: it acts only during a question it sent, refuses
+a fresh screenshot of the display the task's app is on, with that app brought
+to the front. The helper is the guard, in code the model cannot talk past: it
+acts only during a question it sent, refuses
 terminals, password managers and password fields, asks the user before a
 Send/Buy/Delete-style click or a Return that sends a message, and stops at Esc.
 
@@ -65,8 +66,8 @@ def build_server(helper: Helper) -> MCPServer:
 
     @server.tool()
     async def screenshot() -> Step:
-        """See the user's main display now. Start a task with this unless opening an
-        app or a site is enough to begin."""
+        """See the display the app you work in is on. Start a task with this unless
+        opening an app or a site is enough to begin."""
         return await step({"action": "screenshot"})
 
     @server.tool()
@@ -142,7 +143,7 @@ def build_server(helper: Helper) -> MCPServer:
 
     @server.tool()
     async def open_app(name: Annotated[str, Field(min_length=1, max_length=100)]) -> Step:
-        """Open an app by name without requesting focus, such as "Google Chrome" or "Notes"."""
+        """Open an app by name and bring it to the front, such as "Google Chrome" or "Notes"."""
         return await step({"action": "open_app", "name": name.strip()})
 
     @server.tool()

@@ -59,8 +59,7 @@ struct ControlWindow: Equatable {
             event.setIntegerValueField(.mouseEventButtonNumber, value: 1)
         }
         event.flags = flags
-        try WindowLocation.set(event, CGPoint(x: point.x - frame.minX, y: point.y - frame.minY))
-        return route(event, at: point)
+        return try route(event, at: point)
     }
 
     func wheel(at point: CGPoint, vertical: Int32, horizontal: Int32) throws -> CGEvent {
@@ -80,11 +79,13 @@ struct ControlWindow: Equatable {
         return event
     }
 
-    private func route(_ event: CGEvent, at point: CGPoint) -> CGEvent {
+    private func route(_ event: CGEvent, at point: CGPoint) throws -> CGEvent {
         event.location = point
         event.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(pid))
         event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(id))
         event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(id))
+        // After the screen location, which resets it.
+        try WindowLocation.set(event, CGPoint(x: point.x - frame.minX, y: point.y - frame.minY))
         return event
     }
 

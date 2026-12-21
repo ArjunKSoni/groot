@@ -142,6 +142,16 @@ final class Controller {
         let up: NSEvent.EventType = right ? .rightMouseUp : .leftMouseUp
         pointer.show(at: point)
         defer { pointer.hide() }
+        // An open menu tracks the real pointer and ignores posted clicks, but
+        // its items take a press. Never retry a press that may have succeeded.
+        if !right, clicks == 1, let item = target.menuItem {
+            let result = AXUIElementPerformAction(item, kAXPressAction as CFString)
+            if result == .success {
+                try await settle()
+                return "Chose the menu item."
+            }
+            guard result == .actionUnsupported else { throw HelperError("Groot couldn't verify the click.") }
+        }
         for count in 1...clicks {
             let press = try window.mouse(down, at: point, clicks: count)
             let release = try window.mouse(up, at: point, clicks: count)
@@ -527,6 +537,8 @@ private struct Target {
     let point: CGPoint
     let app: NSRunningApplication
     let label: String?
+    /// The item, when the point is on an open menu or pop-up's item.
+    let menuItem: AXUIElement?
 
     var spot: Spot {
         Spot(label: label, app: app.localizedName ?? "that app", bundleID: app.bundleIdentifier ?? "")
@@ -548,6 +560,7 @@ private struct Target {
             var element = found
         else {
             label = nil
+            menuItem = nil
             return
         }
         if AX.string(element, kAXRoleAttribute) == "AXSecureTextField"
@@ -557,14 +570,17 @@ private struct Target {
         }
         let own = Self.text(of: element)
         for _ in 0..<4 {
-            if Self.pressable.contains(AX.string(element, kAXRoleAttribute) ?? "") {
+            let role = AX.string(element, kAXRoleAttribute) ?? ""
+            if Self.pressable.contains(role) {
                 label = Self.text(of: element) ?? own
+                menuItem = role == "AXMenuItem" && window.layer > 0 ? element : nil
                 return
             }
             guard let parent = AX.element(element, kAXParentAttribute) else { break }
             element = parent
         }
         label = own
+        menuItem = nil
     }
 
     private static func text(of element: AXUIElement) -> String? {

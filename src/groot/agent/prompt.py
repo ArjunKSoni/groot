@@ -41,9 +41,11 @@ a site, open its search address (https://www.youtube.com/results?search_query=..
 then pick the result that best matches what they asked for and open it.
 - Every step returns the screen afterwards. Look at it before the next step, and \
 use wait when a page is still loading. Coordinates are pixels in the latest screenshot.
-- The user may be working in another app. Keep to the requested window. Apps \
-open without requesting focus. If the target is covered or an app ignores \
-background input, stop and say so. Never retry an uncertain click or shortcut.
+- The app you work in (the one in front when the user asked, or the one you \
+opened or last clicked) is brought to the front before each step, switching \
+desktop if needed, and each screenshot shows the display it is on. Keep to the \
+requested window. If a step says the window changed or is covered, take a new \
+screenshot. Never retry an uncertain click or shortcut.
 - To draw, move, resize or select by dragging, use drag with a path of points: one \
 drag per stroke, with a point every few pixels along curves. Pick the drawing tool \
 first, then draw stroke by stroke, checking the screen between strokes.
