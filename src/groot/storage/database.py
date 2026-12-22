@@ -84,6 +84,17 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX write_log_created ON write_log (created_at);
     """,
+    # 8: where each request's time went, by stage name (model, a tool's name,
+    # voice:transcribe...). Milliseconds and counts, never text.
+    """
+    CREATE TABLE request_timing (
+        request_id  TEXT NOT NULL,
+        stage       TEXT NOT NULL,
+        ms          INTEGER NOT NULL,
+        count       INTEGER NOT NULL,
+        PRIMARY KEY (request_id, stage)
+    );
+    """,
 )
 
 

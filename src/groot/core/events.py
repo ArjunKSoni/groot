@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
 from groot.domain.screen import ScreenCapture
+from groot.domain.timing import VoiceStage
 from groot.storage.actions import PendingAction
 
 
@@ -26,6 +27,10 @@ class UserMessage(BaseModel):
     new_conversation: bool = False
     # Said in a conversation session: follows up however long the pause was.
     in_session: bool = False
+    # What the voice client spent before asking, in milliseconds: waiting for
+    # the pause that ends a question, turning speech into text, and for the Mac
+    # helper to take the question. Numbers only, for `groot perf`.
+    timings: dict[VoiceStage, Annotated[int, Field(ge=0, le=600_000)]] = {}
 
 
 JobName = Literal["morning_briefing", "mail_alerts", "purge", "reminders"]
@@ -76,3 +81,5 @@ class EventResult(BaseModel):
     # the Mac plainly worked and the screen already shows it; the answer is
     # still returned for the client to show.
     speak: bool = True
+    # Where the time went, in milliseconds per stage (see domain/timing.py).
+    timings: dict[str, int] = {}

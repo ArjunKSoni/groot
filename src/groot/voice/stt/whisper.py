@@ -68,4 +68,4 @@ class WhisperTranscriber(Transcriber):
             )
             return " ".join(segment.text.strip() for segment in segments).strip()
 
-        return BatchStream(transcribe)
+        return BatchStream(transcribe, early=self.settings.voice_early_transcription)

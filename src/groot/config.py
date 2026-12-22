@@ -149,6 +149,12 @@ class Settings(BaseSettings):
     control_max_steps: int = setting(
         40, group="Model", help="Steps a task on the Mac may take.", ge=1
     )
+    # "Scroll down", "next tab", "go back": done at once, without the model.
+    instant_commands: bool = setting(
+        True,
+        group="General",
+        help="Scroll, switch tabs, go back and move a window at once, without the model.",
+    )
     # A question within this many minutes of the last answer follows up on it.
     # 0 makes every question start fresh.
     conversation_minutes: int = setting(
@@ -288,6 +294,15 @@ class Settings(BaseSettings):
         scope="client",
         ge=0.5,
         le=5,
+    )
+    voice_early_transcription: bool = setting(
+        True,
+        group="Voice",
+        section="Listening",
+        help="Start recognizing during the pause at the end of a question, so the "
+        "answer comes sooner. For recognizers that run on this Mac and hear the "
+        "whole question at once (Whisper, MLX).",
+        scope="client",
     )
     voice_arm_at_start: bool = setting(
         False,

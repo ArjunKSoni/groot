@@ -185,6 +185,22 @@ def device(settings: Settings) -> Iterator[Device]:
     device.runtime.close()
 
 
+def test_a_question_carries_how_long_hearing_it_took(device: Device, settings: Settings) -> None:
+    # Arrange
+    device.mic.say("Groot, what is on tomorrow?")
+
+    # Act
+    device.command("arm")
+    device.sent.wait(3)
+
+    # Assert
+    timings = device.requests[0]["timings"]
+    assert isinstance(timings, dict)
+    assert timings["pause"] == round(settings.voice_pause_seconds * 1000)
+    assert timings["transcribe"] >= 0
+    assert "helper" not in timings
+
+
 @pytest.mark.parametrize("streams_words", [True, False])
 @pytest.mark.parametrize("wake", ["Hey Groot", "Groot"])
 def test_only_the_question_after_wake_and_awake_followups_leave_the_device(

@@ -39,7 +39,7 @@ class MLXTranscriber(SpeechWorker, Transcriber):
         super().prepare()
 
     def open(self) -> TranscriptStream:
-        return BatchStream(self._transcribe)
+        return BatchStream(self._transcribe, early=self.settings.voice_early_transcription)
 
     def _transcribe(self, pcm: bytes) -> str:
         from faster_whisper.vad import VadOptions, get_speech_timestamps

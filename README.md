@@ -216,6 +216,7 @@ you set one up.
 | `groot voice-ctl status` | Shows the local listening state. Also accepts `arm`, `disarm`, `toggle` and `stop`. |
 | `groot settings` | Lists and edits validated settings. |
 | `groot stats` | Weekly use: your questions, voice questions, tokens and typical speed. |
+| `groot perf` | Where the time goes, stage by stage, and what would make Groot faster. |
 | `groot label-mail` / `groot eval-mail` | Label real mail, then score Groot's triage against you (target 27 of 30). |
 | `groot bakeoff <questions.txt>` | Asks the same questions of several models, for grading. |
 
@@ -231,6 +232,7 @@ you set one up.
 | [docs/always-on.md](docs/always-on.md) | Running on a home server with Docker, briefings, alerts, phone access. |
 | [docs/holds.md](docs/holds.md) | Calendar holds, and how a confirmed write works. |
 | [docs/model-comparison.md](docs/model-comparison.md) | Comparing models on your own questions (`bakeoff`). |
+| [docs/performance.md](docs/performance.md) | Where Groot's time goes (`groot perf`), and what to change. |
 | [AGENTS.md](AGENTS.md) | Conventions for contributors and coding agents. |
 
 ## Development

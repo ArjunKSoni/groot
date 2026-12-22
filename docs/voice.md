@@ -128,6 +128,7 @@ groot voice-ctl status
 | `voice_chimes` | `system` on Mac, `tones`, `off` |
 | `voice_wake_phrases`, `voice_sleep_phrases`, `voice_interrupt_phrases` | Comma-separated phrases |
 | `voice_pause_seconds`, `voice_awake_seconds` | End-of-turn pause and silent time before sleep |
+| `voice_early_transcription` | On by default: start recognizing during the end-of-turn pause (below) |
 | `voice_arm_at_start` | Defaults to false on the Mac. The Pi installer sets true. |
 
 Install the optional engines you want and select them. Voice downloads any
@@ -157,6 +158,23 @@ Check recognition without the microphone:
 say -o clients/macos/build/q.aiff "Am I free on Thursday between three and five?"
 clients/macos/build/Groot.app/Contents/MacOS/Groot --transcribe clients/macos/build/q.aiff en-IN
 ```
+
+## Early recognition
+
+Whisper and the MLX recognizers (`mlx_whisper`, `vaani`, `qwen3_asr`) hear a
+question only once it has ended: after `voice_pause_seconds` of quiet, or when
+you let go of ⌥/. With `voice_early_transcription` on, once your words have
+been followed by 0.3 s of quiet, Groot starts recognizing what you said so far,
+during the rest of that pause. If you stay quiet, that text is the question and
+is usually ready the moment the pause ends, so "speech to text" in `groot perf`
+drops to almost nothing. If you speak again, even quietly, the early text is
+dropped and the whole recording is recognized at the end, as before. The same
+engine reads the same audio, so the text is the same either way.
+
+A dropped early run still finishes in the background (the engines handle one
+request at a time), so the full recognition after it can wait up to one
+recognition longer. Apple and Vosk recognize as you speak and gain nothing.
+Turn it off with `groot settings set voice_early_transcription false`.
 
 ## Indian English recognition
 

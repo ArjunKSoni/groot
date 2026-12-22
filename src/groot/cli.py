@@ -147,6 +147,10 @@ def cmd_ask(settings: Settings, args: argparse.Namespace) -> None:
     if args.screen:
         event["screen"] = client.take_screen(args.screen)
     body = _ask(settings, event, as_json=args.json)
+    if args.timing and not args.json:
+        from groot.core.performance import one_line
+
+        print(one_line(body.get("timings", {})))
     spoken = client.spoken_reply(body)
     if args.speak and spoken is not None:
         from groot.voice.registry import build_synthesizer
@@ -571,6 +575,20 @@ def cmd_stats(settings: Settings, args: argparse.Namespace) -> None:
         )
 
 
+def cmd_perf(settings: Settings, args: argparse.Namespace) -> None:
+    from groot.core.performance import report
+    from groot.storage.database import connect
+    from groot.storage.request_log import RequestLog
+
+    since = datetime.now(settings.tz) - timedelta(days=args.days)
+    conn = connect(settings.db_path)
+    try:
+        perf = RequestLog(conn).performance(since=since, slowest=args.slowest)
+    finally:
+        conn.close()
+    print("\n".join(report(perf, settings, days=args.days)))
+
+
 def cmd_label_mail(settings: Settings, args: argparse.Namespace) -> None:
     from groot.core.mail_eval import load_labels, save_label
 
@@ -702,6 +720,7 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="said in a conversation session: follow up however long the pause (the helper)",
     )
+    ask.add_argument("--timing", action="store_true", help="also show where the time went")
     sub.add_parser("new-conversation", help="make the next question start fresh")
     history = sub.add_parser("history", help="what Groot changed: reminders, to-dos, memory, holds")
     history.add_argument("--days", type=int, default=7, help="how far back (up to retention)")
@@ -785,6 +804,9 @@ def _parser() -> argparse.ArgumentParser:
 
     stats = sub.add_parser("stats", help="weekly usage: questions, voice, tokens, speed")
     stats.add_argument("--weeks", type=int, default=4, help="how many weeks to show")
+    perf = sub.add_parser("perf", help="where Groot's time goes, stage by stage, and what helps")
+    perf.add_argument("--days", type=int, default=7, help="how far back")
+    perf.add_argument("--slowest", type=int, default=5, help="how many slow questions to list")
     label = sub.add_parser("label-mail", help="label recent mail surface or ignore")
     label.add_argument("--days", type=int, default=7, choices=range(1, 15), metavar="1-14")
     sub.add_parser("eval-mail", help="score Groot's triage against your labels")
@@ -820,6 +842,7 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "settings": cmd_settings,
     "mcp": cmd_mcp,
     "stats": cmd_stats,
+    "perf": cmd_perf,
     "label-mail": cmd_label_mail,
     "eval-mail": cmd_eval_mail,
     "bakeoff": cmd_bakeoff,

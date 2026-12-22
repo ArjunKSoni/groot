@@ -6,9 +6,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 
+from groot.agent.instant import Instant, is_browser
 from groot.agent.prompt import QUIET_MARK, build_system_prompt, build_user_turn
 from groot.domain.permissions import Decision, PermissionLevel, RunState, decide
-from groot.domain.screen import ScreenCapture
+from groot.domain.screen import UNCHANGED, ScreenCapture
+from groot.domain.timing import MODEL, TOOL, Timings
 from groot.errors import ToolError
 from groot.llm.base import (
     BaseLLMProvider,
@@ -21,7 +23,7 @@ from groot.llm.base import (
 )
 from groot.storage.actions import ActionStore, PendingAction
 from groot.storage.writes import Write, WriteLog, ref_of
-from groot.tools.hub import ToolHub
+from groot.tools.hub import SEPARATOR, ToolHub
 
 
 class Outcome(StrEnum):
@@ -47,6 +49,8 @@ class AgentRun:
     must_speak: bool = False
     # Whether a voice client reads the answer aloud (see `_keep_quiet`).
     speak: bool = True
+    # Time spent waiting for the model and in each tool, for `groot perf`.
+    timings: Timings = field(default_factory=Timings)
 
 
 @dataclass
@@ -68,6 +72,10 @@ _FALLBACK_ANSWERS = {
     Outcome.TRUNCATED: "My answer ran too long and was cut off. Try a narrower question.",
     Outcome.MAX_ROUNDS: "I couldn't finish looking that up. Try a narrower question.",
 }
+
+# The computer server's step result names the app in front (`as_content`).
+_FRONT_APP = re.compile(r"Front app: (.+)\.$")
+COMPUTER = "computer"
 
 _QUIET = re.compile(re.escape(QUIET_MARK) + r"\s*", re.IGNORECASE)
 # Words that ask Groot to say something back: such a reply is always spoken.
@@ -142,7 +150,8 @@ class AgentLoop:
         rounds = 0
         while rounds < (self._control_rounds if run.controlled else self._max_rounds):
             rounds += 1
-            turn = await session.complete()
+            with run.timings.measure(MODEL):
+                turn = await session.complete()
             run.usage += turn.usage
 
             if turn.stop is StopReason.TOOL_USE and turn.tool_calls:
@@ -232,7 +241,8 @@ class AgentLoop:
             )
 
         try:
-            result = await self._hub.call(tool, call.arguments)
+            with run.timings.measure(TOOL + call.name):
+                result = await self._hub.call(tool, call.arguments)
         except ToolError as exc:
             return ToolOutcome(call.id, str(exc), is_error=True)
         if tool.server.untrusted_content:
@@ -257,6 +267,46 @@ class AgentLoop:
             run.fills.append(json.loads(result.content)["fill"])
             return ToolOutcome(call.id, "The text will be typed into the user's field.")
         return ToolOutcome(call.id, result.content, is_error=result.is_error, image=result.image)
+
+    async def run_instant(
+        self, instant: Instant, *, can_control: bool, now: datetime, request_id: str
+    ) -> AgentRun | None:
+        """Do an instant command's steps without the model, through the same
+        checks as the model's own steps. None when it can't run here (no
+        computer server, or a browser-only key outside a browser): the
+        question then goes to the model."""
+        calls = [
+            ToolCall(f"instant-{index}", f"{COMPUTER}{SEPARATOR}{step.tool}", step.arguments)
+            for index, step in enumerate(instant.steps)
+        ]
+        if not can_control or any(self._hub.get(call.name) is None for call in calls):
+            return None
+        # A fresh state: what the screen shows here reaches no model.
+        state, run = RunState(), AgentRun()
+
+        async def step(call: ToolCall) -> ToolOutcome:
+            return await self._execute(
+                call, state, run, can_fill=False, can_control=True, now=now, request_id=request_id
+            )
+
+        if instant.browser_only:
+            seen = await step(ToolCall("instant-look", f"{COMPUTER}{SEPARATOR}screenshot", {}))
+            front = _FRONT_APP.search(seen.content) if not seen.is_error else None
+            if front is None or not is_browser(front[1]):
+                return None
+        moved = False
+        for call in calls:
+            outcome = await step(call)
+            if outcome.is_error:
+                run.must_speak = True
+                return self._finish(run, Outcome.OK, f"Couldn't do that. {outcome.content}", "")
+            moved = moved or UNCHANGED not in outcome.content
+        run.controlled = True
+        if not moved:
+            # Said aloud: a scroll at the end of a page looks like nothing happened.
+            run.must_speak = True
+            return self._finish(run, Outcome.OK, "Nothing changed on screen.", "")
+        return self._finish(run, Outcome.OK, QUIET_MARK + instant.done, "")
 
     @staticmethod
     def _finish(run: AgentRun, outcome: Outcome, text: str, question: str) -> AgentRun:

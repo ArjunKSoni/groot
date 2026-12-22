@@ -19,6 +19,7 @@ stdout; on a Raspberry Pi it runs on its own and `groot voice-ctl` drives it.
 
 import contextlib
 import threading
+import time
 from collections import deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -127,6 +128,8 @@ class VoiceRuntime:
         self._speech = threading.Lock()
         self._paused = False
         self._needs_reset = False
+        # What hearing the latest question took, in ms, sent with it for `groot perf`.
+        self._timings: dict[str, int] = {}
         self._turn = 0
         self._accepted = threading.Event()
         self._can_fill = False
@@ -293,7 +296,7 @@ class VoiceRuntime:
             self._set("idle")
             return
         self._thinking()
-        question = stream.finish()
+        question = self._transcribed(stream, pause=0.0)
         self._check()
         if not question:
             self._speak("I didn't catch that.")
@@ -353,7 +356,8 @@ class VoiceRuntime:
             try:
                 for frame in recent:
                     stream.feed(frame)
-                said = stream.finish()
+                # The wake recognizer ended the utterance after the usual pause.
+                said = self._transcribed(stream, pause=self._settings.voice_pause_seconds)
             except BaseException:
                 stream.cancel()
                 raise
@@ -449,13 +453,23 @@ class VoiceRuntime:
                 if stream.feed(fresh):
                     endpointer.heard(at)
                 if endpointer.finished(at):
-                    return stream.finish()
+                    return self._transcribed(stream, pause=self._settings.voice_pause_seconds)
                 if not endpointer.started and at >= self._settings.voice_awake_seconds:
                     stream.cancel()
                     return None
         except BaseException:
             stream.cancel()
             raise
+
+    def _transcribed(self, stream: TranscriptStream, *, pause: float) -> str:
+        """The final text, timing the pause that ended it and the transcriber."""
+        started = time.monotonic()
+        text = stream.finish()
+        self._timings = {
+            "pause": round(pause * 1000),
+            "transcribe": round((time.monotonic() - started) * 1000),
+        }
+        return text
 
     def _hear_one(self, stop: threading.Event, identifier: object) -> None:
         """The helper may ask a spoken question while the main mic is closed."""
@@ -497,12 +511,15 @@ class VoiceRuntime:
         self._accepted.clear()
         self._can_fill = self._abilities.can_fill
         self._emit({"event": "heard", "text": question, "turn": self._turn})
+        timings, self._timings = self._timings, {}
+        waited = time.monotonic()
         if self._abilities.can_control or self._abilities.can_fill:
             for _ in range(round(JOIN_SECONDS / READ_TIMEOUT)):
                 if self._accepted.wait(READ_TIMEOUT) or self._stop_answer.is_set():
                     break
             else:
                 raise VoiceError("the Mac helper did not acknowledge the question")
+            timings["helper"] = round((time.monotonic() - waited) * 1000)
         self._check()
         if self._stop_answer.is_set():
             self._set("stopped")
@@ -513,6 +530,7 @@ class VoiceRuntime:
             "can_fill": self._abilities.can_fill and self._can_fill,
             "can_control": self._abilities.can_control,
             "in_session": in_session,
+            "timings": timings,
         }
         if self._needs_reset:
             event["new_conversation"] = True

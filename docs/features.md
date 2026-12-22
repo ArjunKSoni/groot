@@ -77,7 +77,7 @@ The helper runs `groot` commands from this repo.
 | **Stop an answer (Esc)** | Esc stops the answer while it is being worked out or spoken, and skips any fill. Esc is claimed only while Groot is answering, so other apps keep it the rest of the time. Holding the talk keys again also stops it and starts a new question. |
 | **Errors where you asked** | A spoken question's problems are said out loud ("Groot could not answer…"); a typed one's appear in the panel under your question, ready to ask again. Never hidden. |
 | **Typed questions (⌥⇧Space)** | For when you can't talk. "Include the … window" (named for the app that was in front when you pressed the keys) sends that window; it is read only if you tick it. Press ⌥⇧Space again to close the panel. |
-| **Steps on your Mac** | When you ask Groot to do something on your Mac, the helper does each step (open an app or a web address, click, drag within one window, type, press a key, scroll) and sends back a screenshot of the display that app is on. It brings the app it works in to the front for each step, on any display or desktop. A click-through green arrow marks where Groot acts without moving your mouse. Esc stops the task while Groot is answering. It refuses terminals, password managers, System Settings and password fields, hides those apps from its screenshots, and asks you (out loud and in the panel: **Do it** / **Stop**, answered by a click or by saying "yes" or "no"; Return never says yes) before clicking a Send/Buy/Pay/Delete-style button (or dragging from or onto one) or pressing Return in a messaging or mail app. Needs Accessibility and Screen Recording. |
+| **Steps on your Mac** | When you ask Groot to do something on your Mac, the helper does each step (open an app or a web address, click, drag within one window, type, press a key, scroll, move a window to another display; a labelled button or field is clicked by its name through Accessibility, not just a guessed pixel) and, once the screen has stopped changing, sends back a screenshot of the display that app is on. It brings the app it works in to the front for each step, on any display or desktop, and can look at or move windows to any display. A click-through green arrow marks where Groot acts without moving your mouse. Esc stops the task while Groot is answering. It refuses terminals, password managers, System Settings and password fields, hides those apps from its screenshots, and asks you (out loud and in the panel: **Do it** / **Stop**, answered by a click or by saying "yes" or "no"; Return never says yes) before clicking a Send/Buy/Pay/Delete-style button (or dragging from or onto one) or pressing Return in a messaging or mail app. Needs Accessibility and Screen Recording. |
 | **Fill the focused field** | When an answer comes with text to fill, the helper types it into the field you had focused when you pressed the hotkey: at the cursor, replacing any selection. It never presses Enter, Tab or any key, so you see it before anything is sent, and ⌘Z undoes it. |
 | **Fill safety** | Refused in terminals (Terminal, iTerm2, Ghostty, Warp, kitty, Alacritty, WezTerm) and password fields. Line breaks are kept only in multi-line fields, and never in code editors with built-in terminals (VS Code, Cursor, Zed, Xcode, JetBrains). If the field lost focus, the text is copied instead. Apps that refuse typed text get it through their own Edit > Paste item, and your clipboard is put back. |
 | **Changes in the Last Day** | A menu item: what Groot changed in the last 24 hours in the panel, newest first under a heading for each day, with the changes you confirmed marked. |
@@ -266,6 +266,7 @@ test.
 | Feature | Description |
 | --- | --- |
 | **`groot stats`** | Week by week: questions you started, voice questions, follow-ups, tokens, typical speed. |
+| **`groot perf`** | Where the time goes, stage by stage: the model's rounds, each tool, Mac steps, and voice's pause and speech to text. Lists the slowest questions and what would help. `groot ask --timing` shows one answer's breakdown. Names and milliseconds only. See [performance.md](performance.md). |
 | **Label your mail** | `groot label-mail --days 7`: mark recent mail surface or ignore with one key each. |
 | **Score the triage** | `groot eval-mail` compares Groot's picks with yours and shows every disagreement with its reason. Target: 27 of 30. |
 
@@ -282,7 +283,7 @@ test.
 | `chatgpt-login` / `chatgpt-logout` | Signs in with ChatGPT to use your plan for the model, or revokes that sign-in and deletes its tokens. |
 | `rules-check` | Validates and lists your mail rules. |
 | `notify-test` | Sends a test notification. |
-| `ask "…"` | Asks a question (`--speak` to hear it, `--client` to label it, `--new` to start fresh instead of following up, `--session` to follow up however long the pause; `--screen <file>`, `--fill`, `--control` and `--json` are for the helper). |
+| `ask "…"` | Asks a question (`--speak` to hear it, `--client` to label it, `--new` to start fresh instead of following up, `--session` to follow up however long the pause, `--timing` to see where the time went; `--screen <file>`, `--fill`, `--control` and `--json` are for the helper). |
 | `new-conversation` | Makes the next question start fresh. |
 | `actions` | Lists pending writes (`--json` for the helper). |
 | `confirm <id>` / `reject <id>` | Runs or drops a pending write. |
@@ -291,6 +292,7 @@ test.
 | `todo-done <id>` | Marks a to-do done. |
 | `run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `reminders` or `purge` now. |
 | `stats` | Weekly usage (`--weeks N`). |
+| `perf` | Where the time goes (`--days N`, `--slowest N`). |
 | `label-mail` / `eval-mail` | Label mail, then score triage. |
 | `bakeoff <file>` | Compares models. |
 | `client-settings` | Prints the settings the helper needs. |
@@ -386,6 +388,8 @@ All in `.env` (see `.env.example`).
 | `GROOT_EFFORT` | `medium` | How hard the model thinks. |
 | `GROOT_MAX_TOOL_ROUNDS` | `8` | Tool-call rounds per question. |
 | `GROOT_CONTROL_MAX_STEPS` | `40` | Rounds a task on your Mac may take once its first step has run. |
+| `GROOT_VOICE_EARLY_TRANSCRIPTION` | `true` | Whisper and MLX recognizers start during the pause at the end of a question, so it is recognized sooner. |
+| `GROOT_INSTANT_COMMANDS` | `true` | Scrolling, tab switching, going back and moving a window to another display run at once, without the model. |
 | `GROOT_CONVERSATION_MINUTES` | `5` | How long after an answer a question follows up on it; 0 turns follow-ups off. |
 | `GROOT_GOOGLE_SOURCE` | `fixture` | `google` for real data, `fixture` for samples. |
 | `GROOT_FIXTURES_DIR` | `config/fixtures` | Sample data. |

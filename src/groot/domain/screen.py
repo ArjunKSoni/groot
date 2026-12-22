@@ -9,6 +9,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 TEXT_LIMIT = 20_000
+# What the helper adds to a step's note when the screen didn't answer it.
+UNCHANGED = "The screen didn't change."
 # A 1568-pixel JPEG is well under this once base64-encoded.
 IMAGE_LIMIT = 8_000_000
 
