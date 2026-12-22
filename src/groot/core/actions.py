@@ -4,12 +4,14 @@ A confirmed action runs exactly as stored: the model is not asked again, so
 what you saw is what runs.
 """
 
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from groot.domain.permissions import PermissionLevel
 from groot.errors import GrootError, ToolError
 from groot.storage.actions import ActionStatus, ActionStore, PendingAction
+from groot.storage.trace import NO_TRACE, Trace
 from groot.tools.hub import ToolHub
 
 
@@ -25,10 +27,13 @@ class ActionResult:
 
 
 class ActionExecutor:
-    def __init__(self, hub: ToolHub, store: ActionStore, *, ttl: timedelta) -> None:
+    def __init__(
+        self, hub: ToolHub, store: ActionStore, *, ttl: timedelta, trace: Trace = NO_TRACE
+    ) -> None:
         self._hub = hub
         self._store = store
         self._ttl = ttl
+        self._trace = trace
 
     def pending(self, now: datetime) -> list[PendingAction]:
         live = []
@@ -56,6 +61,7 @@ class ActionExecutor:
             )
         if not self._store.decide(action.id, ActionStatus.EXECUTING, now):
             raise ActionError(f"action {action.id} was decided by another request")
+        started = time.monotonic()
         try:
             result = await self._hub.call(tool, action.arguments)
         except ToolError as exc:
@@ -63,7 +69,14 @@ class ActionExecutor:
         else:
             status = ActionStatus.FAILED if result.is_error else ActionStatus.EXECUTED
             output = result.content
-        return self._close(action, status, now, output, expected=ActionStatus.EXECUTING)
+        return self._close(
+            action,
+            status,
+            now,
+            output,
+            expected=ActionStatus.EXECUTING,
+            elapsed=(time.monotonic() - started) * 1000,
+        )
 
     def reject(self, action_id: str, now: datetime) -> ActionResult:
         action = self._pending_action(action_id, now)
@@ -88,7 +101,17 @@ class ActionExecutor:
         output: str,
         *,
         expected: ActionStatus = ActionStatus.PENDING,
+        elapsed: float | None = None,
     ) -> ActionResult:
         if not self._store.decide(action.id, status, now, output, expected=expected):
             raise ActionError(f"action {action.id} was decided by another request")
+        # On the timeline of the question that proposed it.
+        self._trace.step(
+            action.request_id,
+            "action",
+            action.tool,
+            status=status.value,
+            duration_ms=elapsed,
+            detail={"action": action.id, "arguments": action.arguments, "result": output},
+        )
         return ActionResult(action=action, status=status, output=output)

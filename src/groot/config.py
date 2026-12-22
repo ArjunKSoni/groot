@@ -186,6 +186,16 @@ class Settings(BaseSettings):
     servers_file: Path = setting(
         REPO_ROOT / "config" / "servers.toml", group="Advanced", help="The tool server registry."
     )
+    # The conversation trace (storage/trace.py): questions, replies and each
+    # step, redacted, for the Logs window. Owner-only, written off the answer's path.
+    trace_enabled: bool = setting(
+        True,
+        group="Advanced",
+        help="Keep a redacted timeline of questions, replies and steps for Logs.",
+    )
+    trace_retention_days: int = setting(
+        7, group="Advanced", help="Days the conversation timeline is kept.", ge=1
+    )
 
     # "fixture" serves config/fixtures/*.json so everything runs before Google is set up.
     google_source: Literal["google", "fixture"] = setting(
@@ -500,6 +510,10 @@ class Settings(BaseSettings):
     @property
     def db_path(self) -> Path:
         return self.data_dir / "groot.db"
+
+    @property
+    def trace_db_path(self) -> Path:
+        return self.data_dir / "trace.db"
 
     @property
     def profile_path(self) -> Path:

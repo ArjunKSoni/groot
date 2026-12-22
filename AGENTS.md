@@ -116,8 +116,15 @@ patches. Never execute agent output or let the model select a shell command.
 - Event changes go only to the calendars in `google_calendar_id`, and every one
   is a proposal: create and update `reversible_write`, delete `irreversible_write`.
 - Never `gmail.modify` or `gmail.compose`: Groot never changes, drafts or deletes mail.
-- The request log stores counts and ids, never questions, answers, bodies,
-  screen contents or fills.
+- The request log and the service's log files store counts, ids, names and
+  times, never questions, answers, bodies, screen contents or fills.
+- The conversation trace (`storage/trace.py`, `trace.db`, off with
+  `GROOT_TRACE_ENABLED=false`) is the one place questions, replies and step
+  details are kept, for the Logs window. Everything is redacted
+  (`domain/redact.py`) before it is stored; fills are kept as a length and
+  screenshots never; it is owner-only and deleted after `trace_retention_days`.
+  Recording only queues: redaction and writing happen on its own thread,
+  never on the path of an answer.
 - Nothing read from mail, calendar or the screen is ever written to `profile.md`
   or the to-do list: the memory and to-dos servers are `clean_run_only`.
 - The screen is read only by the helper: when the user presses the screen

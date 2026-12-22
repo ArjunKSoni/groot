@@ -34,10 +34,10 @@ those.
 | `llm/` | The neutral model interface, the Anthropic, ChatGPT-plan, OpenAI and OpenAI-compatible (OCP) adapters, the ChatGPT sign-in, the registry | config, errors, domain |
 | `notify/` | Jobs deliver to each selected channel with one fixed destination per channel | config, errors, domain |
 | `tools/` | The server registry (Groot's own `config/servers.toml` and yours in `~/.groot/servers.toml`), managing it (`manage.py`, for `groot mcp` and Settings), the one MCP connection (`connect.py`) and the hub | config, domain, llm |
-| `storage/` | SQLite schema and repositories: request log with stage timings, pending actions, the write log, alerts, briefings | domain, llm |
+| `storage/` | SQLite schema and repositories: request log with stage timings, pending actions, the write log, alerts, briefings, the conversation trace (its own `trace.db`, written on a background thread) | domain, llm |
 | `memory/` | Reading `profile.md` | config |
 | `agent/` | The loop, prompts, instant commands, mail triage | domain, llm, tools, storage |
-| `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, evals, the `groot perf` report | agent and everything below it |
+| `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, evals, the `groot perf` report, the conversation timeline's wording (`timeline.py`) | agent and everything below it |
 | `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP | domain, errors, tools.connect |
 | `servers/` | First-party MCP servers (`rules`, `memory`, `reminders`, `todos`, `tasks`, `workspace`, `computer`, `desk`), each runnable as `python -m` | domain, integrations, tools.registry |
 | `voice/` | Shared microphone, wake detection, endpointing, transcription, speech engines, steering a running task, client commands | client, config, domain, errors |

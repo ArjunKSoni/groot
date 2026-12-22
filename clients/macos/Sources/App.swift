@@ -93,6 +93,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         HelperLog.open(in: URL(fileURLWithPath: settings.logDir))
+        LogFiles.trace = settings.tracePath.map(URL.init(fileURLWithPath:))
         HelperLog.info("configured (service: \(service), client: \(client))")
         tmpDir = URL(fileURLWithPath: settings.tmpDir)
         let link = URL(fileURLWithPath: settings.helperLinkPath)

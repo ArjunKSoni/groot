@@ -84,6 +84,7 @@ struct ClientSettings: Decodable {
     let logDir: String
     let tmpDir: String
     let helperLinkPath: String
+    let tracePath: String?
 
     enum CodingKeys: String, CodingKey {
         case serviceHealthUrl = "service_health_url"
@@ -92,6 +93,7 @@ struct ClientSettings: Decodable {
         case logDir = "log_dir"
         case tmpDir = "tmp_dir"
         case helperLinkPath = "helper_link_path"
+        case tracePath = "trace_path"
     }
 }
 

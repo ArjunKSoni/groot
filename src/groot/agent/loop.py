@@ -33,6 +33,7 @@ from groot.llm.base import (
     Usage,
 )
 from groot.storage.actions import ActionStore, PendingAction
+from groot.storage.trace import NO_TRACE, Trace
 from groot.storage.writes import Write, WriteLog, ref_of
 from groot.tools.hub import SEPARATOR, ToolHub
 
@@ -121,6 +122,7 @@ class AgentLoop:
         writes: WriteLog,
         max_rounds: int,
         control_rounds: int | None = None,
+        trace: Trace = NO_TRACE,
     ) -> None:
         """`control_rounds` is the budget once a run starts a task on the Mac,
         one round per step; without it a task gets `max_rounds` like a question."""
@@ -130,6 +132,7 @@ class AgentLoop:
         self._writes = writes
         self._max_rounds = max_rounds
         self._control_rounds = max(max_rounds, control_rounds or max_rounds)
+        self._trace = trace
 
     @property
     def provider(self) -> BaseLLMProvider:
@@ -170,6 +173,10 @@ class AgentLoop:
             image = ImageInput(screen.image_media_type, screen.image_base64)
         if screen is not None:
             conversation.state.read_untrusted = True
+            # That it came, never what it showed.
+            self._trace.step(
+                request_id, "screen", "your window", detail={"picture": image is not None}
+            )
         session = conversation.session
         session.add_user_text(
             build_user_turn(
@@ -197,15 +204,33 @@ class AgentLoop:
                 return await self._stop(run, state, now, request_id)
             if corrections := steer.take_corrections():
                 session.add_user_text(build_correction_turn(corrections, now))
+            started = time.monotonic()
             with run.timings.measure(MODEL):
                 turn = await steer.race(session.complete())
+            elapsed = (time.monotonic() - started) * 1000
             if turn == "stopped":
+                self._trace_model(request_id, rounds, elapsed, status="stopped")
                 return await self._stop(run, state, now, request_id)
             if turn == "corrected":
                 # Nothing was added to the transcript: the corrected turn goes next.
+                self._trace_model(request_id, rounds, elapsed, status="redone")
                 rounds -= 1
                 continue
             run.usage += turn.usage
+            self._trace_model(
+                request_id,
+                rounds,
+                elapsed,
+                status=turn.stop.value,
+                detail={
+                    "text": turn.text,
+                    "tool_calls": [call.name for call in turn.tool_calls],
+                    "input_tokens": turn.usage.input_tokens,
+                    "output_tokens": turn.usage.output_tokens,
+                    "cache_read_tokens": turn.usage.cache_read_tokens,
+                    "cache_write_tokens": turn.usage.cache_write_tokens,
+                },
+            )
 
             if turn.stop is StopReason.TOOL_USE and turn.tool_calls:
                 outcomes = await self._run_calls(
@@ -320,7 +345,73 @@ class AgentLoop:
         prefix = QUIET_MARK if run.controlled else ""
         return self._finish(run, Outcome.STOPPED, prefix + "Stopped.", "")
 
+    def _trace_model(
+        self,
+        request_id: str,
+        round_: int,
+        elapsed: float,
+        *,
+        status: str,
+        detail: dict[str, object] | None = None,
+    ) -> None:
+        self._trace.step(
+            request_id,
+            "model",
+            f"{self._provider.name} {self._provider.model}".strip(),
+            status=status,
+            duration_ms=elapsed,
+            detail={"round": round_, **(detail or {})},
+        )
+
     async def _execute(
+        self,
+        call: ToolCall,
+        state: RunState,
+        run: AgentRun,
+        *,
+        can_fill: bool,
+        can_control: bool,
+        now: datetime,
+        request_id: str,
+    ) -> ToolOutcome:
+        """One tool call, through every check, and its step on the trace."""
+        started = time.monotonic()
+        proposed = len(run.proposals)
+        outcome = await self._run_tool(
+            call,
+            state,
+            run,
+            can_fill=can_fill,
+            can_control=can_control,
+            now=now,
+            request_id=request_id,
+        )
+        tool = self._hub.get(call.name)
+        detail: dict[str, object] = {
+            "level": tool.permission.value if tool is not None else "unknown",
+            # What would be typed into the user's field is kept as a length only.
+            "arguments": {"characters": len(str(call.arguments.get("text", "")))}
+            if tool is not None and tool.permission is PermissionLevel.LOCAL_INPUT
+            else call.arguments,
+            "result": outcome.content,
+        }
+        if outcome.image is not None:
+            detail["picture"] = "a screenshot (never kept)"
+        status = "error" if outcome.is_error else "ok"
+        if len(run.proposals) > proposed:
+            status = "proposed"
+            detail["action"] = run.proposals[-1].id
+        self._trace.step(
+            request_id,
+            "tool",
+            call.name,
+            status=status,
+            duration_ms=(time.monotonic() - started) * 1000,
+            detail=detail,
+        )
+        return outcome
+
+    async def _run_tool(
         self,
         call: ToolCall,
         state: RunState,
