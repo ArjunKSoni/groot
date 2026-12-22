@@ -249,12 +249,15 @@ async def test_confirmed_brief_runs_once_and_report_is_searchable(
         monkeypatch,
         """import os,sys,json
 assert not os.listdir() and 'GROOT_SECRET' not in os.environ
+assert os.environ.get('USER') == 'worker' and 'CLAUDE_CODE_OAUTH_TOKEN' not in os.environ
 data=json.load(sys.stdin)
 assert data['brief']=='Compare' and data['untrusted_files']=={'a.md':'untrusted'}
 print('Analysis of zeppelins')
 """,
     )
     monkeypatch.setenv("GROOT_SECRET", "hidden")
+    monkeypatch.setenv("USER", "worker")
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "hidden")
     (settings.data_dir / "a.md").write_text("untrusted")
     args: dict[str, object] = {
         "agent": "claude",

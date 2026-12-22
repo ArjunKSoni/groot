@@ -210,14 +210,18 @@ class Runs:
                 self._end(run_id, "cancelled")
                 return
             with TemporaryDirectory(prefix="groot-run-") as directory:
+                env = {
+                    "PATH": os.environ.get("PATH", os.defpath),
+                    "HOME": str(Path.home()),
+                    "LANG": "en_US.UTF-8",
+                }
+                # Claude Code needs USER to find its existing macOS Keychain login.
+                if user := os.environ.get("USER"):
+                    env["USER"] = user
                 process = await asyncio.create_subprocess_exec(
                     *args,
                     cwd=directory,
-                    env={
-                        "PATH": os.environ.get("PATH", os.defpath),
-                        "HOME": str(Path.home()),
-                        "LANG": "en_US.UTF-8",
-                    },
+                    env=env,
                     stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.DEVNULL,
