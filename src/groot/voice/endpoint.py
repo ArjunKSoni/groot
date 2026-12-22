@@ -7,12 +7,18 @@ pause is timed from the last frame that still sounds like a voice: louder
 than the quietest the room has been. Sound that brings no new words for a
 while (a television, music) still ends the turn.
 
+With a recognizer that reports words as they come, the pause also follows what
+was said (`domain/intent.py`): a plain "stop" or a sentence closed with a full
+stop ends sooner, "open the..." waits longer.
+
 Time is measured in audio (seconds of frames fed), so it behaves the same on
 a fast Mac and a busy Pi, and in tests.
 """
 
 import math
 from dataclasses import dataclass
+
+from groot.domain.intent import SHORTEST_PAUSE
 
 # Nobody says one thing for this long; it ends even if words keep coming.
 LONGEST_SECONDS = 30.0
@@ -34,6 +40,8 @@ def voiced(level: float, quietest: float) -> bool:
 class Endpointer:
     pause: float
     longest: float = LONGEST_SECONDS
+    # How much of `pause` to wait after the words so far (`intent.pause_scale`).
+    scale: float = 1.0
     _first: float | None = None
     _words: float = 0.0
     _voice: float = 0.0
@@ -52,6 +60,15 @@ class Endpointer:
         if voiced(level, self._quiet) and self._first is not None:
             self._voice = at
 
+    def adjust(self, scale: float) -> None:
+        """Waits `scale` times the pause from now on: less once the words so far
+        are plainly a whole request, more while they plainly trail off."""
+        self.scale = scale
+
+    @property
+    def pause_used(self) -> float:
+        return max(SHORTEST_PAUSE, self.pause * self.scale)
+
     @property
     def started(self) -> bool:
         return self._first is not None
@@ -61,7 +78,7 @@ class Endpointer:
         if self._first is None:
             return False
         return (
-            at >= self._voice + self.pause - 1e-9
-            or at >= self._words + self.pause + WORDLESS_SECONDS - 1e-9
+            at >= self._voice + self.pause_used - 1e-9
+            or at >= self._words + self.pause_used + WORDLESS_SECONDS - 1e-9
             or at >= self._first + self.longest - 1e-9
         )

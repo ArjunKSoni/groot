@@ -1,0 +1,44 @@
+{
+  "groot_source": "src/groot",
+  "features": {
+    "steering": true,
+    "do_steps": true,
+    "adaptive_pause": true
+  },
+  "service_overhead": {
+    "steps": 100,
+    "ms_per_step_total": 0.32,
+    "ms_per_step_tool_stage": 0.21
+  },
+  "search_task": {
+    "simulated_model_s": 1.5,
+    "simulated_helper_step_s": 0.4,
+    "model_rounds": 3,
+    "screenshots_returned": 2,
+    "end_to_end_s": 6.111
+  },
+  "parallel_reads": {
+    "simulated_read_s": 0.3,
+    "reads": 3,
+    "tool_time_s": 0.347
+  },
+  "stop": {
+    "simulated_model_s": 1.5,
+    "stop_to_end_s": 0.054,
+    "mechanism": "service steering"
+  },
+  "voice": {
+    "configured_pause_s": 1.2,
+    "mean_wait_s": 1.005,
+    "per_utterance_s": {
+      "stop": 0.42,
+      "hold on": 0.42,
+      "scroll down.": 0.72,
+      "Open YouTube and play the new Veritasium video.": 0.72,
+      "no, the other one": 1.2,
+      "open the": 1.92,
+      "what's on tomorrow?": 0.72,
+      "search for cats and": 1.92
+    }
+  }
+}

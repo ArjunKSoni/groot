@@ -75,7 +75,8 @@ undoes (reminders, to-dos, memory in `profile.md`); memory and to-dos are also
 only text the client types into the field the user had focused: it never
 submits or presses a key, and is offered only when the event says `can_fill`.
 `local_control` is only a step on the user's Mac (click, drag, type, key, scroll,
-open an app or a web address) that the helper does while the user watches a
+hold and release, zoom, focus a window, draw on the overlay, open an app or a
+web address) that the helper does while the user watches a
 task they asked for, offered only when the event says `can_control`. The
 helper is its guard, in Swift (`ControlRules`): it acts only while answering a
 question it sent, stops for good at Esc, refuses terminals, password managers

@@ -1,16 +1,25 @@
 """The agent loop. Provider-neutral and MCP-only: it knows tools solely through the hub."""
 
+import asyncio
 import json
 import re
+import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 
 from groot.agent.instant import Instant, is_browser
-from groot.agent.prompt import QUIET_MARK, build_system_prompt, build_user_turn
+from groot.agent.prompt import (
+    QUIET_MARK,
+    build_correction_turn,
+    build_system_prompt,
+    build_user_turn,
+)
+from groot.agent.steering import Steering
 from groot.domain.permissions import Decision, PermissionLevel, RunState, decide
 from groot.domain.screen import UNCHANGED, ScreenCapture
-from groot.domain.timing import MODEL, TOOL, Timings
+from groot.domain.timing import MODEL, PAUSED, TOOL, Timings
 from groot.errors import ToolError
 from groot.llm.base import (
     BaseLLMProvider,
@@ -31,6 +40,8 @@ class Outcome(StrEnum):
     REFUSED = "refused"
     TRUNCATED = "truncated"
     MAX_ROUNDS = "max_rounds"
+    # The user stopped the run while it worked.
+    STOPPED = "stopped"
 
 
 @dataclass
@@ -71,7 +82,19 @@ _FALLBACK_ANSWERS = {
     Outcome.REFUSED: "I can't help with that one.",
     Outcome.TRUNCATED: "My answer ran too long and was cut off. Try a narrower question.",
     Outcome.MAX_ROUNDS: "I couldn't finish looking that up. Try a narrower question.",
+    Outcome.STOPPED: "Stopped.",
 }
+
+# What a tool call the user's steering skipped says to the model.
+_NOT_RUN = {
+    "stopped": "Not run: the user stopped the task.",
+    "corrected": "Not run: the user corrected the request (see their words next).",
+    "paused": (
+        "Not run: the user paused the task here and has now resumed. The screen may "
+        "have changed: look again before acting."
+    ),
+}
+RELEASE_ALL = "release_all"
 
 # The computer server's step result names the app in front (`as_content`).
 _FRONT_APP = re.compile(r"Front app: (.+)\.$")
@@ -125,6 +148,8 @@ class AgentLoop:
         screen: ScreenCapture | None = None,
         can_fill: bool = False,
         can_control: bool = False,
+        steering: Steering | None = None,
+        task_id: str | None = None,
     ) -> AgentRun:
         """Answer one question, the first in `conversation` or a follow-up.
 
@@ -132,6 +157,8 @@ class AgentLoop:
         people's text, so the conversation is tainted from here on. `can_fill`
         says whether the client can type into the user's focused field this time,
         and `can_control` whether it can do steps on the user's Mac.
+        `steering` carries what the user says while it works (stop, pause,
+        corrections); `task_id` names the task for the model's progress notes.
         """
         image = None
         if screen is not None and screen.image_base64:
@@ -140,37 +167,59 @@ class AgentLoop:
             conversation.state.read_untrusted = True
         session = conversation.session
         session.add_user_text(
-            build_user_turn(question, now, screen, can_fill=can_fill, can_control=can_control),
+            build_user_turn(
+                question,
+                now,
+                screen,
+                can_fill=can_fill,
+                can_control=can_control,
+                task_id=task_id,
+            ),
             image,
         )
         conversation.questions += 1
         run = AgentRun()
         state = conversation.state
+        steer = steering or Steering()
 
         rounds = 0
         while rounds < (self._control_rounds if run.controlled else self._max_rounds):
             rounds += 1
+            if steer.paused:
+                with run.timings.measure(PAUSED):
+                    await steer.hold_while_paused()
+            if steer.stopped:
+                return await self._stop(run, state, now, request_id)
+            if corrections := steer.take_corrections():
+                session.add_user_text(build_correction_turn(corrections, now))
             with run.timings.measure(MODEL):
-                turn = await session.complete()
+                turn = await steer.race(session.complete())
+            if turn == "stopped":
+                return await self._stop(run, state, now, request_id)
+            if turn == "corrected":
+                # Nothing was added to the transcript: the corrected turn goes next.
+                rounds -= 1
+                continue
             run.usage += turn.usage
 
             if turn.stop is StopReason.TOOL_USE and turn.tool_calls:
-                outcomes = [
-                    await self._execute(
-                        call,
-                        state,
-                        run,
-                        can_fill=can_fill,
-                        can_control=can_control,
-                        now=now,
-                        request_id=request_id,
-                    )
-                    for call in turn.tool_calls
-                ]
+                outcomes = await self._run_calls(
+                    turn.tool_calls,
+                    state,
+                    run,
+                    steer,
+                    can_fill=can_fill,
+                    can_control=can_control,
+                    now=now,
+                    request_id=request_id,
+                )
                 run.must_speak = run.must_speak or any(o.is_error for o in outcomes)
                 session.add_tool_outcomes(outcomes)
                 continue
 
+            if steer.corrected and not steer.stopped:
+                # The user spoke while the model finished: answer what they said.
+                continue
             if turn.stop is StopReason.REFUSAL:
                 return self._finish(run, Outcome.REFUSED, turn.text, question)
             if turn.stop is StopReason.MAX_TOKENS:
@@ -178,6 +227,93 @@ class AgentLoop:
             return self._finish(run, Outcome.OK, turn.text, question)
 
         return self._finish(run, Outcome.MAX_ROUNDS, "", question)
+
+    async def _run_calls(
+        self,
+        calls: Sequence[ToolCall],
+        state: RunState,
+        run: AgentRun,
+        steer: Steering,
+        *,
+        can_fill: bool,
+        can_control: bool,
+        now: datetime,
+        request_id: str,
+    ) -> list[ToolOutcome]:
+        """One turn's tool calls. Reads that need nothing from each other run
+        together; anything else runs in order, and the user's steering is
+        looked at before each one."""
+
+        def execute(call: ToolCall) -> asyncio.Future[ToolOutcome]:
+            return asyncio.ensure_future(
+                self._execute(
+                    call,
+                    state,
+                    run,
+                    can_fill=can_fill,
+                    can_control=can_control,
+                    now=now,
+                    request_id=request_id,
+                )
+            )
+
+        if len(calls) > 1 and all(self._is_plain_read(call) for call in calls):
+            return list(await asyncio.gather(*(execute(call) for call in calls)))
+
+        outcomes: list[ToolOutcome] = []
+        skipped: str | None = None
+        for call in calls:
+            if skipped is None:
+                if steer.paused and self._is_mac_step(call):
+                    with run.timings.measure(PAUSED):
+                        await steer.hold_while_paused()
+                    skipped = "stopped" if steer.stopped else "paused"
+                elif steer.stopped:
+                    skipped = "stopped"
+                elif steer.corrected:
+                    skipped = "corrected"
+            if skipped is not None:
+                outcomes.append(ToolOutcome(call.id, _NOT_RUN[skipped], is_error=True))
+                continue
+            outcomes.append(await execute(call))
+        if skipped is not None and run.controlled:
+            await self._release(run, state, now, request_id)
+        return outcomes
+
+    def _is_plain_read(self, call: ToolCall) -> bool:
+        tool = self._hub.get(call.name)
+        return tool is not None and tool.permission is PermissionLevel.READ
+
+    def _is_mac_step(self, call: ToolCall) -> bool:
+        tool = self._hub.get(call.name)
+        return tool is not None and tool.permission is PermissionLevel.LOCAL_CONTROL
+
+    async def _release(
+        self, run: AgentRun, state: RunState, now: datetime, request_id: str
+    ) -> None:
+        """Lets go of any key or button a step held, through the same checks as
+        any step, once the user has interrupted a task on the Mac."""
+        name = f"{COMPUTER}{SEPARATOR}{RELEASE_ALL}"
+        if self._hub.get(name) is None:
+            return
+        await self._execute(
+            ToolCall("release", name, {}),
+            state,
+            run,
+            can_fill=False,
+            can_control=True,
+            now=now,
+            request_id=request_id,
+        )
+
+    async def _stop(
+        self, run: AgentRun, state: RunState, now: datetime, request_id: str
+    ) -> AgentRun:
+        if run.controlled:
+            await self._release(run, state, now, request_id)
+        run.must_speak = False
+        prefix = QUIET_MARK if run.controlled else ""
+        return self._finish(run, Outcome.STOPPED, prefix + "Stopped.", "")
 
     async def _execute(
         self,
@@ -240,11 +376,16 @@ class AgentLoop:
                 "it first. Tell them what you proposed.",
             )
 
+        started = time.monotonic()
         try:
-            with run.timings.measure(TOOL + call.name):
-                result = await self._hub.call(tool, call.arguments)
+            result = await self._hub.call(tool, call.arguments)
         except ToolError as exc:
+            run.timings.add(TOOL + call.name, (time.monotonic() - started) * 1000)
             return ToolOutcome(call.id, str(exc), is_error=True)
+        # The helper's own share of a step gets its own stages (domain/timing.py).
+        run.timings.split(
+            TOOL + call.name, (time.monotonic() - started) * 1000, dict(result.timings)
+        )
         if tool.server.untrusted_content:
             state.read_untrusted = True
         if controlling:
@@ -325,7 +466,7 @@ def _keep_quiet(run: AgentRun, question: str) -> bool:
     hear something: the screen already shows the result.
     """
     return (
-        run.outcome is Outcome.OK
+        run.outcome in (Outcome.OK, Outcome.STOPPED)
         and run.controlled
         and not run.must_speak
         and not run.proposals

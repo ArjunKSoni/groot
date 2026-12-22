@@ -283,12 +283,13 @@ test.
 | `chatgpt-login` / `chatgpt-logout` | Signs in with ChatGPT to use your plan for the model, or revokes that sign-in and deletes its tokens. |
 | `rules-check` | Validates and lists your mail rules. |
 | `notify-test` | Sends a test notification. |
-| `ask "…"` | Asks a question (`--speak` to hear it, `--client` to label it, `--new` to start fresh instead of following up, `--session` to follow up however long the pause, `--timing` to see where the time went; `--screen <file>`, `--fill`, `--control` and `--json` are for the helper). |
+| `ask "…"` | Asks a question (`--speak` to hear it, `--client` to label it, `--new` to start fresh instead of following up, `--session` to follow up however long the pause, `--timing` to see where the time went, `--steer` to say it to the running task (stop, pause, continue, a correction, "then …"); `--screen <file>`, `--fill`, `--control` and `--json` are for the helper). |
 | `new-conversation` | Makes the next question start fresh. |
 | `actions` | Lists pending writes (`--json` for the helper). |
 | `confirm <id>` / `reject <id>` | Runs or drops a pending write. |
 | `history` | What Groot changed (`--days N`, default 7; `--json`). |
 | `todos` | Lists your open to-dos (`--json` for the helper). |
+| `tasks` | Queued, running and recent tasks with their corrections and progress notes, and saved context (`--json`). |
 | `todo-done <id>` | Marks a to-do done. |
 | `run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `reminders` or `purge` now. |
 | `stats` | Weekly usage (`--weeks N`). |
@@ -310,6 +311,7 @@ Local only, and every route except `/health` needs the bearer token from
 | `GET /actions` | Pending proposals. |
 | `POST /actions/{id}/confirm` · `/reject` | Decide one. |
 | `GET /history?days=N` | What Groot changed in the last N days (default 7, up to `GROOT_RETENTION_DAYS`). |
+| `GET /tasks` | Queued, running and recent tasks, with notes and saved context. |
 | `GET /todos` | Open to-dos. |
 | `POST /todos/{id}/done` | Mark one done. |
 | `POST /jobs/{job}/run` | Run a scheduled job now. |
@@ -334,6 +336,7 @@ readable only by you.
 | `groot.db` | Usage log, pending proposals, history (kinds and ids only), alert records, briefing records. |
 | `reminders.db` | Your reminders. |
 | `todos.db` | Your to-dos. |
+| `tasks.db` | Tasks you asked for: title, status, your corrections, progress and context notes. Finished ones go after `GROOT_TASK_RETENTION_DAYS` (7). |
 | `workspace.db` | Notebook entries, revision history, full-text search and agent runs. |
 | `profile.md` | Your memory: what you wrote, then what Groot learned. |
 | `rulebook.toml` | Your mail rules. |

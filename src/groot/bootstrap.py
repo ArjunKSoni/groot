@@ -18,6 +18,7 @@ from groot.core.jobs.mail_alerts import MailAlertJob
 from groot.core.jobs.purge import PurgeJob
 from groot.core.jobs.reminders import ReminderJob
 from groot.core.memories import Memories
+from groot.core.tasks import TaskBoard
 from groot.core.todos import TodoList
 from groot.llm.registry import build_provider
 from groot.notify.registry import build_notifier
@@ -38,6 +39,7 @@ class Services:
     request_log: RequestLog
     actions: ActionExecutor
     todos: TodoList
+    tasks: TaskBoard
     history: History
     memories: Memories
 
@@ -90,13 +92,15 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                 control_rounds=settings.control_max_steps,
             )
             request_log = RequestLog(conn)
+            board = TaskBoard(hub)
             yield Services(
-                handler=EventHandler(settings, agent, request_log, jobs),
+                handler=EventHandler(settings, agent, request_log, jobs, board),
                 request_log=request_log,
                 actions=ActionExecutor(
                     hub, action_store, ttl=timedelta(minutes=settings.action_ttl_minutes)
                 ),
                 todos=TodoList(hub),
+                tasks=board,
                 history=History(hub, writes, action_store),
                 memories=Memories(hub),
             )

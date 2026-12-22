@@ -16,6 +16,8 @@ from groot.servers.computer.helper import (
     NOT_RUNNING,
     HelperReply,
     HttpHelper,
+    Pointer,
+    Region,
     Screenshot,
     parse_reply,
 )
@@ -649,3 +651,276 @@ def test_the_model_is_told_whether_it_may_act(can_control: bool, line: str) -> N
 
     # Assert
     assert line in turn
+
+
+# Faster and finer steps
+
+
+async def test_several_steps_look_at_the_screen_only_after_the_last() -> None:
+    # Arrange
+    helper = FakeHelper()
+    steps = [
+        {"action": "click", "x": 5, "y": 6, "element": "Search"},
+        {"action": "type_text", "text": "lo-fi beats"},
+        {"action": "press_key", "key": "return"},
+    ]
+
+    # Act
+    result = await call(helper, "do_steps", {"steps": steps})
+
+    # Assert
+    assert helper.commands == [
+        {
+            "action": "click",
+            "x": 5,
+            "y": 6,
+            "button": "left",
+            "clicks": 1,
+            "element": "Search",
+            "observe": False,
+        },
+        {"action": "type", "text": "lo-fi beats", "observe": False},
+        {"action": "key", "key": "return", "modifiers": []},
+    ]
+    assert result.content.startswith("1. Done. 2. Done. 3. Done.")
+    assert result.image is not None
+
+
+async def test_steps_in_a_row_stop_at_the_first_that_fails_and_show_the_screen() -> None:
+    # Arrange
+    class FailsToType(FakeHelper):
+        async def send(self, command: dict[str, object]) -> HelperReply:
+            if command["action"] == "type":
+                self.commands.append(command)
+                raise ToolError("Nothing is focused in Notes. Click the field first.")
+            return await super().send(command)
+
+    helper = FailsToType()
+    steps = [
+        {"action": "type_text", "text": "hello"},
+        {"action": "press_key", "key": "return"},
+    ]
+
+    # Act
+    result = await call(helper, "do_steps", {"steps": steps})
+
+    # Assert
+    assert result.is_error
+    assert [c["action"] for c in helper.commands] == ["type", "screenshot"]
+    assert "Step 1 (type_text) failed: Nothing is focused" in result.content
+    assert result.image is not None
+
+
+async def test_steps_in_a_row_refuse_an_action_that_is_not_a_step() -> None:
+    # Act
+    result = await call(FakeHelper(), "do_steps", {"steps": [{"action": "open_app", "name": "X"}]})
+
+    # Assert
+    assert result.is_error
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "command"),
+    [
+        ("move_pointer", {"x": 3, "y": 4}, {"action": "move", "x": 3, "y": 4}),
+        (
+            "mouse_down",
+            {"x": 3, "y": 4, "button": "middle"},
+            {"action": "mouse_down", "x": 3, "y": 4, "button": "middle", "modifiers": []},
+        ),
+        ("mouse_up", {}, {"action": "mouse_up", "button": "left"}),
+        ("hold_key", {"key": "shift"}, {"action": "key_down", "key": "shift"}),
+        ("release_key", {"key": "shift"}, {"action": "key_up", "key": "shift"}),
+        ("release_all", {}, {"action": "release_all", "observe": False}),
+        (
+            "zoom",
+            {"x": 10, "y": 20, "width": 300, "height": 200},
+            {"action": "zoom", "x": 10, "y": 20, "width": 300, "height": 200},
+        ),
+        ("list_windows", {}, {"action": "windows", "observe": False}),
+        ("read_focus", {}, {"action": "focus", "observe": False}),
+        (
+            "focus_window",
+            {"app": "Safari", "title": "Budget"},
+            {"action": "focus_window", "app": "Safari", "title": "Budget"},
+        ),
+        (
+            "wait_for",
+            {"element": "Export"},
+            {"action": "wait_for", "element": "Export", "seconds": 10},
+        ),
+        (
+            "click",
+            {"x": 1, "y": 2, "modifiers": ["shift", "command", "shift"]},
+            {
+                "action": "click",
+                "x": 1,
+                "y": 2,
+                "button": "left",
+                "clicks": 1,
+                "modifiers": ["command", "shift"],
+            },
+        ),
+        ("press_key", {"key": ","}, {"action": "key", "key": ",", "modifiers": []}),
+    ],
+)
+async def test_each_step_sends_the_helper_its_command(
+    tool: str, arguments: dict[str, object], command: dict[str, object]
+) -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    result = await call(helper, tool, arguments)
+
+    # Assert
+    assert not result.is_error, result.content
+    assert helper.commands == [command]
+
+
+async def test_a_drawing_goes_to_the_overlay_without_a_screenshot() -> None:
+    # Arrange
+    helper = FakeHelper(note="Drew a1.")
+
+    # Act
+    result = await call(
+        helper,
+        "annotate",
+        {"shape": "label", "points": [[40, 50]], "text": "Export\nhere", "background": "yellow"},
+    )
+
+    # Assert
+    assert helper.commands == [
+        {
+            "action": "annotate",
+            "op": "draw",
+            "shape": "label",
+            "points": [[40, 50]],
+            "color": "red",
+            "keep": False,
+            "background": "yellow",
+            "text": "Export here",
+            "observe": False,
+        },
+    ]
+    assert result.image is None
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"shape": "label", "points": [[1, 2]]},
+        {"shape": "arrow", "points": [[1, 2]]},
+        {"shape": "rect", "points": [[1, 2], [3, 4]], "color": "chartreuse"},
+    ],
+)
+async def test_a_drawing_that_cannot_be_drawn_is_refused(arguments: dict[str, object]) -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    result = await call(helper, "annotate", arguments)
+
+    # Assert
+    assert result.is_error
+    assert helper.commands == []
+
+
+@pytest.mark.parametrize(
+    ("arguments", "ok"),
+    [
+        ({"op": "move", "ids": ["a1"], "dx": 5, "dy": -5}, True),
+        ({"op": "move", "ids": ["a1"]}, False),
+        ({"op": "erase"}, False),
+        ({"op": "clear"}, True),
+        ({"op": "resize", "ids": ["a2"], "scale": 2}, True),
+    ],
+)
+async def test_annotations_are_edited_by_id(arguments: dict[str, object], ok: bool) -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    result = await call(helper, "edit_annotations", arguments)
+
+    # Assert
+    assert result.is_error is not ok
+    assert len(helper.commands) == (1 if ok else 0)
+
+
+def test_the_helpers_timings_pointer_and_zoom_are_read() -> None:
+    # Arrange
+    body = {
+        "ok": True,
+        "note": "Zoomed in.",
+        "timing": {"act": 12, "settle": 0, "capture": 40, "bogus": "x"},
+        "screen": {
+            "image_base64": "AAAA",
+            "width": 800,
+            "height": 600,
+            "app": "Figma",
+            "pointer": {"x": 799, "y": 0, "inside": False},
+            "region": {"x": 100, "y": 50, "width": 400, "height": 300},
+            "zoom": 2,
+        },
+    }
+
+    # Act
+    reply = parse_reply(body)
+
+    # Assert
+    assert reply.timings == {"act": 12, "settle": 0, "capture": 40}
+    assert reply.screen is not None
+    assert reply.screen.pointer == Pointer(799, 0, False)
+    assert reply.screen.region == Region(100, 50, 400, 300, 2.0)
+
+
+async def test_the_model_is_told_where_the_pointer_is_and_what_a_zoom_shows() -> None:
+    # Arrange
+    helper = FakeHelper()
+    helper.screen = Screenshot(
+        "AAAA",
+        800,
+        600,
+        "Figma",
+        pointer=Pointer(799, 0, False),
+        region=Region(100, 50, 400, 300, 2.0),
+    )
+
+    # Act
+    result = await call(helper, "zoom", {"x": 100, "y": 50, "width": 400, "height": 300})
+
+    # Assert
+    assert "Zoomed 2x into (100, 50) 400x300" in result.content
+    assert "pointer is outside this view" in result.content
+
+
+async def test_the_helpers_timings_reach_the_hub_but_not_the_model() -> None:
+    # Arrange
+    class Timed(FakeHelper):
+        async def send(self, command: dict[str, object]) -> HelperReply:
+            reply = await super().send(command)
+            return HelperReply(reply.note, reply.screen, {"settle": 120, "act": 9})
+
+    # Act
+    result = await call(Timed(), "click", {"x": 1, "y": 2})
+
+    # Assert
+    assert result.timings == {"helper:settle": 120, "helper:act": 9}
+    assert "120" not in result.content
+
+
+async def test_the_helper_link_keeps_one_client_for_every_step(tmp_path: Path) -> None:
+    # Arrange
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"ok": True, "note": "Done."})
+
+    helper = HttpHelper(link_file(tmp_path), transport=httpx2.MockTransport(handler))
+    await helper.send({"action": "focus"})
+    first = helper._client()
+
+    # Act
+    await helper.send({"action": "focus"})
+
+    # Assert
+    assert helper._client() is first

@@ -39,8 +39,8 @@ those.
 | `agent/` | The loop, prompts, instant commands, mail triage | domain, llm, tools, storage |
 | `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, evals, the `groot perf` report | agent and everything below it |
 | `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP | domain, errors, tools.connect |
-| `servers/` | First-party MCP servers (`rules`, `memory`, `reminders`, `todos`, `workspace`, `computer`, `desk`), each runnable as `python -m` | domain, integrations, tools.registry |
-| `voice/` | Shared microphone, wake detection, endpointing, transcription, speech engines and client commands | client, config, errors |
+| `servers/` | First-party MCP servers (`rules`, `memory`, `reminders`, `todos`, `tasks`, `workspace`, `computer`, `desk`), each runnable as `python -m` | domain, integrations, tools.registry |
+| `voice/` | Shared microphone, wake detection, endpointing, transcription, speech engines, steering a running task, client commands | client, config, domain, errors |
 | `client.py` | Authenticated service requests for CLI and voice | api.auth, config, domain, errors |
 | `settings_catalog.py`, `envfile.py` | Settings schema and validated atomic edits for CLI and Mac | config, registries, errors |
 | `bootstrap.py` | Wiring everything together: the only composition root | everything above |
@@ -111,6 +111,26 @@ loop never imports a server or an integration.
    so it keeps them all.
 5. Esc stops the helper's `groot ask` and makes the endpoint refuse every
    further step, so the run ends at its next step whatever the model wants.
+
+While a task runs, the user can steer it. `handle(event)` sorts what was said
+(`domain/intent.py`) and, for a message marked `steer` or a plain stop,
+pause, resume, correction or "then …", hands it to the run's `Steering`
+(`agent/steering.py`) and answers at once. The loop looks at it only at safe
+points: before each model call; during one, where a stop or a correction
+cancels the request (nothing was added to the transcript yet, so it stays
+valid); and before each tool call, where a step planned before a pause or
+correction is not run and the model is told to look again. A step already
+sent to the helper always finishes; afterwards the loop calls
+`computer__release_all` through `_execute`, so nothing stays held. Tasks on
+the Mac take turns through one lane; "then …" runs in the same conversation
+once the task is done. Every request is a task on the board (`core/tasks.py`),
+kept by the `tasks` server's internal tools.
+
+Several independent read tools in one model turn run together. Each helper
+reply carries its own timings (acting, waiting for the screen, the
+screenshot); the computer server passes them in the result's structured part,
+which the hub reads and the model never sees, and the loop splits them out of
+the step's tool stage.
 
 An instant command ("scroll down", "next tab", `agent/instant.py`) skips step
 2: `handle(event)` matches the whole question against a fixed list of

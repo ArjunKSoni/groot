@@ -210,6 +210,9 @@ class Settings(BaseSettings):
         10, group="Schedule", help="Minutes between mail alert checks. 0: no alerts."
     )
     retention_days: int = setting(30, group="Schedule", help="Days mail-derived records are kept.")
+    task_retention_days: int = setting(
+        7, group="Schedule", help="Days finished tasks and their notes are kept.", ge=1
+    )
     # With the macos channel, a due reminder also chimes and is read aloud.
     reminders_aloud: bool = setting(
         True, group="Notifications", help="With the macos channel, read due reminders aloud."
@@ -508,6 +511,10 @@ class Settings(BaseSettings):
     @property
     def todos_path(self) -> Path:
         return self.data_dir / "todos.db"
+
+    @property
+    def tasks_path(self) -> Path:
+        return self.data_dir / "tasks.db"
 
     @property
     def workspace_path(self) -> Path:

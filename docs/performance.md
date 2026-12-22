@@ -40,6 +40,45 @@ What would help:
 | voice: silence that ends a question | The pause voice waits for after you stop speaking (`voice_pause_seconds`). Zero for hold-to-talk, where letting go ends the question. |
 | voice: speech to text | Turning what you said into text once you finished. With [early recognition](voice.md#early-recognition) most of it happens during the pause, so this is often near zero. |
 | voice: Mac helper taking the question | The helper getting ready to fill or act before the question is sent. |
+| Mac helper: doing the step | The helper's own time for a step: bringing the app forward, finding the control, sending the input. |
+| Mac helper: waiting for the screen | Waiting until the screen has answered the step ([Waiting for the screen](control.md#waiting-for-the-screen)). |
+| Mac helper: screenshot | Capturing and encoding the screenshot sent back. |
+| paused by you | Time a task stood paused because you said "hold on". |
+
+A Mac step's own tool stage (`computer: click`) now keeps only Groot's share
+(the MCP call and the link to the helper); the helper's three stages hold the
+rest, so the shares still add up.
+
+## Benchmarks
+
+`benchmarks/control_latency.py` measures, in-process and without a real model,
+helper or microphone, what Groot itself adds and what the design forces: its
+own overhead per Mac step, the model rounds a short task needs, how long a
+spoken stop takes to land, independent reads in one turn, and how long voice
+waits after the last word. Simulated model and helper times are labelled and
+configurable (`--model-seconds`, `--helper-seconds`). It runs against any
+checkout, so the same script measures the baseline:
+
+```sh
+uv run python benchmarks/control_latency.py
+git worktree add /tmp/groot-base <commit>
+PYTHONPATH=/tmp/groot-base/src uv run --no-sync python benchmarks/control_latency.py
+```
+
+Results for commit 7d99e78 against this change are in `benchmarks/results/`:
+
+| Measure | Before | After |
+| --- | --- | --- |
+| Search task (open site, click, type, Return), model 1.5 s/round, helper 0.4 s/step | 9.16 s, 5 model rounds, 4 screenshots | 6.11 s, 3 rounds, 2 screenshots |
+| "Stop" said while the model works out the next step | 2.86 s (the helper refused the next step) | 0.05 s |
+| Three independent reads of 0.3 s in one turn | 0.91 s | 0.35 s |
+| Groot's own time per Mac step (MCP + helper link) | 0.62 ms | 0.21 ms |
+| Voice wait after the last word: "stop", "hold on" / "Scroll down." / "open the" | 1.2 s each | 0.42 s / 0.72 s / 1.92 s |
+
+The helper's fixed waits that became readiness checks (after bringing an app
+forward 300 ms, raising a window 150 ms, clicking into a named field 150 ms,
+a page's first control search 400 ms, after a confirmation 300 ms) are not in
+these numbers: see them live as "Mac helper: doing the step" in `groot perf`.
 
 The voice stages come before the service's own time, so a question's total is
 the service's time plus them. Instant commands

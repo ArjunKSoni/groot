@@ -73,6 +73,7 @@ struct PanelView: View {
         case .review: "Review before it runs"
         case .result(let title, _, _): title
         case .confirm: "Should Groot do this?"
+        case .countdown: "Groot is about to do this"
         case .history: "Changes in the last day"
         default: ""
         }
@@ -83,7 +84,7 @@ struct PanelView: View {
         switch model.mode {
         case .ask: EmptyView()
         case .thinking: KeyHint(key: "esc", does: "stop")
-        case .confirm: EmptyView()
+        case .confirm, .countdown: EmptyView()
         default: IconButton(symbol: "xmark", help: "Close") { model.actions.close() }
         }
     }
@@ -113,6 +114,8 @@ struct PanelView: View {
             }
         case .confirm(let what):
             Gutter { ConfirmBody(what: what, answer: model.confirm) }
+        case .countdown(let what, let deadline):
+            Gutter { CountdownBody(what: what, deadline: deadline, answer: model.confirm) }
         case .todos:
             Gutter { TodoList(model: model.todos) }
         case .history(let entries):
@@ -305,6 +308,45 @@ private struct ConfirmBody: View {
             // No keyboard shortcut: a stray Return must never say yes.
             Button("Do it") { answer(true) }.buttonStyle(.primary)
         }
+    }
+}
+
+private struct CountdownBody: View {
+    let what: String
+    let deadline: Date
+    let answer: (Bool) -> Void
+
+    var body: some View {
+        Text(what.prefix(1).uppercased() + what.dropFirst())
+            .font(Typeface.lead)
+            .fixedSize(horizontal: false, vertical: true)
+        TimelineView(.periodic(from: .now, by: 0.5)) { context in
+            Text(ReviewCountdown.text(remaining: deadline.timeIntervalSince(context.date)))
+                .font(Typeface.detail).foregroundStyle(.secondary)
+        }
+        Buttons {
+            Button("Stop") { answer(false) }.buttonStyle(.secondary)
+            // No keyboard shortcut: a stray Return must never cut the review short.
+            Button("Do it now") { answer(true) }.buttonStyle(.primary)
+        }
+    }
+}
+
+/// What a timed review card says while it counts down.
+enum ReviewCountdown {
+    static func text(remaining: TimeInterval) -> String {
+        let seconds = max(0, Int(remaining.rounded(.up)))
+        return seconds == 0 ? "Doing it now." : "Doing this in \(seconds) s. Say stop, press Esc or click Stop to cancel."
+    }
+
+    /// Part of `Groot --self-test`.
+    static func selfTest() -> Bool {
+        let checks = [
+            ("counts whole seconds up", text(remaining: 4.2).hasPrefix("Doing this in 5 s.")),
+            ("never below zero", text(remaining: -1) == "Doing it now."),
+        ]
+        for (name, ok) in checks { print("\(ok ? "ok  " : "FAIL") review: \(name)") }
+        return checks.allSatisfy { $0.1 }
     }
 }
 

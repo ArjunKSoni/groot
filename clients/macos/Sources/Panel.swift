@@ -23,6 +23,8 @@ enum PanelMode {
     case result(title: String, text: String, failed: Bool)
     /// A step on this Mac that needs a yes (Confirm.swift).
     case confirm(String)
+    /// A step that goes ahead at the deadline unless the user stops it (Confirm.swift).
+    case countdown(String, until: Date)
     case todos
     /// The last day's changes; nil while they load.
     case history([HistoryEntry]?)
@@ -39,7 +41,7 @@ enum PanelMode {
     /// waits for its answer, and a question in flight for its own.
     var closesOnBlur: Bool {
         switch self {
-        case .confirm, .thinking: false
+        case .confirm, .countdown, .thinking: false
         default: true
         }
     }
@@ -94,7 +96,7 @@ final class PanelModel: ObservableObject {
     /// Esc: the same as answering no, stopping, or closing, by mode.
     func cancel() {
         switch mode {
-        case .confirm: confirm(false)
+        case .confirm, .countdown: confirm(false)
         case .thinking: break  // Groot's own Esc hotkey stops the answer
         default: actions.close()
         }
@@ -206,10 +208,19 @@ final class Panel: NSObject, NSWindowDelegate {
         show(.confirm(what), focus: false)
     }
 
-    /// The confirmation was answered, by click or voice.
+    /// Shows a step that runs at `deadline` unless stopped; `answer` hears the click.
+    func countdown(_ what: String, until deadline: Date, answer: @escaping (Bool) -> Void) {
+        model.confirm = answer
+        show(.countdown(what, until: deadline), focus: false)
+    }
+
+    /// The confirmation was answered, by click, voice or its deadline.
     func endConfirm() {
         model.confirm = { _ in }
-        if case .confirm = model.mode { hide() }
+        switch model.mode {
+        case .confirm, .countdown: hide()
+        default: break
+        }
     }
 
     func windowDidResignKey(_ notification: Notification) {

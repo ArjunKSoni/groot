@@ -30,6 +30,7 @@ def test_shipped_registry_loads() -> None:
         "memory",
         "reminders",
         "todos",
+        "tasks",
         "workspace",
         "desk",
         "computer",

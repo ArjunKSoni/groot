@@ -1,0 +1,373 @@
+"""Talking over a task: stop, pause, correct and queue while it runs."""
+
+import asyncio
+import time
+from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+
+import pytest
+from mcp.server.mcpserver import MCPServer
+
+from groot.agent.loop import AgentLoop, Outcome
+from groot.agent.steering import Steering
+from groot.config import Settings
+from groot.core.events import UserMessage
+from groot.core.handler import EventHandler
+from groot.core.tasks import TaskBoard
+from groot.llm.base import LLMSession, ModelTurn, ToolOutcome, ToolSpec
+from groot.servers.computer.helper import HelperReply
+from groot.servers.computer.server import build_server as build_computer_server
+from groot.servers.tasks.server import build_server as build_tasks_server
+from groot.servers.tasks.store import TaskStore
+from groot.storage.actions import ActionStore
+from groot.storage.database import connect
+from groot.storage.request_log import RequestLog
+from groot.storage.writes import WriteLog
+from groot.tools.hub import ToolHub
+from groot.tools.registry import ServerSpec
+from tests.conftest import IST, FakeHelper, ScriptedProvider, shipped_spec, text_turn, tool_turn
+
+pytestmark = pytest.mark.anyio
+
+NOW = datetime(2026, 12, 22, 10, 0, tzinfo=IST)
+CLICK: tuple[str, dict[str, object]] = ("computer__click", {"x": 10, "y": 20})
+
+# A turn, or a function run when the model is asked that returns one; it may
+# wait, as a slow model does.
+type Step = ModelTurn | Callable[[], Any]
+
+
+class SlowSession(LLMSession):
+    def __init__(self, provider: "SlowProvider") -> None:
+        self._provider = provider
+
+    def add_user_text(self, text: str, image: Any = None) -> None:
+        self._provider.user_texts.append(text)
+
+    def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None:
+        self._provider.outcomes.extend(outcomes)
+
+    async def complete(self) -> ModelTurn:
+        step = self._provider.steps.pop(0)
+        if isinstance(step, ModelTurn):
+            return step
+        turn: ModelTurn = await step()
+        return turn
+
+
+class SlowProvider(ScriptedProvider):
+    """A model whose turns can wait, so the user can talk over it."""
+
+    def __init__(self, settings: Settings, steps: list[Step]) -> None:
+        super().__init__(settings, [])
+        self.steps = steps
+
+    def open_session(self, *, system: str, tools: Sequence[ToolSpec]) -> LLMSession:
+        self.tools = list(tools)
+        return SlowSession(self)
+
+
+def forever() -> Callable[[], Any]:
+    async def wait() -> ModelTurn:
+        await asyncio.sleep(60)
+        raise AssertionError("the call should have been cancelled")
+
+    return wait
+
+
+def after(event: asyncio.Event, turn: ModelTurn) -> Callable[[], Any]:
+    async def wait() -> ModelTurn:
+        await event.wait()
+        return turn
+
+    return wait
+
+
+class TimedHelper(FakeHelper):
+    """A helper that reports where its time went, as the real one does."""
+
+    async def send(self, command: dict[str, Any]) -> HelperReply:
+        reply = await super().send(command)
+        return HelperReply(reply.note, reply.screen, {"act": 5, "settle": 30, "capture": 10})
+
+
+@dataclass
+class Rig:
+    loop: AgentLoop
+    provider: SlowProvider
+    helper: FakeHelper
+    handler: EventHandler
+    store: TaskStore
+
+    async def say(self, text: str, *, steer: bool = False, can_control: bool = True) -> Any:
+        return await self.handler.handle(
+            UserMessage(text=text, client="voice", can_control=can_control, steer=steer)
+        )
+
+
+@asynccontextmanager
+async def rig(
+    settings: Settings, steps: list[Step], extra: list[tuple[ServerSpec, MCPServer]] | None = None
+) -> AsyncIterator[Rig]:
+    helper = TimedHelper()
+    store = TaskStore(None)
+    provider = SlowProvider(settings, steps)
+    servers = [
+        (shipped_spec("computer"), build_computer_server(helper)),
+        (
+            shipped_spec("tasks"),
+            build_tasks_server(store, tz=IST, retention=timedelta(days=7)),
+        ),
+        *(extra or []),
+    ]
+    async with ToolHub(servers) as hub:
+        conn = connect(None)
+        loop = AgentLoop(
+            provider, hub, ActionStore(conn), writes=WriteLog(conn), max_rounds=4, control_rounds=10
+        )
+        handler = EventHandler(settings, loop, RequestLog(conn), {}, TaskBoard(hub))
+        yield Rig(loop, provider, helper, handler, store)
+
+
+async def soon() -> None:
+    """Lets the run reach its next await."""
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+
+async def test_a_stop_cancels_the_model_call_at_once(settings: Settings) -> None:
+    # Arrange
+    async with rig(settings, [tool_turn(CLICK), forever()]) as r:
+        steering = Steering()
+        running = asyncio.ensure_future(
+            r.loop.run(
+                "open it",
+                r.loop.start(""),
+                now=NOW,
+                request_id="r1",
+                can_control=True,
+                steering=steering,
+            )
+        )
+        await asyncio.sleep(0.05)
+        started = time.monotonic()
+
+        # Act
+        steering.stop()
+        run = await running
+
+    # Assert
+    assert time.monotonic() - started < 0.5
+    assert run.outcome is Outcome.STOPPED
+    assert run.answer == "Stopped."
+    assert not run.speak
+    assert r.helper.commands[-1] == {"action": "release_all", "observe": False}
+
+
+async def test_a_correction_reaches_the_model_as_the_users_own_words(settings: Settings) -> None:
+    # Arrange
+    async with rig(settings, [forever(), text_turn("Opened the second one.")]) as r:
+        steering = Steering()
+        running = asyncio.ensure_future(
+            r.loop.run(
+                "open the first link",
+                r.loop.start(""),
+                now=NOW,
+                request_id="r1",
+                can_control=True,
+                steering=steering,
+            )
+        )
+        await asyncio.sleep(0.05)
+
+        # Act
+        steering.correct("no, the second one")
+        run = await running
+
+    # Assert
+    assert run.outcome is Outcome.OK
+    assert run.answer == "Opened the second one."
+    assert (
+        "While you were working, the user said:\n- no, the second one" in r.provider.user_texts[-1]
+    )
+
+
+async def test_a_step_planned_before_a_pause_is_not_run_and_the_model_looks_again(
+    settings: Settings,
+) -> None:
+    # Arrange
+    steering = Steering()
+
+    async def pause_then_click() -> ModelTurn:
+        steering.pause()
+        asyncio.get_running_loop().call_later(0.05, steering.resume)
+        return tool_turn(CLICK)
+
+    async with rig(settings, [pause_then_click, text_turn("Done.")]) as r:
+        # Act
+        run = await r.loop.run(
+            "click it",
+            r.loop.start(""),
+            now=NOW,
+            request_id="r1",
+            can_control=True,
+            steering=steering,
+        )
+
+    # Assert
+    assert run.answer == "Done."
+    assert not any(c["action"] == "click" for c in r.helper.commands)
+    assert "paused the task here and has now resumed" in r.provider.outcomes[0].content
+    assert "paused" in run.timings.stages
+
+
+async def test_independent_reads_in_one_turn_run_together(settings: Settings) -> None:
+    # Arrange
+    slow = MCPServer("slow")
+
+    @slow.tool()
+    async def look(n: int) -> str:
+        await asyncio.sleep(0.2)
+        return f"seen {n}"
+
+    calls: list[tuple[str, dict[str, object]]] = [("slow__look", {"n": n}) for n in range(3)]
+    extra = [(ServerSpec(name="slow", command="x"), slow)]
+    async with rig(settings, [tool_turn(*calls), text_turn("All seen.")], extra) as r:
+        started = time.monotonic()
+
+        # Act
+        run = await r.loop.run("look", r.loop.start(""), now=NOW, request_id="r1")
+
+    # Assert
+    assert time.monotonic() - started < 0.45
+    assert [o.content for o in r.provider.outcomes] == ["seen 0", "seen 1", "seen 2"]
+    assert run.answer == "All seen."
+
+
+async def test_the_helpers_own_time_gets_its_own_stages(settings: Settings) -> None:
+    # Arrange
+    async with rig(settings, [tool_turn(CLICK), text_turn("Clicked.")]) as r:
+        # Act
+        run = await r.loop.run(
+            "click", r.loop.start(""), now=NOW, request_id="r1", can_control=True
+        )
+
+    # Assert
+    stages = run.timings.as_ms()
+    assert stages["helper:settle"] == 30
+    assert stages["helper:capture"] == 10
+    assert stages["helper:act"] == 5
+    assert "tool:computer__click" in stages
+
+
+async def test_saying_stop_to_a_running_task_ends_it_quietly(settings: Settings) -> None:
+    # Arrange
+    async with rig(settings, [tool_turn(CLICK), forever()]) as r:
+        task = asyncio.ensure_future(r.say("open youtube"))
+        await asyncio.sleep(0.05)
+
+        # Act
+        steer = await r.say("stop", steer=True)
+        result = await task
+
+    # Assert
+    assert steer.outcome == "steered"
+    assert not steer.speak
+    assert result.outcome == "stopped"
+    assert [t.status.value for t in r.store.recent(finished=5)] == ["stopped"]
+
+
+async def test_background_speech_said_to_a_task_is_ignored(settings: Settings) -> None:
+    # Arrange
+    gate = asyncio.Event()
+    async with rig(settings, [after(gate, text_turn("Done."))]) as r:
+        task = asyncio.ensure_future(r.say("open notes"))
+        await soon()
+
+        # Act
+        steer = await r.say("um okay", steer=True)
+        gate.set()
+        result = await task
+
+    # Assert
+    assert steer.outcome == "ignored"
+    assert result.answer == "Done."
+    assert all("While you were working" not in t for t in r.provider.user_texts)
+
+
+async def test_something_for_afterwards_runs_once_the_task_is_done(settings: Settings) -> None:
+    # Arrange
+    gate = asyncio.Event()
+    steps: list[Step] = [after(gate, text_turn("Opened Notes.")), text_turn("Calendar open.")]
+    async with rig(settings, steps) as r:
+        task = asyncio.ensure_future(r.say("open notes"))
+        await soon()
+
+        # Act
+        queued = await r.say("then open my calendar", steer=True)
+        await soon()
+        gate.set()
+        result = await task
+
+    # Assert
+    assert queued.outcome == "queued"
+    assert queued.answer == "Next: open my calendar"
+    assert result.answer == "Opened Notes.\nCalendar open."
+    assert "open my calendar" in r.provider.user_texts[-1]
+    titles = {t.title: t.status.value for t in r.store.recent(finished=5)}
+    assert titles == {"open notes": "done", "open my calendar": "done"}
+
+
+async def test_a_second_task_on_the_mac_waits_its_turn(settings: Settings) -> None:
+    # Arrange
+    gate = asyncio.Event()
+    steps: list[Step] = [after(gate, text_turn("First.")), text_turn("Second.")]
+    async with rig(settings, steps) as r:
+        first = asyncio.ensure_future(r.say("open notes"))
+        await soon()
+        second = asyncio.ensure_future(r.say("open mail and archive the newsletter"))
+        await soon()
+        statuses = {t.title: t.status.value for t in r.store.recent(finished=5)}
+
+        # Act
+        gate.set()
+        answers = [(await first).answer, (await second).answer]
+
+    # Assert
+    assert statuses == {"open notes": "active", "open mail and archive the newsletter": "queued"}
+    assert answers == ["First.", "Second."]
+
+
+async def test_a_correction_is_recorded_with_its_task(settings: Settings) -> None:
+    # Arrange
+    async with rig(settings, [forever(), text_turn("Made it blue.")]) as r:
+        task = asyncio.ensure_future(r.say("make the title red"))
+        await asyncio.sleep(0.05)
+
+        # Act
+        await r.say("actually make it blue", steer=True)
+        result = await task
+        await soon()
+
+    # Assert
+    assert result.answer == "Made it blue."
+    (recorded,) = r.store.recent(finished=5)
+    assert [(n.kind.value, n.text) for n in recorded.notes] == [
+        ("correction", "actually make it blue")
+    ]
+
+
+async def test_a_steer_that_arrives_after_its_task_ended_starts_nothing(
+    settings: Settings,
+) -> None:
+    # Arrange
+    async with rig(settings, [text_turn("Unused.")]) as r:
+        # Act
+        result = await r.say("also mute the tab", steer=True)
+
+    # Assert
+    assert result.outcome == "ignored"
+    assert r.provider.steps == [text_turn("Unused.")]

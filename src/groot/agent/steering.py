@@ -1,0 +1,104 @@
+"""Steering a run while it works: stop, pause, resume, correct.
+
+The user can talk over a task. Each of these lands here from `handle(event)`,
+and the loop looks at it at safe points only: before a model call, while
+waiting for one (which a stop or a correction cancels: nothing was appended
+to the transcript yet, so it stays valid), and before each tool call. A step
+already sent to the Mac is never cut off halfway: it is short, and a half-done
+click is worse than a finished one. Instead the loop releases anything held
+and makes the model look again before it acts.
+"""
+
+import asyncio
+from collections.abc import Awaitable
+from dataclasses import dataclass, field
+from typing import Literal
+
+# A paused task waits this long for "resume", then stops by itself, so a
+# forgotten pause never leaves the helper's control open.
+PAUSE_LIMIT_SECONDS = 600.0
+
+type Interruption = Literal["stopped", "corrected"]
+
+
+@dataclass
+class Steering:
+    """What the user said to a run in progress. One per run; safe to share
+    between the request doing the run and the ones steering it."""
+
+    _stopped: bool = False
+    _paused: bool = False
+    _corrections: list[str] = field(default_factory=list)
+    _changed: asyncio.Event = field(default_factory=asyncio.Event)
+    _resumed: asyncio.Event = field(default_factory=asyncio.Event)
+
+    @property
+    def stopped(self) -> bool:
+        return self._stopped
+
+    @property
+    def paused(self) -> bool:
+        return self._paused
+
+    @property
+    def corrected(self) -> bool:
+        return bool(self._corrections)
+
+    def stop(self) -> None:
+        self._stopped = True
+        self._paused = False
+        self._resumed.set()
+        self._changed.set()
+
+    def pause(self) -> None:
+        if self._stopped:
+            return
+        self._paused = True
+        self._resumed.clear()
+
+    def resume(self) -> None:
+        self._paused = False
+        self._resumed.set()
+
+    def correct(self, text: str) -> None:
+        """The user's own words, changing or adding to what they asked."""
+        self._corrections.append(text)
+        # A correction is also a resume: the user is back and has said what next.
+        self.resume()
+        self._changed.set()
+
+    def take_corrections(self) -> list[str]:
+        taken, self._corrections = self._corrections, []
+        if not self._stopped:
+            self._changed.clear()
+        return taken
+
+    async def race[T](self, work: Awaitable[T]) -> T | Interruption:
+        """`work`, unless a stop or a correction comes first: it is then
+        cancelled and the reason returned."""
+        if self._stopped:
+            return "stopped"
+        if self._corrections:
+            return "corrected"
+        task = asyncio.ensure_future(work)
+        signal = asyncio.ensure_future(self._changed.wait())
+        try:
+            await asyncio.wait({task, signal}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            signal.cancel()
+        if task.done():
+            return task.result()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        return "stopped" if self._stopped else "corrected"
+
+    async def hold_while_paused(self) -> bool:
+        """Waits out a pause. True when there was one (the screen may have
+        changed meanwhile); a pause left too long becomes a stop."""
+        if not self._paused:
+            return False
+        try:
+            await asyncio.wait_for(self._resumed.wait(), PAUSE_LIMIT_SECONDS)
+        except TimeoutError:
+            self.stop()
+        return True

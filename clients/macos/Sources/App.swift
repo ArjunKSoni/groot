@@ -588,7 +588,11 @@ enum Main {
             let control = ControlRules.selfTest()
             let confirm = SpokenAnswer.selfTest()
             let input = ControlInputTests.run()
-            exit(fill && control && confirm && input ? 0 : 1)
+            let held = ControlHeldTests.run()
+            let annotate = AnnotationTests.run()
+            let review = ReviewCountdown.selfTest()
+            let geometry = MainActor.assumeIsolated { GeometryTests.run() }
+            exit(fill && control && confirm && input && held && annotate && review && geometry ? 0 : 1)
         }
         if arguments.count >= 3, arguments[1] == "--listen" {
             Task {

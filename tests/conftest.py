@@ -199,4 +199,7 @@ class FakeHelper:
             raise ToolError(self._refusal)
         if command["action"] == "confirm":
             return HelperReply(note="The user said yes.")
+        if command.get("observe") is False:
+            # As the helper does: a step asked not to look returns no screenshot.
+            return HelperReply(note=self._note)
         return HelperReply(note=self._note, screen=self.screen)

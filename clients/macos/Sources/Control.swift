@@ -45,6 +45,18 @@ final class Controller {
     /// once a step picks an app.
     private var chosenDisplay: CGDirectDisplayID?
     private(set) var didControl = false
+    /// Keys, modifiers and a button a step left held, until a step or a stop lets go.
+    private var held = HeldInputs()
+    private let overlay = AnnotationOverlay()
+    /// Where this step's time went, for the service's `groot perf`.
+    private var settleTime = Duration.zero
+    private var captureTime = Duration.zero
+
+    /// Steps that answer with a note alone unless asked for the screen: they
+    /// change nothing a screenshot would show (annotations are never in one).
+    private static let observeless: Set<String> = ["windows", "focus", "review", "annotate", "release_all"]
+    /// Steps that need no Accessibility: they only look, wait or draw on Groot's own overlay.
+    private static let withoutAccessibility: Set<String> = ["screenshot", "zoom", "wait", "review", "annotate", "windows"]
 
     init(panel: Panel) {
         self.panel = panel
@@ -56,13 +68,19 @@ final class Controller {
         didControl = false
         geometry = nil
         targetApp = Self.controllable(NSWorkspace.shared.frontmostApplication)
+        overlay.change { $0.endQuestion() }
     }
 
+    /// The question was answered: nothing stays held, annotations not asked
+    /// to stay go, and apps get back the settings Groot changed for the task.
     func end() {
         state = .idle
+        releaseHeld()
         pointer.hide()
         targetApp = nil
         geometry = nil
+        overlay.change { $0.endQuestion() }
+        Elements.restore()
     }
 
     /// Whether a confirmation is waiting for the user's answer.
@@ -71,29 +89,57 @@ final class Controller {
     /// Esc: refuse every further step of this task, and answer a pending confirmation no.
     func stop() {
         if state == .active { state = .stopped }
+        releaseHeld()
         pointer.hide()
         confirmation?.resolve(false)
     }
 
     func handle(_ command: JSON) async -> JSON {
+        settleTime = .zero
+        captureTime = .zero
+        let started = ContinuousClock.now
+        var reply: JSON
         do {
-            try checkActive()
-            didControl = true
-            let action = command["action"] as? String ?? ""
-            if action == "confirm" {
-                let approved = await ask(try Self.string(command, "text"))
-                try checkActive()
-                let note = approved ? "The user said yes: go ahead." : "The user said no: stop and tell them."
-                return ["ok": true, "note": note]
-            }
-            panel.stepAside()
-            let note = try await perform(action, command)
-            try checkActive()
-            try await bringForward()
-            return ["ok": true, "note": note, "screen": try await screenshot()]
+            reply = try await respond(command)
         } catch {
-            return ["ok": false, "error": (error as? HelperError)?.description ?? "That step failed: \(error)"]
+            reply = ["ok": false, "error": (error as? HelperError)?.description ?? "That step failed: \(error)"]
         }
+        let total = ContinuousClock.now - started
+        reply["timing"] = [
+            "act": Self.ms(total - settleTime - captureTime), "settle": Self.ms(settleTime),
+            "capture": Self.ms(captureTime),
+        ]
+        return reply
+    }
+
+    private func respond(_ command: JSON) async throws -> JSON {
+        try checkActive()
+        didControl = true
+        let action = command["action"] as? String ?? ""
+        if action == "confirm" {
+            let approved = await ask(try Self.string(command, "text"))
+            try checkActive()
+            let note = approved ? "The user said yes: go ahead." : "The user said no: stop and tell them."
+            return ["ok": true, "note": note]
+        }
+        panel.stepAside()
+        if action == "zoom" {
+            let screen = try await zoom(command)
+            try checkActive()
+            return ["ok": true, "note": "Zoomed in: coordinates are now pixels of this picture.", "screen": screen]
+        }
+        let note = try await perform(action, command)
+        try checkActive()
+        guard (command["observe"] as? Bool) ?? !Self.observeless.contains(action) else {
+            return ["ok": true, "note": note]
+        }
+        try await bringForward()
+        return ["ok": true, "note": note, "screen": try await screenshot()]
+    }
+
+    private static func ms(_ duration: Duration) -> Int {
+        let (seconds, attoseconds) = duration.components
+        return max(0, Int(seconds) * 1000 + Int(attoseconds / 1_000_000_000_000_000))
     }
 
     private func checkActive() throws {
@@ -105,19 +151,47 @@ final class Controller {
     }
 
     private func perform(_ action: String, _ command: JSON) async throws -> String {
-        if !["screenshot", "wait"].contains(action) && !Permissions.accessibility {
+        if !Self.withoutAccessibility.contains(action) && !Permissions.accessibility {
             throw HelperError("Groot needs Accessibility to act on this Mac: grant it from Groot's menu.")
         }
-        if action == "type" || action == "key" { try await bringForward() }
+        if ["type", "key", "key_down"].contains(action) { try await bringForward() }
         switch action {
         case "screenshot":
             if let number = command["display"] as? NSNumber { try choose(display: number.intValue) }
             return ""
         case "wait":
-            try await Task.sleep(for: .seconds(min(10, max(0.5, try Self.number(command, "seconds")))))
+            try await pause(seconds: min(60, max(0.5, try Self.number(command, "seconds"))))
             return "Waited."
+        case "wait_for":
+            let seconds = (command["seconds"] as? NSNumber)?.doubleValue ?? 10
+            return try await waitFor(try Self.string(command, "element"), seconds: seconds)
         case "click":
             return try await click(command)
+        case "move":
+            return try await move(command)
+        case "mouse_down":
+            return try await mouseDown(command)
+        case "mouse_up":
+            return try await mouseUp(command)
+        case "key_down":
+            let modifiers = Set((command["modifiers"] as? [String]) ?? [])
+            return try await keyDown(try Self.string(command, "key"), modifiers: modifiers)
+        case "key_up":
+            return try await keyUp(try Self.string(command, "key"))
+        case "release_all":
+            pointer.hide()
+            return HeldInputs.releasedNote(releaseHeld())
+        case "windows":
+            return windowList()
+        case "focus_window":
+            return try await focusWindow(app: try Self.string(command, "app"), title: Self.optionalString(command, "title"))
+        case "focus":
+            return try focusInfo()
+        case "review":
+            let seconds = min(30, max(1, (command["seconds"] as? NSNumber)?.doubleValue ?? 5))
+            return try await review(try Self.string(command, "text"), seconds: seconds)
+        case "annotate":
+            return try annotate(command)
         case "drag":
             return try await drag(command)
         case "type":
@@ -142,41 +216,124 @@ final class Controller {
     // MARK: Steps
 
     private func click(_ command: JSON) async throws -> String {
+        if let hold = held.button {
+            throw HelperError("The \(hold.button.rawValue) button is held: release it before clicking.")
+        }
         let pixel = try Self.pixel(command)
         let name = Self.optionalString(command, "element")
         let original = try await aim(at: pixel, named: name)
         try await check(ControlRules.click(original.spot))
         let target = try await verified(original, at: pixel, named: name)
-        let right = command["button"] as? String == "right"
+        let button = try MouseButton.named(command["button"])
         let clicks = min(3, max(1, Int(try Self.number(command, "clicks"))))
+        // Held keys count too: "hold command" then clicks pick several items.
+        let flags = KeyCodes.flags(Set((command["modifiers"] as? [String]) ?? [])).union(held.flags)
         let window = target.window, point = target.point
-        let down: NSEvent.EventType = right ? .rightMouseDown : .leftMouseDown
-        let up: NSEvent.EventType = right ? .rightMouseUp : .leftMouseUp
         pointer.show(at: point)
         defer { pointer.hide() }
         let watch = try await watching()
         // An open menu tracks the real pointer and ignores posted clicks, but
         // its items take a press. Never retry a press that may have succeeded.
-        if !right, clicks == 1, let item = target.menuItem {
+        if button == .left, clicks == 1, flags.isEmpty, let item = target.menuItem {
             let result = AXUIElementPerformAction(item, kAXPressAction as CFString)
             if result == .success {
                 return try await settled(watch, "Chose the menu item.")
             }
             guard result == .actionUnsupported else { throw HelperError("Groot couldn't verify the click.") }
         }
-        try Self.post(clicks: clicks, down, up, at: point, in: window)
-        return try await settled(watch, clicks == 2 ? "Double-clicked." : "Clicked.")
+        try Self.post(clicks: clicks, button.down, button.up, at: point, in: window, flags: flags)
+        let kind = button == .left ? "" : button == .right ? "Right-" : "Middle-"
+        let times = ["", "Double-", "Triple-"][clicks - 1]
+        let what = (times.isEmpty ? kind : times + kind.lowercased()) + "clicked"
+        return try await settled(watch, (what.prefix(1).uppercased() + what.dropFirst()) + ".")
     }
 
     private static func post(
-        clicks: Int, _ down: NSEvent.EventType, _ up: NSEvent.EventType, at point: CGPoint, in window: ControlWindow
+        clicks: Int, _ down: NSEvent.EventType, _ up: NSEvent.EventType, at point: CGPoint, in window: ControlWindow,
+        flags: CGEventFlags = []
     ) throws {
         for count in 1...clicks {
-            let press = try window.mouse(down, at: point, clicks: count)
-            let release = try window.mouse(up, at: point, clicks: count)
+            let press = try window.mouse(down, at: point, clicks: count, flags: flags)
+            let release = try window.mouse(up, at: point, clicks: count, flags: flags)
             window.post(press)
             window.post(release)
         }
+    }
+
+    /// Hovers at a point (menus that open on hover, tooltips), or, with a
+    /// button held, drags it there.
+    private func move(_ command: JSON) async throws -> String {
+        let spot = try await target(at: try Self.pixel(command))
+        if var hold = held.button {
+            guard spot.window.id == hold.window.id else {
+                throw HelperError("The held button is in another window: move within it, or release it first.")
+            }
+            pointer.show(at: spot.point)
+            let watch = try await watching()
+            spot.window.post(try spot.window.mouse(hold.button.dragged, at: spot.point, flags: held.flags))
+            hold.point = spot.point
+            held.button = hold
+            return try await settled(watch, "Moved the held \(hold.button.rawValue) button.")
+        }
+        pointer.show(at: spot.point)
+        defer { pointer.hide() }
+        let watch = try await watching()
+        spot.window.post(try spot.window.mouse(.mouseMoved, at: spot.point, flags: held.flags))
+        return try await settled(watch, "Moved the pointer.")
+    }
+
+    /// Presses a button and keeps it down for later steps (move, mouse_up):
+    /// checked like a click where it goes down.
+    private func mouseDown(_ command: JSON) async throws -> String {
+        if let hold = held.button {
+            throw HelperError("The \(hold.button.rawValue) button is already held: release it first.")
+        }
+        let button = try MouseButton.named(command["button"])
+        let pixel = try Self.pixel(command)
+        let original = try await aim(at: pixel, named: nil)
+        try await check(ControlRules.click(original.spot))
+        let target = try await verified(original, at: pixel)
+        let flags = KeyCodes.flags(Set((command["modifiers"] as? [String]) ?? [])).union(held.flags)
+        // The pointer stays shown while the button is held, so the user sees where.
+        pointer.show(at: target.point)
+        let watch = try await watching()
+        target.window.post(try target.window.mouse(button.down, at: target.point, flags: flags))
+        held.button = HeldButton(button: button, window: target.window, point: target.point)
+        return try await settled(watch, "Holding the \(button.rawValue) button.")
+    }
+
+    /// Lets go of the held button, where it is or at a new point in the same
+    /// window; dropping onto a Delete or Trash-style control asks first.
+    private func mouseUp(_ command: JSON) async throws -> String {
+        guard var hold = held.button else { throw HelperError("No mouse button is held.") }
+        if let name = command["button"] as? String, name != hold.button.rawValue {
+            throw HelperError("The \(hold.button.rawValue) button is held, not the \(name) one.")
+        }
+        if command["x"] != nil {
+            let end = try await target(at: try Self.pixel(command))
+            guard end.window.id == hold.window.id else {
+                throw HelperError("The held button is in another window: release it there.")
+            }
+            let start = Spot(label: nil, app: end.spot.app, bundleID: end.spot.bundleID)
+            let decision = ControlRules.drag(from: start, to: end.spot)
+            if decision != .allow {
+                do {
+                    try await check(decision)
+                } catch {
+                    // Said no: let go where it was, never on the control it named.
+                    releaseHeld()
+                    pointer.hide()
+                    throw error
+                }
+            }
+            end.window.post(try end.window.mouse(hold.button.dragged, at: end.point, flags: held.flags))
+            hold = HeldButton(button: hold.button, window: end.window, point: end.point)
+        }
+        let watch = try await watching()
+        hold.window.post(try hold.window.mouse(hold.button.up, at: hold.point, flags: held.flags))
+        held.button = nil
+        pointer.hide()
+        return try await settled(watch, "Released the \(hold.button.rawValue) button.")
     }
 
     /// Clicks into the task app's field named `name`, so typing lands there.
@@ -195,7 +352,25 @@ final class Controller {
         pointer.show(at: found.center)
         defer { pointer.hide() }
         try Self.post(clicks: 1, .leftMouseDown, .leftMouseUp, at: found.center, in: window)
-        try await Task.sleep(for: .milliseconds(150))
+        // Ready once the field (or something inside it) has the keyboard.
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        for _ in 0..<10 {
+            if let focused = AX.element(element, kAXFocusedUIElementAttribute), Self.within(focused, found.element) {
+                return
+            }
+            try await Task.sleep(for: .milliseconds(30))
+        }
+    }
+
+    /// Whether `element` is `ancestor` or inside it.
+    private static func within(_ element: AXUIElement, _ ancestor: AXUIElement) -> Bool {
+        var current: AXUIElement? = element
+        for _ in 0..<5 {
+            guard let found = current else { return false }
+            if CFEqual(found, ancestor) { return true }
+            current = AX.element(found, kAXParentAttribute)
+        }
+        return false
     }
 
     private func drag(_ command: JSON) async throws -> String {
@@ -220,7 +395,7 @@ final class Controller {
         let down: NSEvent.EventType = right ? .rightMouseDown : .leftMouseDown
         let dragged: NSEvent.EventType = right ? .rightMouseDragged : .leftMouseDragged
         let up: NSEvent.EventType = right ? .rightMouseUp : .leftMouseUp
-        let flags = KeyCodes.flags(Set((command["modifiers"] as? [String]) ?? []))
+        let flags = KeyCodes.flags(Set((command["modifiers"] as? [String]) ?? [])).union(held.flags)
         let strokes = Self.interpolated(path)
         let duration = min(10, max(0.1, (command["duration"] as? NSNumber)?.doubleValue ?? 0.5))
         let pause = max(0.001, duration / Double(strokes.count))
@@ -274,7 +449,33 @@ final class Controller {
             }
         }
         if !run.isEmpty { try await typeRun(run, in: app) }
-        return try await settled(watch, "Typed.")
+        let note = try await settled(watch, "Typed.")
+        return [note, Self.typedCheck(text, in: app)].filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    /// What the focused field holds now, so the model checks it before
+    /// submitting: never for a password field, and nothing when the app
+    /// doesn't say (a canvas, a terminal-like view).
+    private static func typedCheck(_ text: String, in app: NSRunningApplication) -> String {
+        guard let focus = AX.element(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedUIElementAttribute),
+            !isSecure(focus), let value = AX.string(focus, kAXValueAttribute)
+        else { return "" }
+        let typed = text.replacingOccurrences(of: "\n", with: " ")
+        guard value.contains(typed) else { return "The field doesn't show the typed text: check before going on." }
+        return "The field now reads: “\(clip(value, 200, fromEnd: true))”."
+    }
+
+    private static func isSecure(_ element: AXUIElement) -> Bool {
+        AX.string(element, kAXRoleAttribute) == "AXSecureTextField"
+            || AX.string(element, kAXSubroleAttribute) == kAXSecureTextFieldSubrole
+    }
+
+    /// At most `limit` characters on one line, with line breaks shown as ⏎.
+    static func clip(_ text: String, _ limit: Int, fromEnd: Bool = false) -> String {
+        let line = text.replacingOccurrences(of: "\r\n", with: "⏎").replacingOccurrences(of: "\n", with: "⏎")
+            .replacingOccurrences(of: "\r", with: "⏎")
+        guard line.count > limit else { return line }
+        return fromEnd ? "…" + line.suffix(limit) : line.prefix(limit) + "…"
     }
 
     private func typeRun(_ units: [UniChar], in app: NSRunningApplication) async throws {
@@ -292,6 +493,8 @@ final class Controller {
     private func press(_ key: String, modifiers: Set<String>) async throws -> String {
         guard let code = KeyCodes.code[key] else { throw HelperError("Groot can't press “\(key)”.") }
         let app = try keyboardTarget(typing: false)
+        // Held modifiers are part of the shortcut: a held command and a q quit.
+        let modifiers = modifiers.union(held.modifierSet)
         try await check(
             ControlRules.key(
                 key, modifiers: modifiers, app: app.localizedName ?? "that app",
@@ -306,6 +509,284 @@ final class Controller {
             event?.postToPid(app.processIdentifier)
         }
         return try await settled(watch, "Pressed \((modifiers.sorted() + [key]).joined(separator: "+")).")
+    }
+
+    /// Presses a key or a modifier and keeps it down for later steps: a held
+    /// modifier joins every later key and click until it is let go.
+    private func keyDown(_ key: String, modifiers: Set<String>) async throws -> String {
+        let isModifier = HeldInputs.isModifier(key)
+        guard let code = isModifier ? KeyCodes.modifier[key] : KeyCodes.code[key] else {
+            throw HelperError("Groot can't hold “\(key)”.")
+        }
+        let app = try keyboardTarget(typing: false)
+        try await check(
+            ControlRules.key(
+                key, modifiers: modifiers.union(held.modifierSet), app: app.localizedName ?? "that app",
+                bundleID: app.bundleIdentifier ?? ""))
+        try await bringForward()
+        guard try keyboardTarget(typing: false) == app else { throw HelperError("The keyboard target changed.") }
+        try held.press(key, in: app.processIdentifier)
+        let watch = try await watching()
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: true)
+        if isModifier {
+            event?.type = .flagsChanged
+            event?.flags = held.flags
+        } else {
+            event?.flags = held.flags.union(KeyCodes.flags(modifiers))
+        }
+        event?.postToPid(app.processIdentifier)
+        return try await settled(watch, "Holding \(key).")
+    }
+
+    private func keyUp(_ key: String) async throws -> String {
+        let released = try held.release(key)
+        let watch = try await watching()
+        Self.postRelease(of: released, flags: held.flags)
+        return try await settled(watch, "Released \(key).")
+    }
+
+    /// Lets go of everything held, in reverse order, each to where it went.
+    /// Safe at any time, including Esc in the middle of a step.
+    @discardableResult
+    private func releaseHeld() -> HeldInputs {
+        let all = held.takeAll()
+        let order = all.releaseOrder
+        var flags = all.flags
+        if let hold = order.button, let up = try? hold.window.mouse(hold.button.up, at: hold.point, flags: flags) {
+            hold.window.post(up)
+        }
+        for key in order.keys { Self.postRelease(of: key, flags: flags) }
+        for key in order.modifiers {
+            flags.remove(KeyCodes.flags([key.name]))
+            Self.postRelease(of: key, flags: flags)
+        }
+        return all
+    }
+
+    /// The key-up for a held key; `flags` are the modifiers still held after it.
+    private static func postRelease(of key: HeldKey, flags: CGEventFlags) {
+        let isModifier = HeldInputs.isModifier(key.name)
+        guard let code = isModifier ? KeyCodes.modifier[key.name] : KeyCodes.code[key.name] else { return }
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: false)
+        if isModifier { event?.type = .flagsChanged }
+        event?.flags = flags
+        event?.postToPid(key.pid)
+    }
+
+    /// Waits, looking every tenth of a second whether the user stopped the task.
+    private func pause(seconds: Double) async throws {
+        let end = ContinuousClock.now + .seconds(seconds)
+        while ContinuousClock.now < end {
+            try checkActive()
+            try await Task.sleep(for: min(.milliseconds(100), end - ContinuousClock.now))
+        }
+        try checkActive()
+    }
+
+    /// Waits until a control named `name` is in the task app's front window:
+    /// as soon as the page is ready, not after a guessed time.
+    private func waitFor(_ name: String, seconds: Double) async throws -> String {
+        let limit = min(30, max(0.5, seconds))
+        let end = ContinuousClock.now + .seconds(limit)
+        let clock = ContinuousClock()
+        let started = clock.now
+        defer { settleTime += clock.now - started }
+        while true {
+            try checkActive()
+            let app = targetApp.flatMap { $0.isTerminated ? nil : $0 }
+                ?? Self.controllable(NSWorkspace.shared.frontmostApplication)
+            if let app,
+                let window = ControlWindow.visible().first(where: { $0.pid == app.processIdentifier && $0.layer == 0 }),
+                (try? await Elements.named(
+                    name, roles: Elements.clickable, in: window,
+                    near: CGPoint(x: window.frame.midX, y: window.frame.midY))) != nil
+            {
+                return "“\(name)” is there."
+            }
+            guard ContinuousClock.now < end else {
+                throw HelperError("“\(name)” didn't appear within \(Int(limit.rounded())) s. Look at the screen.")
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    /// Every app window on every display and desktop, numbered, so the model
+    /// can find one that isn't in front and bring it back with focus_window.
+    private func windowList() -> String {
+        let listing = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        let displays = Display.all()
+        let titled = Permissions.screenRecording
+        var lines: [String] = []
+        var apps = Set<pid_t>()
+        for info in listing where lines.count < 40 {
+            guard (info[kCGWindowLayer as String] as? Int) == 0,
+                let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(),
+                let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular,
+                ControlRules.app(app.bundleIdentifier ?? "") == .allow,
+                let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                let frame = CGRect(dictionaryRepresentation: bounds), frame.width >= 50, frame.height >= 50
+            else { continue }
+            let title = info[kCGWindowName as String] as? String ?? ""
+            // Titles come only with Screen Recording; untitled ones are then an
+            // app's invisible helpers. Without it, one line per app.
+            if titled ? title.isEmpty : !apps.insert(pid).inserted { continue }
+            let onScreen = info[kCGWindowIsOnscreen as String] as? Bool ?? false
+            let display = Display.most(of: frame, in: displays).map { "display \($0.number)" } ?? "off screen"
+            let place = onScreen ? "\(display), this desktop" : "\(display), another desktop or minimized"
+            let name = app.localizedName ?? "An app"
+            lines.append(
+                "\(lines.count + 1). \(name)" + (title.isEmpty ? "" : " — “\(Self.clip(title, 80))”") + " — \(place)")
+        }
+        guard !lines.isEmpty else { return "No app windows are open." }
+        return (titled ? "" : "Window titles need Screen Recording, so these are apps only.\n")
+            + lines.joined(separator: "\n")
+    }
+
+    /// Brings an app's window to the front, wherever it is: unminimized,
+    /// raised, and its desktop switched to. It becomes the task's app.
+    private func focusWindow(app name: String, title: String?) async throws -> String {
+        let wanted = name.lowercased().trimmingCharacters(in: .whitespaces)
+        let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+        guard
+            let app = running.first(where: { $0.localizedName?.lowercased() == wanted })
+                ?? running.first(where: { $0.localizedName?.lowercased().contains(wanted) == true })
+        else { throw HelperError("\(name) isn't running. Open it with open_app.") }
+        if case .refuse(let reason) = ControlRules.app(app.bundleIdentifier ?? "") { throw HelperError(reason) }
+        let appName = app.localizedName ?? name
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        let windows = AX.value(element, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        var window = AX.element(element, kAXMainWindowAttribute) ?? windows.first
+        if let title {
+            window = windows.first { AX.string($0, kAXTitleAttribute)?.lowercased().contains(title.lowercased()) == true }
+            guard window != nil else { throw HelperError("\(appName) has no window titled like “\(title)”.") }
+        }
+        let watch = try await watching(everyDisplay: true)
+        if let window {
+            if (AX.value(window, kAXMinimizedAttribute) as? Bool) == true {
+                AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            }
+            AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+            AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        }
+        targetApp = app
+        try await bringForward()
+        return try await settled(watch, "Brought \(appName) to the front.")
+    }
+
+    /// Where the keyboard is in the task's app: which field, what it says and
+    /// what is selected, so the model can check before typing or submitting.
+    private func focusInfo() throws -> String {
+        guard
+            let app = targetApp.flatMap({ $0.isTerminated ? nil : $0 })
+                ?? Self.controllable(NSWorkspace.shared.frontmostApplication)
+        else { throw HelperError("No app Groot may use is in front.") }
+        if case .refuse(let reason) = ControlRules.app(app.bundleIdentifier ?? "") { throw HelperError(reason) }
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        var parts = ["App: \(app.localizedName ?? "unknown")" + (Self.inFront(app) ? "." : " (not in front).")]
+        if let window = AX.element(element, kAXFocusedWindowAttribute),
+            let title = AX.string(window, kAXTitleAttribute), !title.isEmpty
+        {
+            parts.append("Window: “\(Self.clip(title, 120))”.")
+        }
+        guard let focus = AX.element(element, kAXFocusedUIElementAttribute) else {
+            parts.append("Nothing has the keyboard.")
+            return parts.joined(separator: " ")
+        }
+        if Self.isSecure(focus) {
+            parts.append("Focus: a password field.")
+            return parts.joined(separator: " ")
+        }
+        parts.append("Focus: \(AX.string(focus, kAXRoleAttribute) ?? "unknown").")
+        if let label = [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute]
+            .lazy.compactMap({ AX.string(focus, $0) }).first(where: { !$0.isEmpty })
+        {
+            parts.append("Label: “\(Self.clip(label, 120))”.")
+        }
+        if let value = AX.string(focus, kAXValueAttribute) { parts.append("Value: “\(Self.clip(value, 300))”.") }
+        if let selected = AX.string(focus, kAXSelectedTextAttribute), !selected.isEmpty {
+            parts.append("Selected: “\(Self.clip(selected, 300))”.")
+        }
+        return parts.joined(separator: " ")
+    }
+
+    private static func inFront(_ app: NSRunningApplication) -> Bool {
+        NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
+    }
+
+    /// A timed review: Groot says what it is about to do and goes ahead after
+    /// `seconds` unless the user stops it. Never a stand-in for ControlRules'
+    /// confirmations, which still ask when the step itself runs.
+    private func review(_ what: String, seconds: Double) async throws -> String {
+        let approved = await ask(what, review: seconds)
+        try checkActive()
+        return approved ? "No objection: go ahead." : "The user stopped it: don't do it and say so."
+    }
+
+    /// Draws or edits annotations on Groot's overlay, in pixels of the latest screenshot.
+    private func annotate(_ command: JSON) throws -> String {
+        let ids = (command["ids"] as? [String]) ?? []
+        let named = ids.joined(separator: ", ")
+        func latest() throws -> Geometry {
+            guard let geometry else {
+                throw HelperError("Take a screenshot first: annotations go at pixels of the latest one.")
+            }
+            return geometry
+        }
+        switch try Self.string(command, "op") {
+        case "draw":
+            let geometry = try latest()
+            let shapes = Annotation.Shape.allCases.map(\.rawValue).joined(separator: ", ")
+            guard let shape = Annotation.Shape(rawValue: try Self.string(command, "shape")) else {
+                throw HelperError("“shape” must be one of \(shapes).")
+            }
+            guard let pairs = command["points"] as? [[NSNumber]], !pairs.isEmpty, pairs.count <= 2000,
+                pairs.allSatisfy({ $0.count == 2 })
+            else { throw HelperError("“points” must be [x, y] pairs.") }
+            let points = try pairs.map { try geometry.point(x: $0[0].intValue, y: $0[1].intValue) }
+            let style = AnnotationStore.Style(
+                text: Self.optionalString(command, "text"), color: Self.optionalString(command, "color") ?? "red",
+                background: Self.optionalString(command, "background"),
+                width: (command["width"] as? NSNumber)?.doubleValue, keep: command["keep"] as? Bool ?? false,
+                seconds: (command["seconds"] as? NSNumber)?.doubleValue)
+            let id = try overlay.change { try $0.draw(shape, points: points, style: style, now: Date()) }
+            return "Drew \(id)."
+        case "select":
+            try overlay.change { try $0.select(ids) }
+            return "Selected \(named)."
+        case "move":
+            let scale = try latest().pointsPerPixel
+            let dx = try Self.number(command, "dx") * scale, dy = try Self.number(command, "dy") * scale
+            try overlay.change { try $0.move(ids, dx: dx, dy: dy) }
+            return "Moved \(named)."
+        case "resize":
+            let factor = try Self.number(command, "scale")
+            try overlay.change { try $0.resize(ids, scale: factor) }
+            return "Resized \(named)."
+        case "copy":
+            try overlay.change { try $0.copy(ids) }
+            return "Copied \(named)."
+        case "paste":
+            let scale = try latest().pointsPerPixel
+            let dx = ((command["dx"] as? NSNumber)?.doubleValue ?? 20) * scale
+            let dy = ((command["dy"] as? NSNumber)?.doubleValue ?? 20) * scale
+            let pasted = try overlay.change { try $0.paste(dx: dx, dy: dy) }
+            return "Pasted \(pasted.joined(separator: ", "))."
+        case "erase":
+            try overlay.change { try $0.erase(ids) }
+            return "Erased \(named)."
+        case "clear":
+            overlay.change { $0.clear() }
+            return "Cleared every annotation."
+        case "list":
+            return overlay.store.listing { point in
+                guard let geometry else { return "(\(Int(point.x)), \(Int(point.y)) points)" }
+                let pixel = geometry.pixel(of: point)
+                return "(\(pixel.x), \(pixel.y))"
+            }
+        default:
+            throw HelperError("“op” must be draw, select, move, resize, copy, paste, erase, clear or list.")
+        }
     }
 
     private func scroll(_ command: JSON) async throws -> String {
@@ -417,6 +898,9 @@ final class Controller {
         guard Permissions.screenRecording else {
             throw HelperError("Groot needs Screen Recording to see the screen: grant it from Groot's menu.")
         }
+        let clock = ContinuousClock()
+        let started = clock.now
+        defer { captureTime += clock.now - started }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let windows = ControlWindow.visible()
         let displays = Display.all()
@@ -433,20 +917,83 @@ final class Controller {
         config.height = Int(pixels.height * shrink)
         config.showsCursor = false
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        try checkActive()
+        let seen = Geometry(
+            windows: windows,
+            width: image.width, height: image.height,
+            pointsPerPixel: Double(display.width) / Double(image.width),
+            display: shown.id, bounds: shown.bounds, origin: shown.bounds.origin)
+        let screen = try Self.encoded(image, seen, display: shown, of: displays.count)
+        geometry = seen
+        return screen
+    }
+
+    /// A part of the latest screenshot, at the display's own resolution: for
+    /// small text, icons and precise points. Coordinates after it are pixels
+    /// of the zoomed picture, until the next screenshot.
+    private func zoom(_ command: JSON) async throws -> JSON {
+        guard Permissions.screenRecording else {
+            throw HelperError("Groot needs Screen Recording to see the screen: grant it from Groot's menu.")
+        }
+        guard let latest = geometry else {
+            throw HelperError("Take a screenshot first: a zoom is a part of the latest one.")
+        }
+        let clock = ContinuousClock()
+        let started = clock.now
+        defer { captureTime += clock.now - started }
+        let (x, y) = try Self.pixel(command)
+        let width = Int(try Self.number(command, "width")), height = Int(try Self.number(command, "height"))
+        guard width >= 8, height >= 8 else { throw HelperError("A zoom needs at least 8x8 pixels.") }
+        let corner = try latest.point(x: x, y: y)
+        let right = min(latest.width, x + width), bottom = min(latest.height, y + height)
+        let region = CGRect(
+            x: corner.x, y: corner.y, width: Double(right - x) * latest.pointsPerPixel,
+            height: Double(bottom - y) * latest.pointsPerPixel)
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let displays = Display.all()
+        guard let shown = displays.first(where: { $0.id == latest.display }),
+            let display = content.displays.first(where: { $0.displayID == latest.display })
+        else { throw HelperError("That display is gone. Take a new screenshot.") }
+        let filter = SCContentFilter(
+            display: display, excludingApplications: content.applications.filter(Self.hidden), exceptingWindows: [])
+        let scale = Double(filter.pointPixelScale)
+        let native = (width: region.width * scale, height: region.height * scale)
+        let shrink = min(1, ScreenGrab.longestEdge / max(native.width, native.height, 1))
+        let config = SCStreamConfiguration()
+        // In the display's own points, from its top-left corner.
+        config.sourceRect = region.offsetBy(dx: -latest.bounds.minX, dy: -latest.bounds.minY)
+        config.width = max(1, Int(native.width * shrink))
+        config.height = max(1, Int(native.height * shrink))
+        config.showsCursor = false
+        let windows = ControlWindow.visible()
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        try checkActive()
+        let zoomed = Geometry(
+            windows: windows, width: image.width, height: image.height,
+            pointsPerPixel: region.width / Double(image.width), display: latest.display, bounds: latest.bounds,
+            origin: region.origin)
+        var screen = try Self.encoded(image, zoomed, display: shown, of: displays.count)
+        screen["region"] = ["x": x, "y": y, "width": right - x, "height": bottom - y]
+        screen["zoom"] = latest.pointsPerPixel / zoomed.pointsPerPixel
+        geometry = zoomed
+        return screen
+    }
+
+    /// The JPEG and what the model needs to read it, including where the
+    /// user's own pointer is (the picture never shows it).
+    private static func encoded(_ image: CGImage, _ geometry: Geometry, display: Display, of count: Int) throws -> JSON {
         guard
             let jpeg = NSBitmapImageRep(cgImage: image).representation(
                 using: .jpeg, properties: [.compressionFactor: 0.7])
         else { throw HelperError("Groot couldn't encode the screenshot.") }
-        try checkActive()
-        geometry = Geometry(
-            windows: windows,
-            width: image.width, height: image.height,
-            pointsPerPixel: Double(display.width) / Double(image.width),
-            display: shown.id, bounds: shown.bounds)
+        let pointer = PointerSpot.locate(
+            CGEvent(source: nil)?.location ?? .zero, origin: geometry.origin,
+            pointsPerPixel: geometry.pointsPerPixel, width: image.width, height: image.height)
         return [
             "image_base64": jpeg.base64EncodedString(), "width": image.width, "height": image.height,
             "app": NSWorkspace.shared.frontmostApplication?.localizedName ?? "",
-            "display": shown.number, "displays": displays.count, "display_name": shown.name,
+            "display": display.number, "displays": count, "display_name": display.name,
+            "pointer": ["x": pointer.x, "y": pointer.y, "inside": pointer.inside],
         ]
     }
 
@@ -496,6 +1043,9 @@ final class Controller {
     private func settled(_ watch: ScreenWatch?, _ note: String, _ patience: Patience = .input) async throws
         -> String
     {
+        let clock = ContinuousClock()
+        let started = clock.now
+        defer { settleTime += clock.now - started }
         guard let watch else {
             try await Task.sleep(for: patience == .input ? .milliseconds(600) : .seconds(2))
             return note
@@ -510,12 +1060,16 @@ final class Controller {
 
     /// Says and shows what Groot is about to do, and waits for Do it or Stop,
     /// clicked or said (Confirm.swift).
-    private func ask(_ what: String) async -> Bool {
-        let confirmation = Confirmation(what, panel: panel)
+    private func ask(_ what: String, review seconds: Double? = nil) async -> Bool {
+        let confirmation = Confirmation(what, panel: panel, review: seconds)
         self.confirmation = confirmation
         let approved = await confirmation.ask(voice: voice)
         self.confirmation = nil
-        try? await Task.sleep(for: .milliseconds(300))
+        // The card must be gone before the step it allowed, so nothing lands
+        // on it: wait for that rather than a fixed time (it usually already is).
+        for _ in 0..<10 where panel.isVisible {
+            try? await Task.sleep(for: .milliseconds(30))
+        }
         return approved
     }
 
@@ -561,13 +1115,26 @@ final class Controller {
             try await Task.sleep(for: .milliseconds(50))
             waited += 1
         }
-        // Switching desktops animates: wait for the app's windows, then for them to settle.
+        // Switching desktops animates: wait for the app's windows to appear.
         waited = 0
         while waited < 20, !ControlWindow.visible().contains(where: { $0.pid == pid }) {
             try await Task.sleep(for: .milliseconds(50))
             waited += 1
         }
-        try await Task.sleep(for: .milliseconds(300))
+        if waited > 0 {
+            // They appeared only after a desktop switch, whose slide has no
+            // signal to wait on and swallows clicks: let it finish.
+            try await Task.sleep(for: .milliseconds(250))
+            return
+        }
+        // Same desktop: ready as soon as the front window holds still.
+        var last: CGRect?
+        for _ in 0..<13 {
+            let frame = ControlWindow.visible().first(where: { $0.pid == pid && $0.layer == 0 })?.frame
+            if let frame, frame == last { return }
+            last = frame
+            try await Task.sleep(for: .milliseconds(30))
+        }
     }
 
     /// Puts `window` above its app's other windows, so it takes the click
@@ -579,7 +1146,12 @@ final class Controller {
         let windows = AX.value(AXUIElementCreateApplication(window.pid), kAXWindowsAttribute) as? [AXUIElement] ?? []
         guard let match = windows.first(where: { AX.frame($0) == window.frame }) else { return }
         AXUIElementPerformAction(match, kAXRaiseAction as CFString)
-        try await Task.sleep(for: .milliseconds(150))
+        for _ in 0..<10 {
+            if ControlWindow.visible().first(where: { $0.pid == window.pid && $0.layer == 0 })?.id == window.id {
+                return
+            }
+            try await Task.sleep(for: .milliseconds(30))
+        }
     }
 
     /// The task's app, in front. Text goes only into a field Groot can see
@@ -679,7 +1251,7 @@ final class Controller {
 }
 
 /// Screenshot pixels to screen points, for the display the screenshot showed.
-private struct Geometry {
+struct Geometry {
     let windows: [ControlWindow]
     let width: Int
     let height: Int
@@ -687,6 +1259,8 @@ private struct Geometry {
     /// The display the screenshot showed, and where it was then.
     let display: CGDirectDisplayID
     let bounds: CGRect
+    /// Where the picture's top-left pixel is: the display's corner, or a zoom's.
+    let origin: CGPoint
 
     func point(x: Int, y: Int) throws -> CGPoint {
         guard (0..<width).contains(x), (0..<height).contains(y) else {
@@ -695,8 +1269,44 @@ private struct Geometry {
         guard CGDisplayIsActive(display) != 0, CGDisplayBounds(display) == bounds else {
             throw HelperError("The display changed since that screenshot. Take a new one.")
         }
-        return CGPoint(
-            x: bounds.minX + Double(x) * pointsPerPixel, y: bounds.minY + Double(y) * pointsPerPixel)
+        return CGPoint(x: origin.x + Double(x) * pointsPerPixel, y: origin.y + Double(y) * pointsPerPixel)
+    }
+
+    /// The pixel a screen point falls on (outside the picture, past its edge).
+    func pixel(of point: CGPoint) -> (x: Int, y: Int) {
+        (Int(((point.x - origin.x) / pointsPerPixel).rounded(.down)),
+         Int(((point.y - origin.y) / pointsPerPixel).rounded(.down)))
+    }
+}
+
+/// Part of `Groot --self-test`: mapping pixels of a screenshot and of a zoom.
+enum GeometryTests {
+    @MainActor static func run() -> Bool {
+        // Arrange
+        let display = CGMainDisplayID()
+        let bounds = CGDisplayBounds(display)
+        let full = Geometry(
+            windows: [], width: 1000, height: 600, pointsPerPixel: 2, display: display, bounds: bounds,
+            origin: bounds.origin)
+        let zoomed = Geometry(
+            windows: [], width: 400, height: 400, pointsPerPixel: 0.5, display: display, bounds: bounds,
+            origin: CGPoint(x: bounds.minX + 200, y: bounds.minY + 100))
+
+        // Act
+        let corner = try? full.point(x: 100, y: 50)
+        let inZoom = try? zoomed.point(x: 40, y: 20)
+        let outside = (try? zoomed.point(x: 400, y: 0)) == nil
+        let back = zoomed.pixel(of: CGPoint(x: bounds.minX + 220, y: bounds.minY + 110))
+
+        // Assert
+        let checks = [
+            ("screenshot pixel to point", corner == CGPoint(x: bounds.minX + 200, y: bounds.minY + 100)),
+            ("zoom pixel to point", inZoom == CGPoint(x: bounds.minX + 220, y: bounds.minY + 110)),
+            ("zoom refuses pixels past its edge", outside),
+            ("point back to zoom pixel", back.x == 40 && back.y == 20),
+        ]
+        for (name, ok) in checks { print("\(ok ? "ok  " : "FAIL") geometry: \(name)") }
+        return checks.allSatisfy { $0.1 }
     }
 }
 
@@ -788,40 +1398,6 @@ private enum Apps {
         }
         return url
     }
-}
-
-private enum KeyCodes {
-    private static let modifiers: [(String, CGEventFlags)] = [
-        ("command", .maskCommand), ("shift", .maskShift), ("option", .maskAlternate), ("control", .maskControl),
-    ]
-
-    static func flags(_ names: Set<String>) -> CGEventFlags {
-        var flags = CGEventFlags()
-        for (name, flag) in modifiers where names.contains(name) { flags.insert(flag) }
-        return flags
-    }
-
-    static let code: [String: Int] = {
-        var codes: [String: Int] = [
-            "return": kVK_Return, "tab": kVK_Tab, "escape": kVK_Escape, "space": kVK_Space,
-            "delete": kVK_Delete, "forward_delete": kVK_ForwardDelete, "up": kVK_UpArrow,
-            "down": kVK_DownArrow, "left": kVK_LeftArrow, "right": kVK_RightArrow, "home": kVK_Home,
-            "end": kVK_End, "page_up": kVK_PageUp, "page_down": kVK_PageDown,
-            "f1": kVK_F1, "f2": kVK_F2, "f3": kVK_F3, "f4": kVK_F4, "f5": kVK_F5, "f6": kVK_F6,
-            "f7": kVK_F7, "f8": kVK_F8, "f9": kVK_F9, "f10": kVK_F10, "f11": kVK_F11, "f12": kVK_F12,
-            "0": kVK_ANSI_0, "1": kVK_ANSI_1, "2": kVK_ANSI_2, "3": kVK_ANSI_3, "4": kVK_ANSI_4,
-            "5": kVK_ANSI_5, "6": kVK_ANSI_6, "7": kVK_ANSI_7, "8": kVK_ANSI_8, "9": kVK_ANSI_9,
-            "[": kVK_ANSI_LeftBracket, "]": kVK_ANSI_RightBracket,
-        ]
-        let letters = [
-            kVK_ANSI_A, kVK_ANSI_B, kVK_ANSI_C, kVK_ANSI_D, kVK_ANSI_E, kVK_ANSI_F, kVK_ANSI_G, kVK_ANSI_H,
-            kVK_ANSI_I, kVK_ANSI_J, kVK_ANSI_K, kVK_ANSI_L, kVK_ANSI_M, kVK_ANSI_N, kVK_ANSI_O, kVK_ANSI_P,
-            kVK_ANSI_Q, kVK_ANSI_R, kVK_ANSI_S, kVK_ANSI_T, kVK_ANSI_U, kVK_ANSI_V, kVK_ANSI_W, kVK_ANSI_X,
-            kVK_ANSI_Y, kVK_ANSI_Z,
-        ]
-        for (letter, code) in zip("abcdefghijklmnopqrstuvwxyz", letters) { codes[String(letter)] = code }
-        return codes
-    }()
 }
 
 /// The loopback endpoint Groot's computer server sends steps to.

@@ -17,6 +17,7 @@ from groot.core.handler import EventHandler
 from groot.core.history import History
 from groot.core.jobs.base import JobResult
 from groot.core.memories import Memories
+from groot.core.tasks import TaskBoard
 from groot.core.todos import TodoList
 from groot.domain.permissions import PermissionLevel
 from groot.errors import LLMError
@@ -102,6 +103,7 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
                 request_log=log,
                 actions=ActionExecutor(hub, store, ttl=timedelta(minutes=30)),
                 todos=TodoList(hub),
+                tasks=TaskBoard(hub),
                 history=History(hub, writes, store),
                 memories=Memories(hub),
             )
