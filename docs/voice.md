@@ -116,9 +116,22 @@ An armed session is built to keep up with you:
 - **A new command replaces the task.** Say "open Slack instead" while Groot
   is busy and it stops the current task straight away and does the new one.
   "Stop", "wait", "no, the other one" and "then …" still steer the task as
-  before; talk that isn't meant for Groot is ignored.
+  before. Only short requests put as commands ("open…", "can you…") count:
+  questions and longer talk around you ("what do you want for dinner?") are
+  ignored while a task runs; start with "Groot, …" to ask one anyway.
+- **Pausing mid-sentence is fine.** If the rest of a sentence ("… and assign
+  it to me") comes within 4 seconds of the start Groot already acted on, it
+  stops and asks the whole sentence instead of dropping the rest.
+- **It remembers.** Commands done without the model ("open YouTube") and
+  tasks you stopped or replaced are told to the model with your next request,
+  so "close the other tabs" knows what was opened. Only disarming or "new
+  question" starts fresh.
 - **Lighter thinking.** The model runs at `session_effort` (default `low`) in
   a conversation; a held question keeps `effort`.
+
+Speech is recognised in `voice_locale` (default `en-IN`): set it to the
+English you speak, since a recognizer for another accent mishears names and
+short words ("tabs" as "times").
 
 An armed session supports the same Mac fills and guarded steps as a hold.
 For screen questions, disarm and hold **⌥⇧S**. A spoken yes or no applies

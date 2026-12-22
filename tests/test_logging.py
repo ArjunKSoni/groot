@@ -45,8 +45,9 @@ async def test_a_question_logs_its_tool_and_outcome(
 
     # Assert
     messages = [record.getMessage() for record in caplog.records]
+    # The screenshot Groot takes first, then the model's click.
     assert any(m.startswith("tool computer__click (local_control) ok in ") for m in messages)
-    assert any(" voice user_message ok in " in m and ", 1 tools, " in m for m in messages)
+    assert any(" voice user_message ok in " in m and ", 2 tools, " in m for m in messages)
 
 
 @pytest.mark.anyio

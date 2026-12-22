@@ -12,7 +12,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private var hotkeys: Hotkeys?
     private let voice = VoiceLink()
-    private var armed = false
+    private var armed = false {
+        didSet { control.inSession = armed }
+    }
     private var voiceAnswering = false
     private var voiceScreen: URL?
     /// What was heard for the voice question in flight, to show beside a quiet reply.
@@ -93,6 +95,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         HelperLog.open(in: URL(fileURLWithPath: settings.logDir))
+        LogFiles.trace = settings.tracePath.map(URL.init(fileURLWithPath:))
         HelperLog.info("configured (service: \(service), client: \(client))")
         tmpDir = URL(fileURLWithPath: settings.tmpDir)
         let link = URL(fileURLWithPath: settings.helperLinkPath)
@@ -114,6 +117,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         HelperLog.info("helper quitting")
+        // Nothing stays held, and apps get back the settings Groot changed.
+        control.end()
+        control.inSession = false
         voice.stop()
         services.forEach { $0.stop() }
         controlServer?.stop()
@@ -290,6 +296,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         control.stop()
         stopped = true
         answering?.interrupt()
+        // Ending the CLI doesn't end the service's run: tell it to stop, or it
+        // keeps the Mac and the next question waits behind it.
+        Task { _ = await Groot.run(["ask", "--client", "helper", "--control", "--steer", "--", "stop"]) }
         hotkeys?.setEscape(false)
         setStatus(.stopped)
     }
@@ -655,8 +664,9 @@ enum Main {
             let annotate = AnnotationTests.run()
             let review = ReviewCountdown.selfTest()
             let geometry = MainActor.assumeIsolated { GeometryTests.run() }
+            let buddy = MainActor.assumeIsolated { BuddyTests.run() }
             let logs = LogParserTests.run()
-            exit(fill && control && confirm && input && held && annotate && review && geometry && logs ? 0 : 1)
+            exit(fill && control && confirm && input && held && annotate && review && geometry && logs && buddy ? 0 : 1)
         }
         if arguments.count >= 3, arguments[1] == "--listen" {
             Task {

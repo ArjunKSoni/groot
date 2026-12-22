@@ -66,11 +66,13 @@ class SlowProvider(ScriptedProvider):
         super().__init__(settings, [])
         self.steps = steps
         self.started = 0  # model calls begun
+        self.sessions = 0  # conversations opened
 
     def open_session(
         self, *, system: str, tools: Sequence[ToolSpec], effort: Effort | None = None
     ) -> LLMSession:
         self.tools = list(tools)
+        self.sessions += 1
         return SlowSession(self)
 
 
@@ -182,7 +184,8 @@ async def test_a_stop_cancels_the_model_call_at_once(settings: Settings) -> None
     assert run.outcome is Outcome.STOPPED
     assert run.answer == "Stopped."
     assert not run.speak
-    assert r.helper.commands[-1] == {"action": "release_all", "observe": False}
+    # The helper ends the step under way and lets go of anything held.
+    assert r.helper.commands[-1] == {"action": "interrupt", "observe": False}
 
 
 async def test_a_correction_reaches_the_model_as_the_users_own_words(settings: Settings) -> None:
@@ -389,3 +392,130 @@ async def test_a_steer_that_arrives_after_its_task_ended_starts_nothing(
     # Assert
     assert result.outcome == "ignored"
     assert r.provider.steps == [text_turn("Unused.")]
+
+
+async def test_a_stopped_task_is_remembered_by_the_next_request(settings: Settings) -> None:
+    # Arrange
+    steps: list[Step] = [tool_turn(CLICK), forever(), text_turn("Closed them.")]
+    async with rig(settings, steps) as r:
+        task = asyncio.ensure_future(r.say("open youtube"))
+        await thinking(r, 2)
+        await r.say("stop", steer=True)
+        await task
+
+        # Act
+        result = await r.say("close the other tabs")
+
+    # Assert
+    assert result.answer == "Closed them."
+    assert r.provider.sessions == 1
+    assert "stopped you while you were doing “open youtube”" in r.provider.user_texts[-1]
+
+
+class WaitingHelper(TimedHelper):
+    """A helper whose wait step lasts until it is interrupted."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.interrupted = asyncio.Event()
+        self.waiting = False
+
+    async def send(self, command: dict[str, Any]) -> HelperReply:
+        if command["action"] == "wait":
+            self.waiting = True
+            await self.interrupted.wait()
+        if command["action"] == "interrupt":
+            self.interrupted.set()
+        return await super().send(command)
+
+
+async def test_a_stop_does_not_wait_for_a_long_step_to_end(settings: Settings) -> None:
+    # Arrange
+    helper = WaitingHelper()
+    provider = SlowProvider(settings, [tool_turn(("computer__wait", {"seconds": 60}))])
+    async with ToolHub([(shipped_spec("computer"), build_computer_server(helper))]) as hub:
+        conn = connect(None)
+        loop = AgentLoop(provider, hub, ActionStore(conn), writes=WriteLog(conn), max_rounds=4)
+        steering = Steering()
+        running = asyncio.ensure_future(
+            loop.run(
+                "wait a minute then click",
+                loop.start(""),
+                now=NOW,
+                request_id="r1",
+                can_control=True,
+                steering=steering,
+            )
+        )
+        await until(lambda: helper.waiting)
+        started = time.monotonic()
+
+        # Act
+        steering.stop()
+        run = await running
+
+    # Assert
+    assert time.monotonic() - started < 0.5
+    assert run.outcome is Outcome.STOPPED
+    assert helper.interrupted.is_set()
+
+
+async def test_a_steer_goes_to_the_task_on_the_mac_not_a_typed_question(
+    settings: Settings,
+) -> None:
+    # Arrange
+    steps: list[Step] = [tool_turn(CLICK), forever(), forever()]
+    async with rig(settings, steps) as r:
+        mac = asyncio.ensure_future(r.say("open youtube"))
+        await thinking(r, 2)
+        typed = asyncio.ensure_future(r.say("what is the weather", can_control=False))
+        await thinking(r, 3)
+
+        # Act
+        await r.say("stop", steer=True)
+        stopped = await mac
+        typed.cancel()
+
+    # Assert
+    assert stopped.outcome == "stopped"
+    assert not typed.done() or typed.cancelled()
+
+
+async def test_a_typed_question_that_sounds_like_a_correction_is_asked(
+    settings: Settings,
+) -> None:
+    # Arrange
+    gate = asyncio.Event()
+    steps: list[Step] = [after(gate, text_turn("Opened Notes.")), text_turn("Nothing on today.")]
+    async with rig(settings, steps) as r:
+        mac = asyncio.ensure_future(r.say("open notes"))
+        await thinking(r)
+
+        # Act
+        typed = asyncio.ensure_future(
+            r.say("Actually, what's on my calendar today?", can_control=False)
+        )
+        await thinking(r, 2)
+        gate.set()
+        results = [await mac, await typed]
+
+    # Assert
+    assert [result.outcome for result in results] == ["ok", "ok"]
+    assert "what's on my calendar" in r.provider.user_texts[-1]
+
+
+async def test_a_stop_before_a_queued_request_cancels_it_too(settings: Settings) -> None:
+    # Arrange
+    steps: list[Step] = [forever(), text_turn("Calendar open.")]
+    async with rig(settings, steps) as r:
+        task = asyncio.ensure_future(r.say("open notes"))
+        await thinking(r)
+        await r.say("then open my calendar", steer=True)
+
+        # Act
+        await r.say("stop", steer=True)
+        result = await task
+
+    # Assert
+    assert result.outcome == "stopped"
+    assert all("open my calendar" not in text for text in r.provider.user_texts)

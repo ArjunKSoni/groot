@@ -9,6 +9,7 @@ Holding the transcript also lets old step screenshots go in batches, as the
 OpenAI-compatible adapter does.
 """
 
+import hashlib
 import json
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
@@ -146,6 +147,7 @@ class ChatGPTProvider(BaseLLMProvider):
         the caller to map; a failed or broken stream is an LLMError.
         """
         reasoning: Reasoning = {"effort": effort or self.settings.effort}
+        key = cache_key(instructions, tools)
         with mapped_errors(SERVICE, credentials_hint=LOGIN_HINT), _plan_errors():
             stream = await self.client().responses.create(
                 model=self.model,
@@ -157,6 +159,9 @@ class ChatGPTProvider(BaseLLMProvider):
                 text=openai.omit if text is None else text,
                 store=False,
                 stream=True,
+                prompt_cache_key=key,
+                # The plan's backend reuses its cache only within a session.
+                extra_headers={"session_id": key},
             )
             async for event in stream:
                 if event.type in ("response.completed", "response.incomplete"):
@@ -169,6 +174,15 @@ class ChatGPTProvider(BaseLLMProvider):
                         raise LLMError(PLAN_LIMIT)
                     raise LLMError(f"{SERVICE} error: {event.message}")
         raise LLMError(f"The {SERVICE} reply was cut off; try again.")
+
+
+def cache_key(instructions: str, tools: Sequence[FunctionToolParam]) -> str:
+    """The same for every request that starts with these instructions and
+    tools, so they go where that prefix is already cached: a new conversation
+    reads its system prompt and tools from the cache instead of from scratch.
+    Only a hash leaves the Mac, of text the request carries anyway."""
+    names = ",".join(tool["name"] for tool in tools)
+    return "groot-" + hashlib.sha256(f"{instructions}\n{names}".encode()).hexdigest()[:32]
 
 
 @contextmanager

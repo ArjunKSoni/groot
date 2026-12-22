@@ -4,9 +4,11 @@ The user can talk over a task. Each of these lands here from `handle(event)`,
 and the loop looks at it at safe points only: before a model call, while
 waiting for one (which a stop or a correction cancels: nothing was appended
 to the transcript yet, so it stays valid), and before each tool call. A step
-already sent to the Mac is never cut off halfway: it is short, and a half-done
-click is worse than a finished one. Instead the loop releases anything held
-and makes the model look again before it acts.
+already sent to the Mac is never cut off halfway by a correction: it is
+short, and a half-done click is worse than a finished one. Instead the loop
+releases anything held and makes the model look again before it acts. A step
+that waits (a wait, a batch, a countdown) is given up on at a stop, and the
+helper is told to end it.
 """
 
 import asyncio
@@ -31,6 +33,7 @@ class Steering:
     _corrections: list[str] = field(default_factory=list)
     _changed: asyncio.Event = field(default_factory=asyncio.Event)
     _resumed: asyncio.Event = field(default_factory=asyncio.Event)
+    _halted: asyncio.Event = field(default_factory=asyncio.Event)
 
     @property
     def stopped(self) -> bool:
@@ -49,6 +52,7 @@ class Steering:
         self._paused = False
         self._resumed.set()
         self._changed.set()
+        self._halted.set()
 
     def pause(self) -> None:
         if self._stopped:
@@ -91,6 +95,23 @@ class Steering:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         return "stopped" if self._stopped else "corrected"
+
+    async def unless_stopped[T](self, work: Awaitable[T]) -> T | Literal["stopped"]:
+        """`work`, unless a stop comes first: it is then given up on. A
+        correction lets it finish."""
+        if self._stopped:
+            return "stopped"
+        task = asyncio.ensure_future(work)
+        signal = asyncio.ensure_future(self._halted.wait())
+        try:
+            await asyncio.wait({task, signal}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            signal.cancel()
+        if task.done():
+            return task.result()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        return "stopped"
 
     async def hold_while_paused(self) -> bool:
         """Waits out a pause. True when there was one (the screen may have

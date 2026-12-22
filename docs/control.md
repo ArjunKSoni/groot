@@ -203,6 +203,26 @@ box: the steps go to the helper over loopback only.
   only for what needs your yes (a review, a confirmation, a countdown) and
   for typing a question. With the buddy off (⌥⇧B), messages show in the
   panel and fade there.
+- **Stop means stop.** Esc or "stop" ends the step under way, even a long
+  wait or a batch, and the run on the service, so the next request never
+  waits behind it or has its words taken as said to it.
+- **Steps don't wait on a playing video.** Once a step has visibly done
+  something, Groot waits at most half a second more for the screen to go
+  still (1.5 s after opening an app or a site), so a video or spinner no
+  longer costs the full wait on every step. Opening an app that is already in
+  front doesn't wait at all.
+- **Clicks hit what was seen.** A click is checked against the screen again
+  only after you confirmed it; a label that can't be found (a tab title that
+  changed) clicks the position the model saw, under the same rules. In an
+  armed conversation, web pages stay readable to Groot from one question to
+  the next, and the last screenshot can be acted on for two minutes.
+- **The right app.** "Open Chrome" in a conversation opens the app whose name
+  is or ends in those words (Google Chrome); "go to top" opens no app called
+  something-top. Anything else goes to the model.
+- **Starts from the screen.** A task about what is on the screen ("close the
+  other tabs", "click play") starts with a screenshot in the question, so the
+  model acts in its first turn instead of spending one asking to look. A
+  request for Groot's own records (remember, remind, to-do) never takes one.
 - **Quiet unless needed.** After a step Groot shows a few words and says
   nothing; it speaks only what you can't see on screen, a failure, or a
   question. It never reads out the screen unless you ask, and doesn't ask

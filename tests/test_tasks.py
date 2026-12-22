@@ -89,7 +89,7 @@ async def test_a_note_for_an_unknown_task_is_refused() -> None:
 async def test_tasks_left_open_by_a_stopped_service_are_closed_on_start() -> None:
     # Arrange
     store = TaskStore(None)
-    store.add("half done", Status.ACTIVE, datetime.now(IST))
+    store.add("half done", Status.ACTIVE, datetime.now(IST) - timedelta(hours=1))
 
     # Act
     async with board(store) as (tasks, _):
@@ -111,3 +111,18 @@ async def test_without_the_tasks_server_the_board_does_nothing() -> None:
     # Assert
     assert task_id is None
     assert listing == {"tasks": [], "context": []}
+
+
+def test_starting_again_stops_only_tasks_left_open_long_ago() -> None:
+    # Arrange
+    store = TaskStore(None)
+    now = datetime(2026, 12, 23, 10, 0, tzinfo=IST)
+    old = store.add("open notes", Status.ACTIVE, now - timedelta(hours=1))
+    live = store.add("open mail", Status.ACTIVE, now - timedelta(minutes=1))
+
+    # Act
+    store.close_open(now)
+
+    # Assert
+    statuses = [found.status for t in (old, live) if (found := store.get(t.id))]
+    assert statuses == [Status.STOPPED, Status.ACTIVE]

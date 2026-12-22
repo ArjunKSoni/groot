@@ -534,11 +534,11 @@ class VoiceRuntime:
         return text
 
     def _hear_one(self, stop: threading.Event, identifier: object) -> None:
-        """The helper may ask a spoken question while the main mic is closed."""
-        try:
-            self._hear_one_locked(stop, identifier)
-        finally:
-            self._yield_mic.clear()
+        """The helper may ask a spoken question while the main mic is closed.
+        The steer listener keeps away until the helper's `hear_stop`: the
+        helper listens again after each try, and a "yes" said in between
+        must not be clipped."""
+        self._hear_one_locked(stop, identifier)
 
     def _hear_one_locked(self, stop: threading.Event, identifier: object) -> None:
         with self._speech:
@@ -612,15 +612,21 @@ class VoiceRuntime:
             event["new_conversation"] = True
         if screen:
             event["screen"] = client.take_screen(Path(screen))
-        listener = self._steer_listener() if listen and self._abilities.can_control else None
+        listener = (
+            self._steer_listener(question) if listen and self._abilities.can_control else None
+        )
         try:
             reply = self._until_stopped(lambda: self._service.ask(event), listener)
         except _Stopped:
+            # Disarmed or replaced: the service's run must end too, or it keeps
+            # the Mac and takes the user's next words as said to it.
+            self._abandon()
             raise
         except GrootError as exc:
             self._fail(f"Groot could not answer. {exc}")
             return None
         if reply is None:
+            self._abandon()
             self._set("stopped")
             return None
         self._needs_reset = False
@@ -628,7 +634,23 @@ class VoiceRuntime:
         # Decided with the whole reply in hand, so a quiet one never starts speaking.
         return client.spoken_reply(reply)
 
-    def _steer_listener(self) -> SteerListener:
+    def _abandon(self) -> None:
+        """Tells the service to stop the run this device stopped waiting for
+        (Esc, disarm). Nothing happens if it had already finished."""
+        event: dict[str, object] = {
+            "text": "stop",
+            "client": self._abilities.name,
+            "steer": True,
+            "can_control": self._abilities.can_control,
+            "in_session": True,
+        }
+
+        def send() -> None:
+            self._service.ask(event)
+
+        self._background(send)
+
+    def _steer_listener(self, asked: str) -> SteerListener:
         def event(text: str) -> dict[str, object]:
             return {
                 "text": text,
@@ -669,6 +691,7 @@ class VoiceRuntime:
             steer=steer,
             emit=self._emit,
             switch=switch if self.armed else None,
+            asked=asked,
         )
 
     def _until_stopped(
@@ -756,11 +779,9 @@ class VoiceRuntime:
         return []
 
     def _say(self, text: str, identifier: object) -> None:
-        try:
-            with self._speech:
-                self._engines.synthesizer.speak(text)
-        finally:
-            self._yield_mic.clear()
+        # The microphone stays yielded: the helper's `hear_one` follows at once.
+        with self._speech:
+            self._engines.synthesizer.speak(text)
         self._emit({"event": "said", "id": identifier})
 
     def _reset(self) -> None:

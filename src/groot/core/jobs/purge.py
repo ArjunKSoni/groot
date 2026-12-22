@@ -1,21 +1,32 @@
-"""Deletes mail-derived rows and the write log after the retention period (30 days by default)."""
+"""Deletes mail-derived rows and the write log after the retention period (30 days
+by default), and the conversation trace after its own (7 days by default)."""
 
 from datetime import datetime, timedelta
 
 from groot.core.jobs.base import JobResult
 from groot.storage.actions import ActionStore
 from groot.storage.proactive import ProactiveLog
+from groot.storage.trace import NO_TRACE, Trace
 from groot.storage.writes import WriteLog
 
 
 class PurgeJob:
     def __init__(
-        self, *, log: ProactiveLog, actions: ActionStore, writes: WriteLog, retention: timedelta
+        self,
+        *,
+        log: ProactiveLog,
+        actions: ActionStore,
+        writes: WriteLog,
+        retention: timedelta,
+        trace: Trace = NO_TRACE,
+        trace_retention: timedelta = timedelta(days=7),
     ) -> None:
         self._log = log
         self._actions = actions
         self._writes = writes
         self._retention = retention
+        self._trace = trace
+        self._trace_retention = trace_retention
 
     async def run(self, now: datetime) -> JobResult:
         cutoff = now - self._retention
@@ -23,6 +34,8 @@ class PurgeJob:
         # Proposed actions can carry text taken from mail (a hold's title).
         actions = self._actions.purge(cutoff)
         writes = self._writes.purge(cutoff)
+        # The conversation trace has its own, shorter, retention.
+        self._trace.purge(self._trace_retention)
         return JobResult(
             summary=f"Purged {alerts} alert record(s), {actions} action(s) "
             f"and {writes} history entr{'y' if writes == 1 else 'ies'}."

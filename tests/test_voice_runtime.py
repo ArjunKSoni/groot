@@ -1,6 +1,7 @@
 import asyncio
 import queue
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -975,7 +976,8 @@ def test_a_new_command_replaces_the_running_task_at_once(settings: Settings) -> 
 
     # Assert
     assert switched
-    assert [(r["text"], bool(r.get("steer"))) for r in device.requests] == [
+    # Closing the runtime may stop the new question too: only what came first counts.
+    assert [(r["text"], bool(r.get("steer"))) for r in device.requests[:3]] == [
         ("open my calendar", False),
         ("stop", True),
         ("open Slack instead", False),
@@ -997,3 +999,25 @@ def test_an_armed_task_runs_without_the_thinking_chime(
 
     # Assert
     assert Cue.HEARD not in cues
+
+
+def test_esc_stops_the_run_on_the_service_too(device: Device) -> None:
+    # Arrange
+    device.delay.clear()
+    device.mic.say("Groot, what is on tomorrow?")
+    device.command("arm")
+    device.sent.wait(3)
+
+    # Act
+    device.command("stop")
+    device.wait("stopped")
+    for _ in range(300):
+        if len(device.requests) >= 2:
+            break
+        time.sleep(0.01)
+
+    # Assert
+    assert [(r["text"], bool(r.get("steer"))) for r in device.requests] == [
+        ("what is on tomorrow?", False),
+        ("stop", True),
+    ]

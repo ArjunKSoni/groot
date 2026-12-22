@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 
@@ -196,7 +197,7 @@ async def test_go_back_outside_a_browser_goes_to_the_model(settings: Settings) -
         result = await g.ask("go back")
 
     # Assert
-    assert g.helper.commands == [{"action": "screenshot"}]
+    assert {c["action"] for c in g.helper.commands} == {"screenshot"}
     assert result.answer == "From the model."
 
 
@@ -221,7 +222,7 @@ async def test_instant_commands_can_be_turned_off(settings: Settings) -> None:
         result = await g.ask("scroll down")
 
     # Assert
-    assert g.helper.commands == []
+    assert {c["action"] for c in g.helper.commands} <= {"screenshot"}
     assert result.answer == "From the model."
 
 
@@ -270,7 +271,6 @@ async def test_moving_a_window_needs_no_model(settings: Settings) -> None:
 @pytest.mark.parametrize(
     ("said", "tool", "arguments", "done"),
     [
-        ("open chrome", "open_app", {"name": "chrome"}, "Opened Chrome."),
         ("open youtube", "open_url", {"url": "https://www.youtube.com"}, "Opened Youtube."),
         (
             "search youtube for lofi beats",
@@ -331,3 +331,76 @@ async def test_a_held_question_does_not_open_apps_by_itself(settings: Settings) 
 
     # Assert
     assert result.answer == "From the model."
+
+
+@pytest.mark.anyio
+async def test_the_model_is_told_what_an_instant_command_did(settings: Settings) -> None:
+    async with groot(settings) as g:
+        # Arrange
+        await g.ask("scroll down")
+
+        # Act
+        await g.ask("click the play button")
+
+    # Assert
+    assert "“scroll down”; Groot did it without you" in g.provider.user_texts[0]
+    assert "scroll direction=down amount=8" in g.provider.user_texts[0]
+
+
+@pytest.mark.anyio
+async def test_a_task_on_the_screen_starts_with_a_screenshot(settings: Settings) -> None:
+    async with groot(settings) as g:
+        # Act
+        await g.ask("click the play button")
+
+    # Assert
+    assert g.helper.commands[0] == {"action": "screenshot"}
+    assert g.provider.user_images[0] is not None
+    assert "The screen now" in g.provider.user_texts[0]
+
+
+@pytest.mark.anyio
+async def test_a_request_for_groots_own_records_takes_no_screenshot(settings: Settings) -> None:
+    async with groot(settings) as g:
+        # Act
+        await g.ask("remember that this is my work laptop")
+
+    # Assert
+    assert g.helper.commands == []
+    assert g.provider.user_images[0] is None
+
+
+@pytest.fixture
+def apps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("Google Chrome", "Grammarly Desktop", "Dropover", "Slack"):
+        (tmp_path / f"{name}.app").mkdir()
+    monkeypatch.setattr(instant, "APP_FOLDERS", (tmp_path,))
+
+
+@pytest.mark.usefixtures("apps")
+@pytest.mark.parametrize(
+    ("said", "app"),
+    [
+        ("open chrome", "Google Chrome"),
+        ("switch to slack", "Slack"),
+        ("open Google Chrome", "Google Chrome"),
+    ],
+)
+def test_an_app_is_opened_by_its_name_on_this_mac(said: str, app: str) -> None:
+    # Act
+    command = instant.match_session(said)
+
+    # Assert
+    assert command is not None
+    assert command.steps == (instant.Step("open_app", {"name": app}),)
+    assert command.done == f"Opened {app}."
+
+
+@pytest.mark.usefixtures("apps")
+@pytest.mark.parametrize("said", ["go to top", "start over", "open zorp"])
+def test_a_word_inside_an_app_name_opens_nothing(said: str) -> None:
+    # Act
+    command = instant.match_session(said)
+
+    # Assert
+    assert command is None

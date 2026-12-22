@@ -209,8 +209,8 @@ final class Panel: NSObject, NSWindowDelegate {
     private func schedule(_ generation: Int, after delay: TimeInterval) {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, self.shown == generation, self.window.isVisible else { return }
-            if NSMouseInRect(NSEvent.mouseLocation, self.window.frame, false) {
-                // Being read or about to be clicked: wait until the pointer leaves.
+            // Being read, clicked or typed in (a question asked again): wait.
+            if NSMouseInRect(NSEvent.mouseLocation, self.window.frame, false) || self.window.isKeyWindow {
                 self.schedule(generation, after: 1.5)
                 return
             }

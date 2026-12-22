@@ -64,7 +64,9 @@ struct ControlWindow: Equatable {
         return try route(event, at: point)
     }
 
-    func wheel(at point: CGPoint, vertical: Int32, horizontal: Int32) throws -> CGEvent {
+    func wheel(
+        at point: CGPoint, vertical: Int32, horizontal: Int32, flags: CGEventFlags = []
+    ) throws -> CGEvent {
         guard let wheel = CGEvent(
             scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: vertical, wheel2: horizontal, wheel3: 0
         ) else { throw HelperError("Groot couldn't create a scroll event.") }
@@ -78,6 +80,8 @@ struct ControlWindow: Equatable {
             .scrollWheelEventPointDeltaAxis1, .scrollWheelEventPointDeltaAxis2,
         ]
         for field in fields { event.setIntegerValueField(field, value: wheel.getIntegerValueField(field)) }
+        // Held modifiers count: shift scrolls sideways, command zooms some apps.
+        event.flags = flags
         return event
     }
 

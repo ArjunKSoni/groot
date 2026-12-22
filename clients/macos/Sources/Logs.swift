@@ -38,6 +38,8 @@ enum LogSource: String, CaseIterable, Identifiable {
 enum LogFiles {
     /// The data directory's `logs/`, known once the CLI has said where that is.
     nonisolated(unsafe) static var directory: URL?
+    /// The conversation trace (`trace.db`), watched for changes by the timeline.
+    nonisolated(unsafe) static var trace: URL?
     /// A file past this is moved aside to `<name>.1` (replacing the last one) when next opened.
     static let maxBytes: UInt64 = 10 * 1024 * 1024
 
@@ -326,7 +328,37 @@ private enum LevelFilter: String, CaseIterable, Identifiable {
     }
 }
 
+/// Conversations (what was asked, done and said) or the raw log lines.
 private struct LogsView: View {
+    @ObservedObject var model: LogsModel
+    @ObservedObject var timeline: TimelineModel
+    @Binding var mode: LogsMode
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("View", selection: $mode) {
+                Text("Conversations").tag(LogsMode.conversations)
+                Text("Raw logs").tag(LogsMode.raw)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .padding(.top, 34)
+            .padding(.bottom, 10)
+            if mode == .conversations {
+                ConversationTimeline(model: timeline)
+            } else {
+                RawLogsView(model: model)
+            }
+        }
+        .tint(Palette.accent)
+        .frame(minWidth: 760, minHeight: 460)
+    }
+}
+
+enum LogsMode { case conversations, raw }
+
+private struct RawLogsView: View {
     @ObservedObject var model: LogsModel
     /// nil: every source.
     @State private var source: LogSource?
@@ -351,8 +383,6 @@ private struct LogsView: View {
             Divider()
             footer(shown)
         }
-        .tint(Palette.accent)
-        .frame(minWidth: 720, minHeight: 420)
     }
 
     private var toolbar: some View {
@@ -375,7 +405,6 @@ private struct LogsView: View {
             Toggle("Follow", isOn: $follow).toggleStyle(.checkbox)
         }
         .padding(.horizontal, 14)
-        .padding(.top, 36)
         .padding(.bottom, 10)
     }
 
@@ -469,13 +498,20 @@ private struct LogRow: View {
 }
 
 @MainActor
-final class LogsWindow: NSObject, NSWindowDelegate {
-    private let window: NSWindow
+final class LogsWindow: NSObject, NSWindowDelegate, ObservableObject {
+    private var window: NSWindow!
     private let model = LogsModel()
+    private let timeline = TimelineModel()
+    /// Only the view on screen is kept up to date.
+    @Published var mode = LogsMode.conversations {
+        didSet { follow() }
+    }
 
     override init() {
-        window = NSWindow(contentViewController: NSHostingController(rootView: LogsView(model: model)))
         super.init()
+        let mode = Binding(get: { [unowned self] in self.mode }, set: { [unowned self] in self.mode = $0 })
+        window = NSWindow(contentViewController: NSHostingController(
+            rootView: ModeHost(window: self, model: model, timeline: timeline, mode: mode)))
         window.title = "Groot Logs"
         window.styleMask.insert(.fullSizeContentView)
         window.titlebarAppearsTransparent = true
@@ -487,12 +523,37 @@ final class LogsWindow: NSObject, NSWindowDelegate {
     }
 
     func show() {
-        if !window.isVisible { model.start() }
+        timeline.tracePath = LogFiles.trace
+        if !window.isVisible { follow() }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
     }
 
-    func windowWillClose(_ notification: Notification) { model.stop() }
+    private func follow() {
+        model.stop()
+        timeline.stop()
+        switch mode {
+        case .conversations: timeline.start()
+        case .raw: model.start()
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        model.stop()
+        timeline.stop()
+    }
+}
+
+/// Re-renders the window when its mode changes.
+private struct ModeHost: View {
+    @ObservedObject var window: LogsWindow
+    let model: LogsModel
+    let timeline: TimelineModel
+    let mode: Binding<LogsMode>
+
+    var body: some View {
+        LogsView(model: model, timeline: timeline, mode: mode)
+    }
 }
 
 // MARK: Self-test

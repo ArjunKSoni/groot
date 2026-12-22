@@ -49,6 +49,11 @@ SHORTEST_PAUSE = 0.3
 # Steering phrases count only in a short utterance: "stop" inside a long
 # sentence is talk about stopping, not a call to stop.
 STEER_WORDS = 5
+# A correction is short too: "no, the other one", "actually make it blue".
+# Longer talk that starts with "no" or "sorry" is someone talking, not a steer.
+CORRECTION_WORDS = 8
+# A new command said over a running task, longer than this, is talk around the user.
+SWITCH_WORDS = 15
 
 _PUNCT = re.compile(r"[^\w\s']+")
 _FILLER = frozenset(
@@ -111,6 +116,12 @@ _QUEUE = re.compile(
     r"^(?:and\s+)?(?:then|after\s+that|afterwards|next|when\s+you're\s+done|once\s+you're\s+done"
     r"|when\s+you\s+finish|once\s+that's\s+done|later)\b"
 )
+# The same words in what was said, before normalising: punctuation may follow.
+_QUEUE_SAID = re.compile(
+    r"^\s*(?:and[\s,]+)?(?:then|after\s+that|afterwards|next|when\s+you['\u2019]re\s+done"
+    r"|once\s+you['\u2019]re\s+done|when\s+you\s+finish|once\s+that['\u2019]s\s+done|later)\b[\s,]*",
+    re.IGNORECASE,
+)
 # After "then", these start a story someone is telling, not a request.
 _NARRATING = frozenset(
     {
@@ -159,6 +170,16 @@ _COMMAND_VERBS = frozenset(
         "press",
         "type",
         "write",
+        "email",
+        "message",
+        "text",
+        "tell",
+        "remind",
+        "schedule",
+        "print",
+        "translate",
+        "summarize",
+        "summarise",
         "select",
         "copy",
         "paste",
@@ -229,15 +250,6 @@ _ASKING = (
     "i'd like",
     "show me",
     "help me",
-    "what",
-    "where",
-    "when",
-    "how",
-    "who",
-    "which",
-    "is there",
-    "are there",
-    "do i",
     "tell me",
 )
 # A turn that ends on one of these words is still going ("open the", "and").
@@ -306,27 +318,108 @@ def classify(text: str) -> Intent:
         return Intent.RESUME
     if (queued := _QUEUE.match(said)) and _asks(said[queued.end() :]):
         return Intent.QUEUE
-    if _CORRECTION.match(said):
+    if len(words) <= CORRECTION_WORDS and _CORRECTION.match(said):
         return Intent.CORRECTION
     return Intent.REQUEST
 
 
 def _asks(rest: str) -> bool:
     """Whether what follows "then" asks for something ("open my calendar")
-    rather than tells a story ("he said...")."""
-    words = rest.split()
-    return bool(words) and words[0] not in _NARRATING
+    rather than tells a story ("mom called", "week we should go")."""
+    said = rest.strip()
+    words = said.split()
+    return bool(words) and words[0] not in _NARRATING and _commands(said)
+
+
+def _commands(said: str) -> bool:
+    """Whether normalised words are put as a request: a command verb first,
+    or "can you", "please", "show me"..."""
+    words = said.split()
+    return bool(words) and (words[0] in _COMMAND_VERBS or said.startswith(_ASKING))
 
 
 def addressed(text: str) -> bool:
     """Whether a request said while a task runs sounds meant for Groot (a new
-    command) rather than talk around the user ("he said he'd call"). Used only
-    in an armed conversation, where a new command replaces the task."""
+    command) rather than talk around the user ("he said he'd call", "what do
+    you want for dinner"). Used only in an armed conversation, where a new
+    command replaces the task: short, and put as a request."""
     said = normal(text)
     words = said.split()
-    if not words or len(words) > 30 or words[0] in _NARRATING:
+    if not words or len(words) > SWITCH_WORDS:
         return False
-    return words[0] in _COMMAND_VERBS or said.startswith(_ASKING)
+    return _commands(said)
+
+
+# How the rest of a sentence starts when the user paused in the middle of it
+# ("open the Jira board ... and assign it to me").
+_CONTINUING = frozenset(
+    {"and", "with", "to", "for", "in", "on", "at", "from", "but", "so", "because", "plus"}
+)
+
+
+def continues(text: str) -> bool:
+    """Whether `text` reads as the end of the sentence said just before it."""
+    words = normal(text).split()
+    return len(words) >= 2 and words[0] in _CONTINUING
+
+
+# Words that point at something on the screen.
+_ON_SCREEN = frozenset(
+    {
+        "this",
+        "that",
+        "these",
+        "those",
+        "here",
+        "there",
+        "it",
+        "screen",
+        "tab",
+        "tabs",
+        "window",
+        "windows",
+        "page",
+        "button",
+        "link",
+        "links",
+        "field",
+        "box",
+        "menu",
+        "video",
+        "song",
+        "image",
+        "picture",
+        "text",
+        "app",
+        "chat",
+        "message",
+        "email",
+        "first",
+        "second",
+        "third",
+        "last",
+        "next",
+        "top",
+        "bottom",
+        "left",
+        "right",
+    }
+)
+# Groot's own records: a screenshot would bar writing them for the conversation
+# (they are clean_run_only), and they need no screen.
+_OWN_RECORDS = frozenset(
+    {"remember", "forget", "remind", "reminder", "reminders", "todo", "todos", "profile"}
+)
+
+
+def looks_at_screen(text: str) -> bool:
+    """Whether a request to act on the Mac starts from what is on the screen
+    ("close the other tabs", "click play"), so the model is better off seeing
+    it at once than asking for a screenshot first."""
+    words = normal(text).split()
+    if not words or _OWN_RECORDS.intersection(words) or "to do" in " ".join(words):
+        return False
+    return words[0] in _COMMAND_VERBS or bool(_ON_SCREEN.intersection(words))
 
 
 def steers(intent: Intent) -> bool:
@@ -342,8 +435,9 @@ def steers(intent: Intent) -> bool:
 
 
 def without_queue_words(text: str) -> str:
-    """ "Then open my calendar" is "open my calendar"."""
-    stripped = _QUEUE.sub("", normal(text), count=1).strip(" ,")
+    """ "Then open my calendar" is "open my calendar", the rest as said (case,
+    addresses and numbers kept)."""
+    stripped = _QUEUE_SAID.sub("", text.strip(), count=1).strip(" ,.")
     return stripped or text.strip()
 
 
@@ -358,8 +452,12 @@ def pause_scale(partial: str) -> float:
     if not words:
         return 1.0
     # Before the trailing-word check: "hold on" ends on "on" but is complete.
-    if classify(stripped) in (Intent.STOP, Intent.PAUSE, Intent.RESUME, Intent.END):
+    # Only stopping is cut this short: "wait..." and "that's it..." often go on.
+    intent = classify(stripped)
+    if intent is Intent.STOP:
         return FASTEST
+    if intent in (Intent.PAUSE, Intent.RESUME, Intent.END):
+        return COMPLETE
     if words[-1] in _DANGLING:
         return UNFINISHED
     if stripped.endswith((".", "?", "!")):

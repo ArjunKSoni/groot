@@ -13,6 +13,7 @@ from enum import StrEnum
 from groot.agent.instant import Instant, is_browser
 from groot.agent.prompt import (
     QUIET_MARK,
+    SCREEN_NOW,
     build_correction_turn,
     build_system_prompt,
     build_user_turn,
@@ -33,6 +34,7 @@ from groot.llm.base import (
     Usage,
 )
 from groot.storage.actions import ActionStore, PendingAction
+from groot.storage.trace import NO_TRACE, Trace
 from groot.storage.writes import Write, WriteLog, ref_of
 from groot.tools.hub import SEPARATOR, ToolHub
 
@@ -80,6 +82,10 @@ class Conversation:
     session: LLMSession
     state: RunState = field(default_factory=RunState)
     questions: int = 0
+    # What happened since the model last answered that its transcript doesn't
+    # show (a command done without it, a task the user stopped): told to it
+    # with the next question, then dropped.
+    notes: list[str] = field(default_factory=list)
 
 
 _FALLBACK_ANSWERS = {
@@ -88,6 +94,9 @@ _FALLBACK_ANSWERS = {
     Outcome.MAX_ROUNDS: "I couldn't finish looking that up. Try a narrower question.",
     Outcome.STOPPED: "Stopped.",
 }
+
+# What a step the user stopped while it ran says to the model.
+_CUT_SHORT = "Cut short: the user stopped the task while this step ran. It may be partly done."
 
 # What a tool call the user's steering skipped says to the model.
 _NOT_RUN = {
@@ -99,6 +108,8 @@ _NOT_RUN = {
     ),
 }
 RELEASE_ALL = "release_all"
+# Internal: ends whatever step the helper is doing for a run the user stopped.
+INTERRUPT = "interrupt"
 
 # The computer server's step result names the app in front (`as_content`).
 _FRONT_APP = re.compile(r"Front app: (.+)\.$")
@@ -121,6 +132,7 @@ class AgentLoop:
         writes: WriteLog,
         max_rounds: int,
         control_rounds: int | None = None,
+        trace: Trace = NO_TRACE,
     ) -> None:
         """`control_rounds` is the budget once a run starts a task on the Mac,
         one round per step; without it a task gets `max_rounds` like a question."""
@@ -130,6 +142,7 @@ class AgentLoop:
         self._writes = writes
         self._max_rounds = max_rounds
         self._control_rounds = max(max_rounds, control_rounds or max_rounds)
+        self._trace = trace
 
     @property
     def provider(self) -> BaseLLMProvider:
@@ -155,6 +168,7 @@ class AgentLoop:
         can_control: bool = False,
         steering: Steering | None = None,
         task_id: str | None = None,
+        look_first: bool = False,
     ) -> AgentRun:
         """Answer one question, the first in `conversation` or a follow-up.
 
@@ -164,28 +178,48 @@ class AgentLoop:
         and `can_control` whether it can do steps on the user's Mac.
         `steering` carries what the user says while it works (stop, pause,
         corrections); `task_id` names the task for the model's progress notes.
+        `look_first` takes a screenshot of the Mac before the model's first
+        turn, for a task on the screen: it saves the model a round spent
+        asking for one.
         """
         image = None
         if screen is not None and screen.image_base64:
             image = ImageInput(screen.image_media_type, screen.image_base64)
         if screen is not None:
             conversation.state.read_untrusted = True
+            # That it came, never what it showed.
+            self._trace.step(
+                request_id, "screen", "your window", detail={"picture": image is not None}
+            )
         session = conversation.session
-        session.add_user_text(
-            build_user_turn(
-                question,
-                now,
-                screen,
-                can_fill=can_fill,
-                can_control=can_control,
-                task_id=task_id,
-            ),
-            image,
-        )
-        conversation.questions += 1
         run = AgentRun()
         state = conversation.state
         steer = steering or Steering()
+        earlier, conversation.notes = conversation.notes, []
+        asked = build_user_turn(
+            question,
+            now,
+            screen,
+            can_fill=can_fill,
+            can_control=can_control,
+            task_id=task_id,
+            earlier=earlier,
+        )
+        if look_first and can_control and image is None:
+            seen = await self._execute(
+                ToolCall("look-first", f"{COMPUTER}{SEPARATOR}screenshot", {}),
+                state,
+                run,
+                can_fill=False,
+                can_control=True,
+                now=now,
+                request_id=request_id,
+            )
+            if not seen.is_error and seen.image is not None:
+                image = seen.image
+                asked += f"\n\n{SCREEN_NOW}\n{seen.content}"
+        session.add_user_text(asked, image)
+        conversation.questions += 1
 
         rounds = 0
         while rounds < (self._control_rounds if run.controlled else self._max_rounds):
@@ -194,18 +228,36 @@ class AgentLoop:
                 with run.timings.measure(PAUSED):
                     await steer.hold_while_paused()
             if steer.stopped:
-                return await self._stop(run, state, now, request_id)
+                return await self._stop(run, state, now, request_id, can_control=can_control)
             if corrections := steer.take_corrections():
                 session.add_user_text(build_correction_turn(corrections, now))
+            started = time.monotonic()
             with run.timings.measure(MODEL):
                 turn = await steer.race(session.complete())
+            elapsed = (time.monotonic() - started) * 1000
             if turn == "stopped":
-                return await self._stop(run, state, now, request_id)
+                self._trace_model(request_id, rounds, elapsed, status="stopped")
+                return await self._stop(run, state, now, request_id, can_control=can_control)
             if turn == "corrected":
                 # Nothing was added to the transcript: the corrected turn goes next.
+                self._trace_model(request_id, rounds, elapsed, status="redone")
                 rounds -= 1
                 continue
             run.usage += turn.usage
+            self._trace_model(
+                request_id,
+                rounds,
+                elapsed,
+                status=turn.stop.value,
+                detail={
+                    "text": turn.text,
+                    "tool_calls": [call.name for call in turn.tool_calls],
+                    "input_tokens": turn.usage.input_tokens,
+                    "output_tokens": turn.usage.output_tokens,
+                    "cache_read_tokens": turn.usage.cache_read_tokens,
+                    "cache_write_tokens": turn.usage.cache_write_tokens,
+                },
+            )
 
             if turn.stop is StopReason.TOOL_USE and turn.tool_calls:
                 outcomes = await self._run_calls(
@@ -224,6 +276,8 @@ class AgentLoop:
 
             if steer.corrected and not steer.stopped:
                 # The user spoke while the model finished: answer what they said.
+                # The round they cut short isn't counted.
+                rounds -= 1
                 continue
             if turn.stop is StopReason.REFUSAL:
                 return self._finish(run, Outcome.REFUSED, turn.text, question)
@@ -280,7 +334,13 @@ class AgentLoop:
             if skipped is not None:
                 outcomes.append(ToolOutcome(call.id, _NOT_RUN[skipped], is_error=True))
                 continue
-            outcomes.append(await execute(call))
+            # A stop doesn't wait for a long step (a wait, a batch) to end.
+            done = await steer.unless_stopped(execute(call))
+            if done == "stopped":
+                skipped = "stopped"
+                outcomes.append(ToolOutcome(call.id, _CUT_SHORT, is_error=True))
+                continue
+            outcomes.append(done)
         if skipped is not None and run.controlled:
             await self._release(run, state, now, request_id)
         return outcomes
@@ -312,15 +372,101 @@ class AgentLoop:
         )
 
     async def _stop(
-        self, run: AgentRun, state: RunState, now: datetime, request_id: str
+        self,
+        run: AgentRun,
+        state: RunState,
+        now: datetime,
+        request_id: str,
+        *,
+        can_control: bool,
     ) -> AgentRun:
-        if run.controlled:
+        # The helper ends a wait, a batch or a countdown it is still doing, and
+        # lets go of anything held; without it, held inputs are let go here.
+        interrupted = can_control and await self._interrupt()
+        if run.controlled and not interrupted:
             await self._release(run, state, now, request_id)
         run.must_speak = False
         prefix = QUIET_MARK if run.controlled else ""
         return self._finish(run, Outcome.STOPPED, prefix + "Stopped.", "")
 
+    def _trace_model(
+        self,
+        request_id: str,
+        round_: int,
+        elapsed: float,
+        *,
+        status: str,
+        detail: dict[str, object] | None = None,
+    ) -> None:
+        self._trace.step(
+            request_id,
+            "model",
+            f"{self._provider.name} {self._provider.model}".strip(),
+            status=status,
+            duration_ms=elapsed,
+            detail={"round": round_, **(detail or {})},
+        )
+
+    async def _interrupt(self) -> bool:
+        name = f"{COMPUTER}{SEPARATOR}{INTERRUPT}"
+        if self._hub.lookup(name) is None:
+            return False
+        try:
+            await self._hub.call_internal_json(name, {})
+        except ToolError:
+            # The helper had already stopped (Esc) or finished the question.
+            return False
+        return True
+
     async def _execute(
+        self,
+        call: ToolCall,
+        state: RunState,
+        run: AgentRun,
+        *,
+        can_fill: bool,
+        can_control: bool,
+        now: datetime,
+        request_id: str,
+    ) -> ToolOutcome:
+        """One tool call, through every check, and its step on the trace."""
+        started = time.monotonic()
+        proposed = len(run.proposals)
+        outcome = await self._run_tool(
+            call,
+            state,
+            run,
+            can_fill=can_fill,
+            can_control=can_control,
+            now=now,
+            request_id=request_id,
+        )
+        tool = self._hub.get(call.name)
+        detail: dict[str, object] = {
+            "level": tool.permission.value if tool is not None else "unknown",
+            # What would be typed into the user's field is kept as a length only.
+            "arguments": {"characters": len(str(call.arguments.get("text", "")))}
+            if tool is not None and tool.permission is PermissionLevel.LOCAL_INPUT
+            else call.arguments,
+            "result": outcome.content,
+        }
+        if outcome.image is not None:
+            detail["picture"] = "a screenshot (never kept)"
+        status = "error" if outcome.is_error else "ok"
+        if len(run.proposals) > proposed:
+            status = "proposed"
+            detail["action"] = run.proposals[-1].id
+        self._trace.step(
+            request_id,
+            "tool",
+            call.name,
+            status=status,
+            duration_ms=(time.monotonic() - started) * 1000,
+            detail=detail,
+        )
+        return outcome
+
+    async def _run_tool(
         self,
         call: ToolCall,
         state: RunState,

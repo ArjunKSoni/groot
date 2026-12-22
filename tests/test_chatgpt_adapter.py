@@ -325,3 +325,23 @@ async def test_signed_out_lists_no_models_and_names_the_login_command(tmp_path: 
     with pytest.raises(LLMError, match="groot chatgpt-login"):
         await llm.plan_models()
     assert sent == []
+
+
+async def test_conversations_with_the_same_prompt_share_a_cache_key(tmp_path: Path) -> None:
+    # Arrange
+    sent: list[httpx2.Request] = []
+    replies = [finished([openai_message("One.")]), finished([openai_message("Two.")])]
+    chatgpt = provider(tmp_path, replies, sent)
+    first = chatgpt.open_session(system="be brief", tools=TOOLS)
+    second = chatgpt.open_session(system="be brief", tools=TOOLS)
+    first.add_user_text("tomorrow?")
+    second.add_user_text("Friday?")
+
+    # Act
+    await first.complete()
+    await second.complete()
+
+    # Assert
+    one, two = (body(request) for request in sent)
+    assert one["prompt_cache_key"].startswith("groot-")
+    assert one["prompt_cache_key"] == two["prompt_cache_key"]

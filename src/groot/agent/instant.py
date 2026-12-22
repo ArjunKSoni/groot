@@ -29,7 +29,9 @@ the final full stop a dictated sentence ends with.
 """
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from urllib.parse import quote_plus
 
 REPEAT_SECONDS = 15.0
@@ -55,6 +57,13 @@ class Instant:
     # When the first step fails having done nothing (no app by that name),
     # the question goes to the model instead of failing.
     fallback: bool = False
+
+    def describe(self) -> str:
+        """The steps, for the model: "open_url url=https://www.youtube.com"."""
+        return "; ".join(
+            " ".join([step.tool, *(f"{k}={v}" for k, v in step.arguments.items())])
+            for step in self.steps
+        )
 
 
 _POLITE_START = re.compile(
@@ -259,12 +268,50 @@ def _open(name: str) -> Instant | None:
         return _url(f"https://{name}", f"Opened {name}.")
     if not _APP_NAME.match(name) or name.split()[0] in _NOT_A_NAME or len(name.split()) > 4:
         return None
-    return Instant((Step("open_app", {"name": name}),), f"Opened {_named(name)}.", fallback=True)
+    app = installed_app(name)
+    if app is None:
+        # Not an app here by that name: "go to top", "start over". The model decides.
+        return None
+    return Instant((Step("open_app", {"name": app}),), f"Opened {app}.", fallback=True)
 
 
 def _named(name: str) -> str:
-    """ "chrome" -> "Chrome" for the reply; the step keeps what was said."""
+    """ "youtube" -> "Youtube" for the reply."""
     return name[:1].upper() + name[1:]
+
+
+# Where apps live on a Mac. Read on each command: a few folder listings.
+APP_FOLDERS: Sequence[Path] = (
+    Path("/Applications"),
+    Path("/Applications/Utilities"),
+    Path("/System/Applications"),
+    Path("/System/Applications/Utilities"),
+    Path("/System/Library/CoreServices"),
+    Path.home() / "Applications",
+)
+
+
+def installed_app(said: str) -> str | None:
+    """The app on this Mac a spoken name means, by whole words: "chrome" is
+    Google Chrome and "code" Visual Studio Code, but "top" is not Grammarly
+    Desktop. None when no app matches, or several do equally."""
+    wanted = said.lower().strip()
+    squeezed = wanted.replace(" ", "")
+    exact: list[str] = []
+    partial: list[str] = []
+    for folder in APP_FOLDERS:
+        try:
+            names = [p.stem for p in folder.iterdir() if p.suffix == ".app"]
+        except OSError:
+            continue
+        for app in names:
+            lower = app.lower()
+            if lower == wanted or lower.replace(" ", "") == squeezed:
+                exact.append(app)
+            elif lower.endswith(f" {wanted}") or lower.startswith(f"{wanted} "):
+                partial.append(app)
+    found = exact or partial
+    return found[0] if len(set(found)) == 1 else None
 
 
 def repeat(text: str, last: Instant | None, *, since: float) -> Instant | None:

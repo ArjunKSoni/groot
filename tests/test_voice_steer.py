@@ -6,6 +6,7 @@ from typing import Any, cast
 import pytest
 
 from groot.domain.intent import Intent
+from groot.voice import steer
 from groot.voice.base import Microphone, Transcriber
 from groot.voice.endpoint import Endpointer
 from groot.voice.steer import SteerListener
@@ -182,3 +183,45 @@ def test_talk_around_the_user_does_not_switch_the_task() -> None:
     # Assert
     assert switched == []
     assert steered == []
+
+
+def continuing(switched: list[str], asked: str) -> SteerListener:
+    return SteerListener(
+        microphone=cast(Microphone, None),
+        transcriber=cast(Transcriber, None),
+        speech=threading.Lock(),
+        yield_mic=threading.Event(),
+        pause=1.2,
+        wake=[["groot"]],
+        steer=lambda text, intent: None,
+        emit=lambda event: None,
+        switch=switched.append,
+        asked=asked,
+    )
+
+
+def test_the_rest_of_a_paused_sentence_is_asked_with_its_start() -> None:
+    # Arrange
+    switched: list[str] = []
+    hearing = continuing(switched, "Open the Jira board.")
+
+    # Act
+    hearing.heard("and assign this ticket to me")
+
+    # Assert
+    assert switched == ["Open the Jira board and assign this ticket to me"]
+
+
+def test_a_late_continuation_is_not_joined_to_the_question(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Arrange
+    switched: list[str] = []
+    hearing = continuing(switched, "open the Jira board")
+    monkeypatch.setattr(steer, "CONTINUE_SECONDS", -1.0)
+
+    # Act
+    hearing.heard("and assign this ticket to me")
+
+    # Assert
+    assert switched == []

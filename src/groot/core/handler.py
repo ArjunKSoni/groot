@@ -33,7 +33,7 @@ from groot.core.events import (
 )
 from groot.core.jobs.base import Job, JobResult
 from groot.core.tasks import TaskBoard
-from groot.domain.intent import Intent, classify, steers, without_queue_words
+from groot.domain.intent import Intent, classify, looks_at_screen, without_queue_words
 from groot.domain.text import truncate
 from groot.domain.timing import VOICE, Timings
 from groot.errors import ConfigError, GrootError
@@ -45,6 +45,7 @@ from groot.storage.request_log import (
     RequestLog,
     RequestRecord,
 )
+from groot.storage.trace import CURRENT, NO_TRACE, Trace
 
 # What steering answers at once, shown and never read aloud: the screen and
 # the task's own reply say the rest.
@@ -63,14 +64,25 @@ log = logging.getLogger(__name__)
 
 
 @dataclass
+class _Queued:
+    """A request said while a run worked, to do once it is done. Queued at
+    once; its task on the board is filled in when it has one."""
+
+    request: str
+    task_id: str | None = None
+
+
+@dataclass
 class _Active:
     """A run in progress, for what the user says while it works."""
 
     steering: Steering
     task_id: str | None
     can_control: bool
+    # The request that started it: steers and queued requests are linked to it.
+    request_id: str
     # Said while it ran, to do once it is done: (task id, request).
-    queued: list[tuple[str | None, str]] = field(default_factory=list)
+    queued: list[_Queued] = field(default_factory=list)
 
 
 @dataclass
@@ -84,6 +96,8 @@ class _Trace:
     followup: bool = False
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
     started: float = field(default_factory=time.monotonic)
+    # The run a steer was said to, for the trace.
+    parent: str | None = None
     # What the client measured before asking (voice: the pause, transcribing).
     timings: Timings = field(default_factory=Timings)
 
@@ -96,12 +110,14 @@ class EventHandler:
         request_log: RequestLog,
         jobs: Mapping[JobName, Job],
         board: TaskBoard | None = None,
+        trace: Trace = NO_TRACE,
     ) -> None:
         self._settings = settings
         self._board = board
         self._agent = agent
         self._log = request_log
         self._jobs = jobs
+        self._trace = trace
         self._conversations = Conversations(timedelta(minutes=settings.conversation_minutes))
         self._latest_question: str | None = None
         # The last instant command that worked, and when, for "again".
@@ -116,28 +132,76 @@ class EventHandler:
     async def handle(self, event: Event) -> EventResult:
         match event:
             case UserMessage():
-                return await self._on_user_message(event)
+                return await self._traced(event)
             case TimerEvent():
                 return await self._on_timer(event)
 
-    def forget_conversation(self) -> None:
-        """Make the next question start fresh."""
-        self._latest_question = None
-        self._conversations.forget()
-
-    async def _on_user_message(self, event: UserMessage) -> EventResult:
+    async def _traced(self, event: UserMessage) -> EventResult:
+        """A user message on the trace: what was said, everything done for it
+        (recorded where it happens, under this request's id) and the reply."""
         trace = _Trace(
             event.client,
             event.type,
             datetime.now(self._settings.tz),
             screen=event.screen is not None,
         )
+        self._trace.begin(
+            trace.id,
+            client=event.client,
+            kind="steer" if event.steer else "question",
+            text=event.text,
+            details={
+                "screen": event.screen is not None,
+                "can_fill": event.can_fill,
+                "can_control": event.can_control,
+                "in_session": event.in_session,
+                "new_conversation": event.new_conversation,
+                "voice_ms": dict(event.timings),
+            },
+        )
+        token = CURRENT.set(trace.id)
+        try:
+            result = await self._on_user_message(event, trace)
+        except Exception as exc:
+            self._trace.end(
+                trace.id,
+                outcome="error",
+                latency_ms=(time.monotonic() - trace.started) * 1000,
+                error=f"{type(exc).__name__}: {exc}",
+                parent=trace.parent,
+            )
+            raise
+        finally:
+            CURRENT.reset(token)
+        for action in result.client_actions:
+            # What is typed into the user's field is kept as a length only.
+            self._trace.step(
+                trace.id, "fill", "typed into your field", detail={"characters": len(action.text)}
+            )
+        self._trace.end(
+            trace.id,
+            outcome=result.outcome,
+            latency_ms=(time.monotonic() - trace.started) * 1000,
+            answer=result.answer,
+            parent=trace.parent,
+        )
+        return result
+
+    def forget_conversation(self) -> None:
+        """Make the next question start fresh."""
+        self._latest_question = None
+        self._conversations.forget()
+
+    async def _on_user_message(self, event: UserMessage, trace: _Trace) -> EventResult:
         for stage, ms in event.timings.items():
             trace.timings.add(VOICE + stage, ms)
         fresh, question = fresh_start(event.text)
         intent = classify(question)
-        if self._active and (event.steer or steers(intent)):
-            return self._steer(trace, self._active[-1], question, intent)
+        if self._active and event.steer:
+            # To the task on the Mac (the one the voice listener hears over),
+            # never a typed question that happens to be running too.
+            target = next((a for a in reversed(self._active) if a.can_control), self._active[-1])
+            return self._steer(trace, target, question, intent)
         if event.steer:
             # Said to a task that has already finished: the helper no longer
             # takes its steps, so it starts nothing; the user can ask again.
@@ -162,6 +226,13 @@ class EventHandler:
     def _steer(self, trace: _Trace, active: _Active, said: str, intent: Intent) -> EventResult:
         """What the user said to the run in progress: done at once, answered briefly."""
         steering = active.steering
+        trace.parent = active.request_id
+        self._trace.step(
+            active.request_id,
+            "steer",
+            intent.value,
+            detail={"said": said, "request": trace.id},
+        )
         match intent:
             case Intent.FILLER:
                 return EventResult(request_id=trace.id, answer="", outcome="ignored", speak=False)
@@ -178,9 +249,16 @@ class EventHandler:
                 steering.resume()
                 self._background(self._set_task(active.task_id, "active"))
             case Intent.QUEUE:
+                if steering.stopped:
+                    return EventResult(
+                        request_id=trace.id, answer="", outcome="ignored", speak=False
+                    )
                 request = without_queue_words(said)
                 answer = f"Next: {truncate(request, TITLE_LIMIT)}"
-                self._background(self._queue(active, request))
+                entry = _Queued(request)
+                # Queued now, so a run finishing meanwhile still sees it.
+                active.queued.append(entry)
+                self._background(self._track_queued(entry))
                 return EventResult(
                     request_id=trace.id, answer=answer, outcome="queued", speak=False
                 )
@@ -192,9 +270,8 @@ class EventHandler:
             request_id=trace.id, answer=_STEERED[intent], outcome="steered", speak=False
         )
 
-    async def _queue(self, active: _Active, request: str) -> None:
-        task_id = await self._open_task(request, queued=True)
-        active.queued.append((task_id, request))
+    async def _track_queued(self, entry: _Queued) -> None:
+        entry.task_id = await self._open_task(entry.request, queued=True)
 
     async def _run_task(
         self, trace: _Trace, event: UserMessage, question: str, task_id: str | None
@@ -209,28 +286,43 @@ class EventHandler:
                 load_profile(self._settings.profile_path),
                 effort=self._settings.session_effort if event.in_session else None,
             )
-        active = _Active(Steering(), task_id, event.can_control)
+        conversation.notes.extend(
+            self._conversations.take_notes(trace.now, in_session=event.in_session)
+        )
+        self._trace.step(trace.id, "conversation", "follow-up" if trace.followup else "new")
+        active = _Active(Steering(), task_id, event.can_control, trace.id)
         self._active.append(active)
         await self._set_task(task_id, "active")
         total = AgentRun()
+        asked = question
         try:
             run = await self._ask(trace, event, question, conversation, active)
             total = _combined(total, run)
-            while run.outcome is Outcome.OK and active.queued:
-                task_id, request = active.queued.pop(0)
+            while run.outcome is Outcome.OK and active.queued and not active.steering.stopped:
+                entry = active.queued.pop(0)
+                task_id, asked = entry.task_id, entry.request
+                self._trace.step(trace.id, "queued", "next request", detail={"text": asked})
                 active.steering = Steering()
                 active.task_id = task_id
                 await self._set_task(task_id, "active")
-                run = await self._ask(trace, event, request, conversation, active)
+                run = await self._ask(trace, event, asked, conversation, active, queued=True)
                 total = _combined(total, run)
         finally:
             self._active.remove(active)
-            for queued_id, _ in active.queued:
-                await self._set_task(queued_id, "stopped")
+            for entry in active.queued:
+                await self._set_task(entry.task_id, "stopped")
         timings = self._record(trace, total, total.outcome)
+        if total.outcome is Outcome.STOPPED:
+            # Kept, so the next request knows what came before: its transcript
+            # is whole (a stopped model call adds nothing, a stopped step is
+            # answered "Not run"), but the model must not take the task up again.
+            conversation.notes.append(
+                f"The user stopped you while you were doing “{truncate(asked, TITLE_LIMIT)}”. "
+                "It may be half done. Don't go on with it unless they ask."
+            )
         # A reset or newer question can arrive while the provider is answering.
         # A late reply must never replace the user's current conversation.
-        if total.outcome is Outcome.OK and self._latest_question == trace.id:
+        if total.outcome in (Outcome.OK, Outcome.STOPPED) and self._latest_question == trace.id:
             self._conversations.keep(
                 conversation, datetime.now(self._settings.tz), in_session=event.in_session
             )
@@ -251,7 +343,11 @@ class EventHandler:
         question: str,
         conversation: Conversation,
         active: _Active,
+        *,
+        queued: bool = False,
     ) -> AgentRun:
+        """One request in the run. A queued one was said later: the screen
+        captured and the field focused for the first one are not its own."""
         run = AgentRun()
         try:
             run = await self._agent.run(
@@ -259,11 +355,12 @@ class EventHandler:
                 conversation,
                 now=trace.now,
                 request_id=trace.id,
-                screen=event.screen,
-                can_fill=event.can_fill,
+                screen=None if queued else event.screen,
+                can_fill=event.can_fill and not queued,
                 can_control=event.can_control,
                 steering=active.steering,
                 task_id=active.task_id,
+                look_first=event.can_control and looks_at_screen(question),
             )
         except GrootError:
             # The transcript may be half-written: the conversation is dropped.
@@ -315,6 +412,11 @@ class EventHandler:
         worked = not run.must_speak
         self._last_instant = command if worked else None
         self._last_instant_at = time.monotonic()
+        self._conversations.note(
+            f"The user said “{question}”; Groot did it without you "
+            f"({command.describe()}): {run.answer}",
+            trace.now,
+        )
         timings = self._record(trace, run, "ok" if worked else "error", provider=INSTANT_PROVIDER)
         return EventResult(
             request_id=trace.id,
@@ -332,16 +434,37 @@ class EventHandler:
         result = JobResult(summary="")
         try:
             result = await job.run(trace.now)
-        except GrootError:
+        except GrootError as exc:
             self._record(
                 trace, AgentRun(usage=result.usage, tools_called=result.tools_called), "error"
             )
+            self._trace_job(trace, event.job, "error", error=str(exc))
             raise
         if not result.quiet:
             self._record(
                 trace, AgentRun(usage=result.usage, tools_called=result.tools_called), "ok"
             )
+            self._trace_job(trace, event.job, "ok", answer=result.summary)
         return EventResult(request_id=trace.id, answer=result.summary, outcome="ok")
+
+    def _trace_job(
+        self,
+        trace: _Trace,
+        job: str,
+        outcome: str,
+        *,
+        answer: str = "",
+        error: str | None = None,
+    ) -> None:
+        """A timer job that did something (quiet checks are left out)."""
+        self._trace.begin(trace.id, client=TIMER_CLIENT, kind="job", text=job)
+        self._trace.end(
+            trace.id,
+            outcome=outcome,
+            latency_ms=(time.monotonic() - trace.started) * 1000,
+            answer=answer,
+            error=error,
+        )
 
     def _record(
         self, trace: _Trace, run: AgentRun, outcome: str, *, provider: str | None = None

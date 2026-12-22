@@ -194,6 +194,7 @@ def cmd_client_settings(settings: Settings, _: argparse.Namespace) -> None:
                 "ocp_health_url": _ocp_health_url(settings),
                 "log_dir": str(settings.data_dir / "logs"),
                 "tmp_dir": str(settings.data_dir / "tmp"),
+                "trace_path": str(settings.trace_db_path),
                 "helper_link_path": str(settings.helper_link_path),
             }
         )
@@ -240,6 +241,35 @@ def cmd_history(settings: Settings, args: argparse.Namespace) -> None:
         what = entry["what"] + (" (you confirmed)" if entry["confirmed"] else "")
         detail = f": {entry['detail']}" if entry["detail"] else ""
         print(f"{at:%a %d %b %H:%M}  {what}{detail}")
+
+
+def cmd_timeline(settings: Settings, args: argparse.Namespace) -> None:
+    """The conversation trace in plain words, read straight from trace.db."""
+    from groot.core.timeline import Window, timeline
+
+    window = Window(hours=args.hours, limit=args.limit, search=args.search or None)
+    entries = timeline(settings.trace_db_path, settings.tz, window, datetime.now(settings.tz))
+    if args.json:
+        print(json.dumps(entries))
+        return
+    if not entries:
+        state = "" if settings.trace_enabled else " (GROOT_TRACE_ENABLED is off)"
+        print(f"Nothing in the conversation timeline for the last {args.hours:g} hours{state}.")
+    for entry in entries:
+        at = datetime.fromisoformat(entry["at"])
+        mark = "!" if entry["failed"] else "~" if entry["slow"] else " "
+        print(f"{mark} {at:%a %H:%M:%S}  {entry['summary']}  [{entry['id'][:8]}]")
+        if entry["text"]:
+            print(f"      you: {entry['text']}")
+        if entry["answer"]:
+            print(f"    groot: {entry['answer']}")
+        for problem in entry["problems"]:
+            print(f"      ! {problem}")
+        if args.steps:
+            for step in entry["steps"]:
+                took = f" ({step['duration_ms']} ms)" if step["duration_ms"] is not None else ""
+                flag = "!" if step["failed"] else "~" if step["slow"] else "·"
+                print(f"      {flag} +{step['offset_ms'] / 1000:.2f}s {step['title']}{took}")
 
 
 def cmd_new_conversation(settings: Settings, args: argparse.Namespace) -> None:
@@ -769,6 +799,14 @@ def _parser() -> argparse.ArgumentParser:
     history = sub.add_parser("history", help="what Groot changed: reminders, to-dos, memory, holds")
     history.add_argument("--days", type=int, default=7, help="how far back (up to retention)")
     history.add_argument("--json", action="store_true", help="machine-readable, for the helper")
+    timeline = sub.add_parser(
+        "timeline", help="questions, replies and every step, redacted (the Logs window)"
+    )
+    timeline.add_argument("--hours", type=float, default=24, help="how far back")
+    timeline.add_argument("--limit", type=int, default=200, help="at most this many requests")
+    timeline.add_argument("--search", default="", help="only requests mentioning this")
+    timeline.add_argument("--steps", action="store_true", help="also list each step")
+    timeline.add_argument("--json", action="store_true", help="machine-readable, for the helper")
     actions = sub.add_parser("actions", help="list writes waiting for your confirmation")
     actions.add_argument("--json", action="store_true", help="machine-readable, for the helper")
     sub.add_parser("client-settings", help="settings the macOS helper reads, as JSON")
@@ -873,6 +911,7 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "ask": cmd_ask,
     "new-conversation": cmd_new_conversation,
     "history": cmd_history,
+    "timeline": cmd_timeline,
     "client-settings": cmd_client_settings,
     "actions": cmd_actions,
     "confirm": cmd_confirm,

@@ -6,7 +6,9 @@ a correction ("no, the other one"), something for afterwards ("then open my
 calendar") or anything said after the wake phrase goes to the task at once, as
 a steer. In an armed conversation a new command ("open Slack") replaces the
 task: it is stopped at once and the new one starts, so Groot follows you as
-you change your mind. Everything else (filler, someone else talking, a
+you change your mind. The rest of a sentence the user paused in ("... and
+assign it to me", said within a few seconds) is put back together with the
+question and asked whole the same way. Everything else (filler, someone else talking, a
 video) is background and is dropped on the device.
 
 The microphone is shared: when the helper needs it to hear the answer to a
@@ -15,16 +17,21 @@ that is over, so a reply to the card can never be taken for a steer.
 """
 
 import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
-from groot.domain.intent import Intent, addressed, classify, pause_scale, steers
+from groot.domain.intent import Intent, addressed, classify, continues, pause_scale, steers
 from groot.voice.audio import FRAME_SECONDS, FrameSource, loudness
 from groot.voice.base import Microphone, Transcriber, TranscriptStream
 from groot.voice.endpoint import Endpointer
 from groot.voice.phrases import after_wake, contains
 
 READ_TIMEOUT = 0.2
+
+
+# How long after a question the rest of its sentence may still arrive.
+CONTINUE_SECONDS = 4.0
 
 
 class SteerListener:
@@ -40,6 +47,7 @@ class SteerListener:
         steer: Callable[[str, Intent], None],
         emit: Callable[[dict[str, Any]], None],
         switch: Callable[[str], None] | None = None,
+        asked: str = "",
     ) -> None:
         self._microphone = microphone
         self._transcriber = transcriber
@@ -50,6 +58,10 @@ class SteerListener:
         self._steer = steer
         self._emit = emit
         self._switch = switch
+        # The question the task answers, and when it was asked: the rest of
+        # its sentence may still come.
+        self._asked = asked
+        self._asked_at = time.monotonic()
         self._source: FrameSource | None = None
         self._stream: TranscriptStream | None = None
         self._endpointer = Endpointer(pause)
@@ -93,6 +105,19 @@ class SteerListener:
         text = after_wake(said, self._wake) if woken else said
         intent = classify(text)
         if not text.strip():
+            return
+        if (
+            self._switch is not None
+            and self._asked
+            and intent is Intent.REQUEST
+            and continues(text)
+            and time.monotonic() - self._asked_at <= CONTINUE_SECONDS
+        ):
+            # The user paused mid-sentence: ask the whole sentence instead.
+            whole = f"{self._asked.rstrip(' .')} {text}"
+            self.last = intent
+            self._emit({"event": "steer", "text": whole, "intent": "continue"})
+            self._switch(whole)
             return
         if self._switch is not None and intent is Intent.REQUEST and (woken or addressed(text)):
             # A new command: drop the task in hand and do this instead.
