@@ -83,11 +83,18 @@ struct Patience: Equatable {
     let quiet: Duration
     /// Never wait longer than this, even while the screen keeps moving.
     let limit: Duration
+    /// Once the step has visibly done something, wait at most this much more
+    /// for stillness: a playing video or a spinner never holds still, and
+    /// the next screenshot shows what the step did all the same.
+    let afterChange: Duration
 
     /// A click, a key, typing, a scroll or a drag.
-    static let input = Patience(react: .milliseconds(800), quiet: .milliseconds(200), limit: .milliseconds(1500))
+    static let input = Patience(
+        react: .milliseconds(800), quiet: .milliseconds(200), limit: .milliseconds(1500),
+        afterChange: .milliseconds(500))
     /// Opening an app or a site, which can take a while to draw.
-    static let opening = Patience(react: .seconds(3), quiet: .milliseconds(500), limit: .seconds(4))
+    static let opening = Patience(
+        react: .seconds(3), quiet: .milliseconds(500), limit: .seconds(4), afterChange: .milliseconds(1500))
 }
 
 /// Watches the screen from just before a step until it has answered.
@@ -126,9 +133,11 @@ struct ScreenWatch {
         let start = clock.now
         var last: [UInt8]?
         var changedAt: ContinuousClock.Instant?
+        var firstChange: ContinuousClock.Instant?
         while clock.now - start < patience.limit {
             try await Task.sleep(for: .milliseconds(40))
             try check()
+            if let firstChange, clock.now - firstChange >= patience.afterChange { return true }
             guard let id = display() ?? before.keys.first, let now = try? await thumbnail(id) else { break }
             if let movedAt = changedAt {
                 if let last, Self.differs(last, now) {
@@ -138,6 +147,7 @@ struct ScreenWatch {
                 }
             } else if before[id].map({ Self.differs($0, now) }) ?? true {
                 changedAt = clock.now
+                firstChange = clock.now
             } else if clock.now - start >= patience.react {
                 return false
             }

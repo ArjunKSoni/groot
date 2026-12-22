@@ -11,7 +11,7 @@ retention period. Migrations are append-only, as in storage/database.py.
 import secrets
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 
@@ -47,6 +47,9 @@ class Status(StrEnum):
 
 
 OPEN = (Status.QUEUED, Status.ACTIVE, Status.PAUSED)
+# An open task untouched this long has no run behind it any more (a pause
+# itself ends after 10 minutes).
+STALE_AFTER = timedelta(minutes=30)
 
 
 class NoteKind(StrEnum):
@@ -138,13 +141,16 @@ class TaskStore:
         )
         return [_note(r) for r in rows]
 
-    def close_open(self, now: datetime) -> int:
-        """Tasks left open by a service that stopped: they can't still be running."""
+    def close_open(self, now: datetime, *, idle: timedelta = STALE_AFTER) -> int:
+        """Tasks left open by a service that stopped: untouched for `idle`,
+        they can't still be running. Newer ones may belong to the service that
+        is running while a CLI command starts its own copy of this server."""
         marks = ",".join("?" * len(OPEN))
         with self._conn:
             cursor = self._conn.execute(
-                f"UPDATE tasks SET status = ?, updated_at = ? WHERE status IN ({marks})",
-                (Status.STOPPED.value, _utc(now), *OPEN),
+                f"UPDATE tasks SET status = ?, updated_at = ? "
+                f"WHERE status IN ({marks}) AND updated_at < ?",
+                (Status.STOPPED.value, _utc(now), *OPEN, _utc(now - idle)),
             )
         return cursor.rowcount
 

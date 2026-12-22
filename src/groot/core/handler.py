@@ -33,7 +33,7 @@ from groot.core.events import (
 )
 from groot.core.jobs.base import Job, JobResult
 from groot.core.tasks import TaskBoard
-from groot.domain.intent import Intent, classify, steers, without_queue_words
+from groot.domain.intent import Intent, classify, looks_at_screen, without_queue_words
 from groot.domain.text import truncate
 from groot.domain.timing import VOICE, Timings
 from groot.errors import ConfigError, GrootError
@@ -64,6 +64,15 @@ log = logging.getLogger(__name__)
 
 
 @dataclass
+class _Queued:
+    """A request said while a run worked, to do once it is done. Queued at
+    once; its task on the board is filled in when it has one."""
+
+    request: str
+    task_id: str | None = None
+
+
+@dataclass
 class _Active:
     """A run in progress, for what the user says while it works."""
 
@@ -73,7 +82,7 @@ class _Active:
     # The request that started it: steers and queued requests are linked to it.
     request_id: str
     # Said while it ran, to do once it is done: (task id, request).
-    queued: list[tuple[str | None, str]] = field(default_factory=list)
+    queued: list[_Queued] = field(default_factory=list)
 
 
 @dataclass
@@ -188,8 +197,11 @@ class EventHandler:
             trace.timings.add(VOICE + stage, ms)
         fresh, question = fresh_start(event.text)
         intent = classify(question)
-        if self._active and (event.steer or steers(intent)):
-            return self._steer(trace, self._active[-1], question, intent)
+        if self._active and event.steer:
+            # To the task on the Mac (the one the voice listener hears over),
+            # never a typed question that happens to be running too.
+            target = next((a for a in reversed(self._active) if a.can_control), self._active[-1])
+            return self._steer(trace, target, question, intent)
         if event.steer:
             # Said to a task that has already finished: the helper no longer
             # takes its steps, so it starts nothing; the user can ask again.
@@ -237,9 +249,16 @@ class EventHandler:
                 steering.resume()
                 self._background(self._set_task(active.task_id, "active"))
             case Intent.QUEUE:
+                if steering.stopped:
+                    return EventResult(
+                        request_id=trace.id, answer="", outcome="ignored", speak=False
+                    )
                 request = without_queue_words(said)
                 answer = f"Next: {truncate(request, TITLE_LIMIT)}"
-                self._background(self._queue(active, request))
+                entry = _Queued(request)
+                # Queued now, so a run finishing meanwhile still sees it.
+                active.queued.append(entry)
+                self._background(self._track_queued(entry))
                 return EventResult(
                     request_id=trace.id, answer=answer, outcome="queued", speak=False
                 )
@@ -251,9 +270,8 @@ class EventHandler:
             request_id=trace.id, answer=_STEERED[intent], outcome="steered", speak=False
         )
 
-    async def _queue(self, active: _Active, request: str) -> None:
-        task_id = await self._open_task(request, queued=True)
-        active.queued.append((task_id, request))
+    async def _track_queued(self, entry: _Queued) -> None:
+        entry.task_id = await self._open_task(entry.request, queued=True)
 
     async def _run_task(
         self, trace: _Trace, event: UserMessage, question: str, task_id: str | None
@@ -268,30 +286,43 @@ class EventHandler:
                 load_profile(self._settings.profile_path),
                 effort=self._settings.session_effort if event.in_session else None,
             )
+        conversation.notes.extend(
+            self._conversations.take_notes(trace.now, in_session=event.in_session)
+        )
         self._trace.step(trace.id, "conversation", "follow-up" if trace.followup else "new")
         active = _Active(Steering(), task_id, event.can_control, trace.id)
         self._active.append(active)
         await self._set_task(task_id, "active")
         total = AgentRun()
+        asked = question
         try:
             run = await self._ask(trace, event, question, conversation, active)
             total = _combined(total, run)
-            while run.outcome is Outcome.OK and active.queued:
-                task_id, request = active.queued.pop(0)
-                self._trace.step(trace.id, "queued", "next request", detail={"text": request})
+            while run.outcome is Outcome.OK and active.queued and not active.steering.stopped:
+                entry = active.queued.pop(0)
+                task_id, asked = entry.task_id, entry.request
+                self._trace.step(trace.id, "queued", "next request", detail={"text": asked})
                 active.steering = Steering()
                 active.task_id = task_id
                 await self._set_task(task_id, "active")
-                run = await self._ask(trace, event, request, conversation, active)
+                run = await self._ask(trace, event, asked, conversation, active, queued=True)
                 total = _combined(total, run)
         finally:
             self._active.remove(active)
-            for queued_id, _ in active.queued:
-                await self._set_task(queued_id, "stopped")
+            for entry in active.queued:
+                await self._set_task(entry.task_id, "stopped")
         timings = self._record(trace, total, total.outcome)
+        if total.outcome is Outcome.STOPPED:
+            # Kept, so the next request knows what came before: its transcript
+            # is whole (a stopped model call adds nothing, a stopped step is
+            # answered "Not run"), but the model must not take the task up again.
+            conversation.notes.append(
+                f"The user stopped you while you were doing “{truncate(asked, TITLE_LIMIT)}”. "
+                "It may be half done. Don't go on with it unless they ask."
+            )
         # A reset or newer question can arrive while the provider is answering.
         # A late reply must never replace the user's current conversation.
-        if total.outcome is Outcome.OK and self._latest_question == trace.id:
+        if total.outcome in (Outcome.OK, Outcome.STOPPED) and self._latest_question == trace.id:
             self._conversations.keep(
                 conversation, datetime.now(self._settings.tz), in_session=event.in_session
             )
@@ -312,7 +343,11 @@ class EventHandler:
         question: str,
         conversation: Conversation,
         active: _Active,
+        *,
+        queued: bool = False,
     ) -> AgentRun:
+        """One request in the run. A queued one was said later: the screen
+        captured and the field focused for the first one are not its own."""
         run = AgentRun()
         try:
             run = await self._agent.run(
@@ -320,11 +355,12 @@ class EventHandler:
                 conversation,
                 now=trace.now,
                 request_id=trace.id,
-                screen=event.screen,
-                can_fill=event.can_fill,
+                screen=None if queued else event.screen,
+                can_fill=event.can_fill and not queued,
                 can_control=event.can_control,
                 steering=active.steering,
                 task_id=active.task_id,
+                look_first=event.can_control and looks_at_screen(question),
             )
         except GrootError:
             # The transcript may be half-written: the conversation is dropped.
@@ -376,6 +412,11 @@ class EventHandler:
         worked = not run.must_speak
         self._last_instant = command if worked else None
         self._last_instant_at = time.monotonic()
+        self._conversations.note(
+            f"The user said “{question}”; Groot did it without you "
+            f"({command.describe()}): {run.answer}",
+            trace.now,
+        )
         timings = self._record(trace, run, "ok" if worked else "error", provider=INSTANT_PROVIDER)
         return EventResult(
             request_id=trace.id,

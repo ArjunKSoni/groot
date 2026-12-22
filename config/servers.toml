@@ -113,3 +113,4 @@ permission = "local_control"
 untrusted_content = true
 # Both wait for the user's word: the reply after one is always read aloud.
 approval_tools = ["confirm", "review"]
+internal_tools = ["interrupt"]

@@ -9,6 +9,7 @@ from groot.domain.intent import (
     Intent,
     addressed,
     classify,
+    looks_at_screen,
     pause_scale,
     steers,
     without_queue_words,
@@ -86,7 +87,7 @@ def test_queue_words_are_dropped_from_the_queued_request() -> None:
     ("partial", "scale"),
     [
         ("stop", FASTEST),
-        ("hold on", FASTEST),
+        ("hold on", COMPLETE),
         ("Scroll down.", COMPLETE),
         ("open the", UNFINISHED),
         ("search for cats and", UNFINISHED),
@@ -111,7 +112,9 @@ def test_the_end_of_turn_pause_follows_the_words(partial: str, scale: float) -> 
         ("open Slack", True),
         ("search YouTube for lofi beats", True),
         ("can you show me the weather", True),
-        ("what's on my calendar", True),
+        # A question over a running task may be anyone's: say "Groot, ..." to ask it.
+        ("what's on my calendar", False),
+        ("What do you want for dinner?", False),
         ("he said he would call later", False),
         ("the game was great last night", False),
         ("", False),
@@ -123,3 +126,23 @@ def test_a_new_command_is_told_from_talk_around_the_user(said: str, meant: bool)
 
     # Assert
     assert got is meant
+
+
+@pytest.mark.parametrize(
+    ("said", "looks"),
+    [
+        ("close the other tabs", True),
+        ("click play", True),
+        ("what does this error mean", True),
+        ("what's on my calendar tomorrow", False),
+        ("remember that this is my work laptop", False),
+        ("add milk to my to do list", False),
+        ("", False),
+    ],
+)
+def test_a_task_on_the_screen_is_told_from_one_that_needs_none(said: str, looks: bool) -> None:
+    # Act
+    got = looks_at_screen(said)
+
+    # Assert
+    assert got is looks

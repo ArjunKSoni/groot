@@ -88,6 +88,7 @@ async def test_a_question_reports_model_rounds_tools_and_the_voice_stages(
     assert stages == {
         "model": 2,
         "tool:computer__click": 1,
+        "tool:computer__screenshot": 1,
         "voice:pause": 1,
         "voice:transcribe": 1,
     }

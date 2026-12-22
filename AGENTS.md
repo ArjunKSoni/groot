@@ -128,8 +128,10 @@ patches. Never execute agent output or let the model select a shell command.
 - Nothing read from mail, calendar or the screen is ever written to `profile.md`
   or the to-do list: the memory and to-dos servers are `clean_run_only`.
 - The screen is read only by the helper: when the user presses the screen
-  hotkey (or ticks the box), or after each step of a task the user asked for on
-  their Mac. A run carrying it starts tainted; a step taints it. Screenshots
+  hotkey (or ticks the box), at the start of a task the user asked for on their
+  Mac that is about what is on the screen (`looks_at_screen`, never a request
+  for Groot's own records), or after each step of such a task. A run carrying
+  it starts tainted; a step taints it. Screenshots
   never show Groot's own windows or an off-limits app, and are never stored.
 - Mail-derived rows are deleted after `retention_days` (`core/jobs/purge.py`).
 

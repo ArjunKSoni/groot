@@ -32,7 +32,15 @@ final class Controller {
     /// Where confirmations show, and what steps aside while a step runs.
     private let panel: Panel
     /// How screenshot pixels map to screen points; set by the latest screenshot.
-    private var geometry: Geometry?
+    /// Kept across the questions of a conversation, so a follow-up can act on
+    /// the screenshot the model last saw: clicks still check the window there
+    /// hasn't moved or been covered since (`ControlWindow.locate`).
+    private var geometry: Geometry? {
+        didSet { geometryTaken = .now }
+    }
+    private var geometryTaken = ContinuousClock.now
+    /// Older than this, a screenshot is no base for a new question's click.
+    private static let geometryLifetime = Duration.seconds(120)
     /// The confirmation on screen, if any: Esc or a click or a spoken reply answers it.
     private var confirmation: Confirmation?
     weak var voice: VoiceLink?
@@ -45,6 +53,12 @@ final class Controller {
     /// once a step picks an app.
     private var chosenDisplay: CGDirectDisplayID?
     private(set) var didControl = false
+    /// An armed conversation is on: apps keep the settings Groot turned on to
+    /// see their pages (`Elements`) from one question to the next, so each
+    /// question doesn't start from a cold, half-built tree. Put back when it ends.
+    var inSession = false {
+        didSet { if !inSession && state != .active { Elements.restore() } }
+    }
     /// Keys, modifiers and a button a step left held, until a step or a stop lets go.
     private var held = HeldInputs()
     private let overlay = AnnotationOverlay()
@@ -60,13 +74,17 @@ final class Controller {
 
     init(panel: Panel) {
         self.panel = panel
+        // An app slow to answer (a huge web page) must not hold up the main
+        // thread for the system's default 6 s: Esc and the buddy run there too.
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
     }
 
     /// A question was sent: steps may run until it is answered or stopped.
     func begin() {
         state = .active
         didControl = false
-        geometry = nil
+        if ContinuousClock.now - geometryTaken > Self.geometryLifetime { geometry = nil }
+        confirmation?.resolve(false)
         targetApp = Self.controllable(NSWorkspace.shared.frontmostApplication)
         overlay.change { $0.endQuestion() }
     }
@@ -78,9 +96,10 @@ final class Controller {
         releaseHeld()
         pointer.hide()
         targetApp = nil
-        geometry = nil
+        // A card left from this question must not answer a later one.
+        confirmation?.resolve(false)
         overlay.change { $0.endQuestion() }
-        Elements.restore()
+        if !inSession { Elements.restore() }
     }
 
     /// Whether a confirmation is waiting for the user's answer.
@@ -117,6 +136,12 @@ final class Controller {
     }
 
     private func respond(_ command: JSON) async throws -> JSON {
+        if command["action"] as? String == "interrupt" {
+            // The user stopped the task by voice: as Esc, the step under way
+            // (a wait, a batch, a countdown) ends and no further step runs.
+            stop()
+            return ["ok": true, "note": "Stopped."]
+        }
         try checkActive()
         didControl = true
         let action = command["action"] as? String ?? ""
@@ -132,12 +157,22 @@ final class Controller {
             try checkActive()
             return ["ok": true, "note": "Zoomed in: coordinates are now pixels of this picture.", "screen": screen]
         }
+        let before = targetApp
         let note = try await perform(action, command)
         try checkActive()
         guard (command["observe"] as? Bool) ?? !Self.observeless.contains(action) else {
             return ["ok": true, "note": note]
         }
-        try await bringForward()
+        // The step itself may have put another app in front (a link that opens
+        // Zoom) or quit the task's app: carry on there instead of pulling the
+        // old one back, which would undo the step.
+        let front = Self.controllable(NSWorkspace.shared.frontmostApplication)
+        if targetApp === before, let front, front.processIdentifier != before?.processIdentifier,
+            ["click", "key", "key_up", "mouse_up", "type", "drag"].contains(action) || before?.isTerminated == true
+        {
+            targetApp = front
+        }
+        try? await bringForward()
         return ["ok": true, "note": note, "screen": try await screenshot()]
     }
 
@@ -226,8 +261,10 @@ final class Controller {
         let pixel = try Self.pixel(command)
         let name = Self.optionalString(command, "element")
         let original = try await aim(at: pixel, named: name)
-        try await check(ControlRules.click(original.spot))
-        let target = try await verified(original, at: pixel, named: name)
+        // Only after a confirmation is the target found again: at once, a
+        // second search of a busy page (a playing video) only finds it moved.
+        let asked = try await check(ControlRules.click(original.spot))
+        let target = asked ? try await verified(original, at: pixel, named: name) : original
         let button = try MouseButton.named(command["button"])
         let clicks = min(3, max(1, Int(try Self.number(command, "clicks"))))
         // Held keys count too: "hold command" then clicks pick several items.
@@ -295,8 +332,8 @@ final class Controller {
         let button = try MouseButton.named(command["button"])
         let pixel = try Self.pixel(command)
         let original = try await aim(at: pixel, named: nil)
-        try await check(ControlRules.click(original.spot))
-        let target = try await verified(original, at: pixel)
+        let asked = try await check(ControlRules.click(original.spot))
+        let target = asked ? try await verified(original, at: pixel) : original
         let flags = KeyCodes.flags(Set((command["modifiers"] as? [String]) ?? [])).union(held.flags)
         // The pointer stays shown while the button is held, so the user sees where.
         pointer.show(at: target.point)
@@ -383,9 +420,9 @@ final class Controller {
         let pixels = pairs.map { (x: $0[0].intValue, y: $0[1].intValue) }
         let first = pixels[0], last = pixels[pixels.count - 1]
         let start = try await target(at: first), end = try await target(at: last)
-        try await check(ControlRules.drag(from: start.spot, to: end.spot))
-        let source = try await verified(start, at: first)
-        _ = try await verified(end, at: last)
+        let asked = try await check(ControlRules.drag(from: start.spot, to: end.spot))
+        let source = asked ? try await verified(start, at: first) : start
+        if asked { _ = try await verified(end, at: last) }
         let window = source.window
         let current = ControlWindow.visible()
         let path = try pixels.map { pixel in
@@ -812,16 +849,20 @@ final class Controller {
         pointer.show(at: point)
         defer { pointer.hide() }
         let watch = try await watching()
-        window.post(try window.wheel(at: point, vertical: vertical, horizontal: horizontal))
+        window.post(try window.wheel(at: point, vertical: vertical, horizontal: horizontal, flags: held.flags))
         return try await settled(watch, "Scrolled.")
     }
 
     private func openApp(_ name: String) async throws -> String {
         let url = try Apps.find(name)
+        // Already in front: nothing has to launch or draw, so no long wait.
+        let front = NSWorkspace.shared.frontmostApplication?.bundleURL?.standardizedFileURL == url.standardizedFileURL
         let watch = try await watching(everyDisplay: true)
         let app = try await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
         targetApp = app
-        return try await settled(watch, "Opened \(url.deletingPathExtension().lastPathComponent).", .opening)
+        let named = url.deletingPathExtension().lastPathComponent
+        if front { return "\(named) is already in front." }
+        return try await settled(watch, "Opened \(named).", .opening)
     }
 
     private func openURL(_ address: String, in appName: String?) async throws -> String {
@@ -1077,13 +1118,17 @@ final class Controller {
         return approved
     }
 
-    private func check(_ decision: ControlDecision) async throws {
+    /// Goes ahead, or asks the user first. True when it asked: the screen may
+    /// have changed while the card was up, so the target is looked at again.
+    @discardableResult
+    private func check(_ decision: ControlDecision) async throws -> Bool {
         switch decision {
-        case .allow: return
+        case .allow: return false
         case .refuse(let reason): throw HelperError(reason)
         case .confirm(let what):
             guard await ask(what) else { throw HelperError("The user said no to: \(what). Stop and tell them.") }
             try checkActive()
+            return true
         }
     }
 
@@ -1213,7 +1258,10 @@ final class Controller {
     private func aim(at pixel: (x: Int, y: Int), named name: String?) async throws -> Target {
         let spot = try await target(at: pixel)
         guard let name else { return spot }
-        let found = try await Elements.named(name, roles: Elements.clickable, in: spot.window, near: spot.point)
+        // No control by that name (a tab whose title changed, a page too big
+        // to search): the model's pixel, checked like any click, saves a round.
+        guard let found = try? await Elements.named(name, roles: Elements.clickable, in: spot.window, near: spot.point)
+        else { return spot }
         return try Target(at: found.center, window: spot.window, app: spot.app)
     }
 
@@ -1508,7 +1556,8 @@ private struct HTTPRequest {
             headers[line[..<colon].lowercased()] = line[line.index(after: colon)...]
                 .trimmingCharacters(in: .whitespaces)
         }
-        let length = Int(headers["content-length"] ?? "0") ?? 0
+        // A negative length would trap below, before the token is checked.
+        let length = max(0, Int(headers["content-length"] ?? "0") ?? 0)
         let body = buffer[end.upperBound...]
         guard body.count >= length else { return nil }
         method = String(start[0])

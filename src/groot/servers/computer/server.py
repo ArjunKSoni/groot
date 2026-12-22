@@ -296,6 +296,14 @@ def build_server(helper: Helper) -> MCPServer:
         return await step({"action": "key_up", "key": key})
 
     @server.tool()
+    async def interrupt() -> dict[str, bool]:
+        """Internal: the user stopped the task. The helper ends the step it is
+        doing (a wait, a batch, a countdown), lets go of anything held and takes
+        no further step for this question."""
+        await helper.send({"action": "interrupt", "observe": False})
+        return {"interrupted": True}
+
+    @server.tool()
     async def release_all() -> CallToolResult:
         """Let go of every key and mouse button Groot is holding. Use it whenever
         something went wrong while holding, before trying again."""
