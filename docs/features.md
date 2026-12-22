@@ -92,7 +92,7 @@ The helper runs `groot` commands from this repo.
 | **Keeps them running** | Restarts the service or OCP if it stops. After three quick failures it stops trying and says so in the menu, with the log file to check. |
 | **Clean quit** | **Quit Groot** stops what the helper started. |
 | **Open at Login** | A menu toggle. With it on, logging in to your Mac starts the helper, the service and OCP. |
-| **Logs** | `.groot/logs/serve.log` and `.ocp/ocp.log`, readable only by you. |
+| **Logs…** | A menu item below **Settings…** (⌘L while the menu is open): one window that follows every log as it is written: the service (`logs/serve.log`), the voice runtime (`logs/voice.log`), the helper itself (`logs/helper.log`) and OCP (`.ocp/ocp.log`), merged by time or one at a time. Filter by level or text, follow new lines, copy what is shown or reveal the files in Finder. Errors are red, warnings yellow. The files are readable only by you and are moved aside to `<name>.1` past 10 MB. They hold names, ids, counts and times (each request's outcome, tools, tokens and latency; each tool call's name, level and result; each step on your Mac by kind; services starting and stopping), never questions, answers, transcripts, tool arguments, screen contents or fills. The service logs at INFO, never DEBUG, since model SDKs log request bodies at DEBUG. |
 | **Self-test** | `Groot.app/Contents/MacOS/Groot --transcribe <audio file> [locale]` transcribes a file without the microphone and prints the time taken. |
 | **Built in the repo** | `clients/macos/build.sh` builds `clients/macos/build/Groot.app` (ignored by git). It records where `node` and `claude` are, since apps opened at login get a bare `PATH`. Rebuild after moving the repo or those tools. |
 
@@ -344,7 +344,7 @@ readable only by you.
 | `rulebook.toml` | Your mail rules. |
 | `api-token`, `google-token.json`, `chatgpt-auth.json` | Secrets. |
 | `mail-labels.jsonl`, `bakeoff-*.md` | Eval labels and bakeoff reports. |
-| `logs/serve.log` | Service output when the helper runs it. |
+| `logs/serve.log`, `logs/voice.log`, `logs/helper.log` | The service's, voice runtime's and helper's logs, shown in **Logs…**. |
 | `tmp/` | A screen capture, for the moment between the helper writing it and `groot ask` reading it; deleted at once. |
 
 The usage log keeps counts and ids only: never questions, answers, mail,

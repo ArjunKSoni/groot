@@ -51,6 +51,8 @@ async def open_hub(settings: Settings) -> AsyncIterator[ToolHub]:
         for name, reason in hub.problems.items():
             # Names and reasons only: never a server's env or headers.
             log.warning("skipped MCP server or tool %s: %s", name, reason)
+        servers = sorted({tool.server.name for tool in hub.registered()})
+        log.info("connected %d tools from %s", len(hub.registered()), ", ".join(servers) or "none")
         yield hub
 
 
@@ -60,6 +62,7 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
     try:
         async with open_hub(settings) as hub:
             provider = build_provider(settings)
+            log.info("model: %s %s", provider.name, provider.model)
             action_store = ActionStore(conn)
             proactive = ProactiveLog(conn)
             writes = WriteLog(conn)

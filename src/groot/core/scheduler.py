@@ -80,6 +80,8 @@ class Scheduler:
 
     async def run(self) -> None:
         due = {s: s.next_after(self.now()) for s in self._schedules}
+        for schedule, when in due.items():
+            log.info("timer: %s next at %s", schedule.job, when.isoformat(timespec="minutes"))
         while due:
             schedule, when = min(due.items(), key=lambda item: item[1])
             wait = (when - self.now()).total_seconds()

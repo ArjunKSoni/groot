@@ -63,6 +63,16 @@ def log_emitter() -> Emit:
     return emit
 
 
+def both(first: Emit, second: Emit) -> Emit:
+    """The helper's events on stdout and the same state changes in its log."""
+
+    def emit(event: dict[str, Any]) -> None:
+        first(event)
+        second(event)
+
+    return emit
+
+
 async def serve(runtime: VoiceRuntime, socket_path: Path, *, stdio: bool) -> None:
     """Runs until stdin closes (with `stdio`) or the process is stopped."""
     await asyncio.to_thread(_claim, socket_path)

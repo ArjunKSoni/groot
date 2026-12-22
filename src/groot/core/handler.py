@@ -10,6 +10,7 @@ arrives meanwhile waits its turn in the lane.
 
 import asyncio
 import contextlib
+import logging
 import time
 import uuid
 from collections.abc import Coroutine, Mapping
@@ -56,6 +57,9 @@ _STEERED = {
     Intent.REQUEST: "Got it.",
 }
 TITLE_LIMIT = 80
+
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -363,6 +367,18 @@ class EventHandler:
                 followup=trace.followup,
                 timings=timings,
             )
+        )
+        # Ids, counts and times only, as in the request log: never what was said.
+        log.info(
+            "request %s %s %s %s in %d ms, %d tools, %d+%d tokens",
+            trace.id[:8],
+            trace.client,
+            trace.event_type,
+            outcome,
+            latency,
+            len(run.tools_called),
+            run.usage.input_tokens,
+            run.usage.output_tokens,
         )
         timings.add(OTHER, max(0.0, latency - run.timings.total_ms()))
         return timings.as_ms()

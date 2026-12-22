@@ -105,6 +105,10 @@ final class Controller {
             reply = ["ok": false, "error": (error as? HelperError)?.description ?? "That step failed: \(error)"]
         }
         let total = ContinuousClock.now - started
+        // The step's kind and outcome only: its reason may name what is on screen.
+        let action = command["action"] as? String ?? "?"
+        let outcome = (reply["ok"] as? Bool) == true ? "ok" : "refused or failed"
+        HelperLog.info("step \(action) \(outcome) in \(Self.ms(total)) ms")
         reply["timing"] = [
             "act": Self.ms(total - settleTime - captureTime), "settle": Self.ms(settleTime),
             "capture": Self.ms(captureTime),

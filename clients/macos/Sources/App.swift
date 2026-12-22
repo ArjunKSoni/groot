@@ -18,6 +18,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// What was heard for the voice question in flight, to show beside a quiet reply.
     private var voiceQuestion = ""
     private var settingsWindow: SettingsWindow?
+    private var logsWindow: LogsWindow?
     private var typedBusy = false
     private var tmpDir: URL?
     private var holding: Hotkeys.Key?
@@ -79,6 +80,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if !self.typedBusy { self.setStatus(.idle) }
         }
         AVCaptureDevice.requestAccess(for: .audio) { _ in }
+        HelperLog.info("helper launched from \(Bundle.main.bundlePath)")
         Task { await configure(service: true, client: true) }
     }
 
@@ -90,6 +92,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             problem("Groot could not read its settings. \(output.error)")
             return
         }
+        HelperLog.open(in: URL(fileURLWithPath: settings.logDir))
+        HelperLog.info("configured (service: \(service), client: \(client))")
         tmpDir = URL(fileURLWithPath: settings.tmpDir)
         let link = URL(fileURLWithPath: settings.helperLinkPath)
         if link != controlPath {
@@ -109,6 +113,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var controlPath: URL?
 
     func applicationWillTerminate(_ notification: Notification) {
+        HelperLog.info("helper quitting")
         voice.stop()
         services.forEach { $0.stop() }
         controlServer?.stop()
@@ -459,6 +464,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let settings = item("Settings…", #selector(showSettings))
         settings.keyEquivalent = ","
         menu.addItem(settings)
+        let logs = item("Logs…", #selector(showLogs))
+        logs.keyEquivalent = "l"
+        menu.addItem(logs)
         let login = item("Open at Login", #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
@@ -555,6 +563,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsWindow?.show()
     }
 
+    /// Everything the service, voice, this helper and OCP have logged, as it happens.
+    @objc private func showLogs() {
+        if logsWindow == nil { logsWindow = LogsWindow() }
+        logsWindow?.show()
+    }
+
     @objc private func quit() { NSApp.terminate(nil) }
 
     private func refreshProposals() async {
@@ -585,6 +599,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// A typed question went wrong: said beside the buddy (or in the panel,
     /// under the question, when the buddy is off).
     private func problem(_ message: String) {
+        HelperLog.error(message)
         setStatus(.error)
         chime("Basso")
         if buddy.say(message) {
@@ -640,7 +655,8 @@ enum Main {
             let annotate = AnnotationTests.run()
             let review = ReviewCountdown.selfTest()
             let geometry = MainActor.assumeIsolated { GeometryTests.run() }
-            exit(fill && control && confirm && input && held && annotate && review && geometry ? 0 : 1)
+            let logs = LogParserTests.run()
+            exit(fill && control && confirm && input && held && annotate && review && geometry && logs ? 0 : 1)
         }
         if arguments.count >= 3, arguments[1] == "--listen" {
             Task {

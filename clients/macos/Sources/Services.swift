@@ -30,6 +30,7 @@ final class Supervised {
     func ensureRunning() async {
         if await isHealthy() {
             state = .running
+            HelperLog.info("\(name) already running")
             return
         }
         start()
@@ -57,7 +58,7 @@ final class Supervised {
         environment["PATH"] = Groot.toolPath
         process.environment = environment
         process.standardInput = FileHandle.nullDevice
-        if let output = Self.appending(to: log) {
+        if let output = LogFiles.appending(to: log) {
             process.standardOutput = output
             process.standardError = output
         }
@@ -68,14 +69,17 @@ final class Supervised {
             try process.run()
         } catch {
             state = .failed("could not start: \(error.localizedDescription)")
+            HelperLog.error("\(name) could not start: \(error.localizedDescription)")
             return
         }
+        HelperLog.info("\(name) started (pid \(process.processIdentifier))")
         self.process = process
         startedAt = Date()
         Task {
             for _ in 0..<40 where self.process === process {
                 if await isHealthy() {
                     state = .running
+                    HelperLog.info("\(name) is answering")
                     return
                 }
                 try? await Task.sleep(for: .milliseconds(500))
@@ -84,11 +88,17 @@ final class Supervised {
     }
 
     private func exited() {
+        let status = process?.terminationStatus ?? 0
         process = nil
-        guard !stopping else { return }
+        guard !stopping else {
+            HelperLog.info("\(name) stopped")
+            return
+        }
+        HelperLog.warning("\(name) exited with status \(status)")
         quickExits = Date().timeIntervalSince(startedAt) < Self.quickExit ? quickExits + 1 : 0
         if quickExits >= Self.giveUpAfter {
             state = .failed("keeps stopping; see \(log.path)")
+            HelperLog.error("\(name) keeps stopping: gave up after \(quickExits) quick exits")
             return
         }
         state = .starting
@@ -103,19 +113,6 @@ final class Supervised {
         request.timeoutInterval = 1
         guard let (_, response) = try? await URLSession.shared.data(for: request) else { return false }
         return (response as? HTTPURLResponse)?.statusCode == 200
-    }
-
-    private static func appending(to file: URL) -> FileHandle? {
-        let manager = FileManager.default
-        try? manager.createDirectory(
-            at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700])
-        if !manager.fileExists(atPath: file.path) {
-            manager.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600])
-        }
-        let handle = try? FileHandle(forWritingTo: file)
-        _ = try? handle?.seekToEnd()
-        return handle
     }
 
     var statusLine: String {

@@ -8,6 +8,7 @@ run the same components in-process.
 import argparse
 import asyncio
 import json
+import logging
 import shutil
 import signal
 import sys
@@ -33,6 +34,9 @@ if TYPE_CHECKING:
 
 RULEBOOK_EXAMPLE = REPO_ROOT / "config" / "rulebook.example.toml"
 JOBS = get_args(JobName)
+# The helper's Logs window reads these lines back; keep the timestamp first.
+LOG_FORMAT = "%(asctime)s.%(msecs)03d %(levelname)s %(name)s: %(message)s"
+LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
 # Setup
@@ -53,12 +57,27 @@ def cmd_init(settings: Settings, _: argparse.Namespace) -> None:
     print(f"Ready. Data lives in {settings.data_dir}")
 
 
+def log_to_stderr() -> None:
+    """One timestamped line per record on stderr, which the helper or launchd
+    keeps in the data directory's `logs/`. INFO and up only: at DEBUG the model
+    SDKs log request bodies, which hold questions and screen contents."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format=LOG_FORMAT,
+        datefmt=LOG_DATE_FORMAT,
+        stream=sys.stderr,
+        force=True,
+    )
+
+
 def cmd_serve(settings: Settings, _: argparse.Namespace) -> None:
     import uvicorn
 
     from groot.api.app import create_app
 
-    uvicorn.run(create_app(settings), host=settings.host, port=settings.port)
+    log_to_stderr()
+    # No log config of uvicorn's own: its lines go through the format above.
+    uvicorn.run(create_app(settings), host=settings.host, port=settings.port, log_config=None)
 
 
 def cmd_google_login(settings: Settings, _: argparse.Namespace) -> None:
@@ -327,7 +346,7 @@ def cmd_run_job(settings: Settings, args: argparse.Namespace) -> None:
 
 def cmd_voice(settings: Settings, args: argparse.Namespace) -> None:
     from groot.voice.chimes import build_chimes
-    from groot.voice.link import log_emitter, serve, stdout_emitter
+    from groot.voice.link import both, log_emitter, serve, stdout_emitter
     from groot.voice.models import setup
     from groot.voice.registry import (
         build_microphone,
@@ -339,7 +358,8 @@ def cmd_voice(settings: Settings, args: argparse.Namespace) -> None:
 
     if (args.fill or args.control) and (sys.platform != "darwin" or not args.stdio):
         raise GrootError("voice fill and control require the Mac helper over --stdio")
-    emit = stdout_emitter() if args.stdio else log_emitter()
+    log_to_stderr()
+    emit = both(stdout_emitter(), log_emitter()) if args.stdio else log_emitter()
     synthesizer = build_synthesizer(settings)
     transcriber = build_transcriber(settings)
 

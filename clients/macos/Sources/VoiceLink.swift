@@ -62,11 +62,21 @@ final class VoiceLink {
         }
         process = child
         input = commands.fileHandleForWriting
-        // Drain stderr separately. Only surface CLI startup failures, never transcripts.
+        HelperLog.info("voice runtime started (pid \(child.processIdentifier))")
+        // Drain stderr into voice.log: the runtime's log lines, state changes and
+        // errors (it never writes transcripts there). Its last line is the issue
+        // to show when it stops.
+        let log = LogFiles.directory.flatMap { LogFiles.appending(to: $0.appendingPathComponent("voice.log")) }
         DispatchQueue.global().async { [weak self] in
-            let data = errors.fileHandleForReading.readDataToEndOfFile()
-            let message = String(decoding: data, as: UTF8.self).split(separator: "\n").last.map(String.init)
+            let message = Self.drain(errors.fileHandleForReading, into: log)
+            try? log?.close()
             child.waitUntilExit()
+            let note = "voice runtime exited with status \(child.terminationStatus)"
+            if child.terminationStatus == 0 || child.terminationReason == .uncaughtSignal {
+                HelperLog.info(note)
+            } else {
+                HelperLog.warning(note)
+            }
             DispatchQueue.main.async {
                 guard let self, self.process === child else { return }
                 self.stop()
@@ -101,6 +111,28 @@ final class VoiceLink {
                 }
             }
         }
+    }
+
+    /// Copies each line to the log, stamped when it arrives unless it already
+    /// carries a time, until the pipe closes; returns the last line.
+    nonisolated private static func drain(_ pipe: FileHandle, into log: FileHandle?) -> String? {
+        var buffer = Data()
+        var last: String?
+        while true {
+            let chunk = pipe.availableData
+            if chunk.isEmpty { break }
+            buffer.append(chunk)
+            while let end = buffer.firstIndex(of: 10) {
+                let line = String(decoding: buffer[..<end], as: UTF8.self)
+                buffer.removeSubrange(...end)
+                guard !line.isEmpty else { continue }
+                last = line
+                let stamped = line.first?.isNumber == true ? line : "\(LogFiles.timestamp()) \(line)"
+                try? log?.write(contentsOf: Data((stamped + "\n").utf8))
+            }
+        }
+        if !buffer.isEmpty { last = String(decoding: buffer, as: UTF8.self) }
+        return last
     }
 
     func stop() {
