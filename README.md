@@ -160,6 +160,7 @@ On a Mac the helper does this for you. Without it, run the service as a
 launchd user service:
 
 ```sh
+mkdir -p ~/.groot/logs
 sed -e "s|__HOME__|$HOME|g" -e "s|__REPO__|$PWD|g" \
   deploy/launchd/io.groot.agent.plist > ~/Library/LaunchAgents/io.groot.agent.plist
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.groot.agent.plist

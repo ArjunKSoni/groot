@@ -29,7 +29,9 @@ The helper starts the Groot service and, when Groot reaches Claude through
 OCP, OCP too, unless they are already running. It restarts either one if it
 stops (giving up after three quick failures, shown in its menu), and stops
 what it started when you choose **Quit Groot**. Their output goes to
-`.groot/logs/serve.log` and `.ocp/ocp.log`. With **Open at Login** on, logging
+`.groot/logs/serve.log` and `.ocp/ocp.log`, the voice runtime's to
+`.groot/logs/voice.log` and the helper's own to `.groot/logs/helper.log`; the
+menu's **Logs…** shows them all. With **Open at Login** on, logging
 in to your Mac starts all of it. The helper only runs this repo's
 `.venv/bin/groot` and `deploy/ocp/start.sh`; it holds no logic of its own.
 

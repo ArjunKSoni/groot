@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import re
 import time
 from collections.abc import Sequence
@@ -34,6 +35,8 @@ from groot.llm.base import (
 from groot.storage.actions import ActionStore, PendingAction
 from groot.storage.writes import Write, WriteLog, ref_of
 from groot.tools.hub import SEPARATOR, ToolHub
+
+log = logging.getLogger(__name__)
 
 
 class Outcome(StrEnum):
@@ -354,6 +357,7 @@ class AgentLoop:
 
         decision = decide(tool.permission, state, clean_run_only=tool.server.clean_run_only)
         if decision is Decision.DENY:
+            log.info("tool %s (%s) denied: the run is tainted", call.name, tool.permission)
             return ToolOutcome(
                 call.id,
                 "Denied: this action cannot run in a conversation that has read "
@@ -372,6 +376,7 @@ class AgentLoop:
                 now=now,
             )
             run.proposals.append(action)
+            log.info("tool %s (%s) proposed as action %s", call.name, tool.permission, action.id)
             return ToolOutcome(
                 call.id,
                 f"Proposed as action {action.id}. It has NOT run: the user must confirm "
@@ -382,8 +387,18 @@ class AgentLoop:
         try:
             result = await self._hub.call(tool, call.arguments)
         except ToolError as exc:
-            run.timings.add(TOOL + call.name, (time.monotonic() - started) * 1000)
+            elapsed = (time.monotonic() - started) * 1000
+            run.timings.add(TOOL + call.name, elapsed)
+            log.warning("tool %s (%s) failed in %d ms", call.name, tool.permission, elapsed)
             return ToolOutcome(call.id, str(exc), is_error=True)
+        # The tool's name and level only: its arguments and result never reach the log.
+        log.info(
+            "tool %s (%s) %s in %d ms",
+            call.name,
+            tool.permission,
+            "error" if result.is_error else "ok",
+            (time.monotonic() - started) * 1000,
+        )
         # The helper's own share of a step gets its own stages (domain/timing.py).
         run.timings.split(
             TOOL + call.name, (time.monotonic() - started) * 1000, dict(result.timings)

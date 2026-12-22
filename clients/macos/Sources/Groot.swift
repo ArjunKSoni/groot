@@ -53,6 +53,11 @@ enum Groot {
                 let stdout = out.fileHandleForReading.readDataToEndOfFile()
                 let stderr = err.fileHandleForReading.readDataToEndOfFile()
                 process.waitUntilExit()
+                if process.terminationStatus != 0, process.terminationReason == .exit {
+                    // The subcommand and the CLI's own error line: never its input or output.
+                    let line = String(decoding: stderr, as: UTF8.self).split(separator: "\n").last ?? ""
+                    HelperLog.warning("groot \(args.first ?? "") exited \(process.terminationStatus): \(line)")
+                }
                 continuation.resume(
                     returning: Output(
                         status: process.terminationStatus,

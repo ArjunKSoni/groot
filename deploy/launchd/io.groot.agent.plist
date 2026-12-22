@@ -20,8 +20,8 @@
     <key>KeepAlive</key>
     <true/>
     <key>StandardOutPath</key>
-    <string>__HOME__/.groot/serve.log</string>
+    <string>__HOME__/.groot/logs/serve.log</string>
     <key>StandardErrorPath</key>
-    <string>__HOME__/.groot/serve.log</string>
+    <string>__HOME__/.groot/logs/serve.log</string>
 </dict>
 </plist>
