@@ -237,15 +237,25 @@ you set one up.
 
 ## Development
 
+The [CI workflow](.github/workflows/ci.yml) runs on pull requests and pushes to
+`master`. It uses the Python version in `.python-version` and checks that
+`uv.lock` matches the project. To reproduce the checks locally, install
+`libportaudio2` first on Ubuntu, then run these commands from the repo root.
+
 ```sh
-uv run pytest          # tests
-uv run ruff check .    # lint
-uv run ruff format .   # format
-uv run mypy            # types (strict)
+uv sync --locked --all-extras
+uv run --no-sync ruff check .
+uv run --no-sync ruff format --check .
+uv run --no-sync mypy
+uv run --no-sync pytest -ra
+uv build
 ```
 
-Tests never call a real model or Google. Conventions are in
-[AGENTS.md](AGENTS.md).
+Use `uv run ruff format .` to apply formatting fixes. Tests run on Ubuntu and
+macOS without contacting a real model or Google. The macOS job also runs
+[`clients/macos/build.sh`](clients/macos/build.sh) and verifies the app signature.
+The build script uses ad hoc signing on the hosted runner. No personal signing
+certificate or API keys are needed.
 
 ## Contributing
 
