@@ -122,6 +122,11 @@ def create_app(settings: Settings, services_factory: ServicesFactory = open_serv
         entries = await svc.history.since(now() - timedelta(days=days))
         return [HistoryItem.of(e) for e in entries]
 
+    @app.get("/tasks", dependencies=protected)
+    async def list_tasks(svc: Svc) -> dict[str, Any]:
+        """Queued, running and recent tasks with their notes, and saved context."""
+        return await svc.tasks.listing()
+
     @app.get("/todos", dependencies=protected)
     async def list_todos(svc: Svc) -> list[dict[str, Any]]:
         return await svc.todos.open()

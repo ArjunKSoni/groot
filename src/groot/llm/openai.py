@@ -19,7 +19,7 @@ from openai.types.responses import (
 )
 from openai.types.shared_params import Reasoning
 
-from groot.config import Settings
+from groot.config import Effort, Settings
 from groot.errors import ConfigError, LLMError
 from groot.llm.base import (
     BaseLLMProvider,
@@ -71,8 +71,12 @@ class OpenAIProvider(BaseLLMProvider):
                 raise LLMError(f"OpenAI client could not start: {exc}") from exc
         return self._client
 
-    def open_session(self, *, system: str, tools: Sequence[ToolSpec]) -> LLMSession:
-        return OpenAISession(self, system=system, tools=[to_tool_param(t) for t in tools])
+    def open_session(
+        self, *, system: str, tools: Sequence[ToolSpec], effort: Effort | None = None
+    ) -> LLMSession:
+        return OpenAISession(
+            self, system=system, tools=[to_tool_param(t) for t in tools], effort=effort
+        )
 
     async def complete_structured(
         self, *, system: str, prompt: str, schema: dict[str, Any]
@@ -101,8 +105,9 @@ class OpenAIProvider(BaseLLMProvider):
         tools: list[FunctionToolParam],
         previous_response_id: str | None,
         text: ResponseTextConfigParam | None = None,
+        effort: Effort | None = None,
     ) -> Response:
-        reasoning: Reasoning = {"effort": self.settings.effort}
+        reasoning: Reasoning = {"effort": effort or self.settings.effort}
         with mapped_errors("OpenAI", credentials_hint="check OPENAI_API_KEY"):
             return await self.client().responses.create(
                 model=self.model,
@@ -133,9 +138,15 @@ def mapped_errors(service: str, *, credentials_hint: str) -> Iterator[None]:
 
 class OpenAISession(LLMSession):
     def __init__(
-        self, provider: OpenAIProvider, *, system: str, tools: list[FunctionToolParam]
+        self,
+        provider: OpenAIProvider,
+        *,
+        system: str,
+        tools: list[FunctionToolParam],
+        effort: Effort | None = None,
     ) -> None:
         self._provider = provider
+        self._effort = effort
         self._system = system
         self._tools = tools
         self._pending: ResponseInputParam = []
@@ -176,6 +187,7 @@ class OpenAISession(LLMSession):
             input=self._pending,
             tools=self._tools,
             previous_response_id=self._previous_id,
+            effort=self._effort,
         )
         self._previous_id = response.id
         self._pending = []

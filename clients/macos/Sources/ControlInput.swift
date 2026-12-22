@@ -53,10 +53,12 @@ struct ControlWindow: Equatable {
         guard let event = NSEvent.mouseEvent(
             with: type, location: local, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: Int(id), context: nil, eventNumber: 0, clickCount: clicks,
-            pressure: type == .leftMouseUp || type == .rightMouseUp || type == .mouseMoved ? 0 : 1
+            pressure: [.leftMouseUp, .rightMouseUp, .otherMouseUp, .mouseMoved].contains(type) ? 0 : 1
         )?.cgEvent else { throw HelperError("Groot couldn't create a pointer event.") }
-        if type == .rightMouseDown || type == .rightMouseUp || type == .rightMouseDragged {
+        if [.rightMouseDown, .rightMouseUp, .rightMouseDragged].contains(type) {
             event.setIntegerValueField(.mouseEventButtonNumber, value: 1)
+        } else if [.otherMouseDown, .otherMouseUp, .otherMouseDragged].contains(type) {
+            event.setIntegerValueField(.mouseEventButtonNumber, value: 2)
         }
         event.flags = flags
         return try route(event, at: point)
@@ -194,6 +196,7 @@ enum ControlInputTests {
         let click = try? window.mouse(.leftMouseDown, at: point, clicks: 2)
         let drag = try? window.mouse(.rightMouseDragged, at: point, flags: .maskShift)
         let scroll = try? window.wheel(at: point, vertical: -5, horizontal: 0)
+        let middle = try? window.mouse(.otherMouseDown, at: point)
 
         // Assert
         let checks = [
@@ -205,6 +208,7 @@ enum ControlInputTests {
             ("resized window refused", stretched == nil),
             ("lists the front app's menus and windows only", listed.map(\.id) == [2, 71]),
             ("right button", drag?.getIntegerValueField(.mouseEventButtonNumber) == 1),
+            ("middle button", middle?.getIntegerValueField(.mouseEventButtonNumber) == 2),
             ("double click", click?.getIntegerValueField(.mouseEventClickState) == 2),
             ("drag modifiers", drag?.flags.contains(.maskShift) == true),
             ("wheel delta", scroll?.getIntegerValueField(.scrollWheelEventDeltaAxis1) == -5),

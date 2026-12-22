@@ -83,18 +83,38 @@ final class Confirmation {
     private var waiting: CheckedContinuation<Bool, Never>?
     private weak var voice: VoiceLink?
 
-    init(_ what: String, panel: Panel) {
+    /// A timed review rather than a question: unless someone stops it by then, it goes ahead.
+    private let deadline: Date?
+
+    init(_ what: String, panel: Panel, review seconds: Double? = nil) {
         self.what = what
         self.panel = panel
+        deadline = seconds.map { Date().addingTimeInterval($0) }
     }
 
     /// Shows the step in the panel, asks out loud, and waits for the first answer.
+    /// A timed review says what it is about to do and answers yes by itself at
+    /// its deadline; a no (clicked, said or Esc) before then stops it.
     func ask(voice: VoiceLink?) async -> Bool {
-        panel.confirm(what) { [weak self] approved in self?.resolve(approved) }
+        let reply: (Bool) -> Void = { [weak self] approved in self?.resolve(approved) }
         self.voice = voice
-        voice?.ask("Should I \(what)?") { [weak self] heard in
-            guard let approved = SpokenAnswer.parse(heard) else { return }
-            self?.resolve(approved)
+        if let deadline {
+            panel.countdown(what, until: deadline, answer: reply)
+            let seconds = Int(deadline.timeIntervalSinceNow.rounded())
+            voice?.ask("In \(seconds) seconds I'll \(what). Say stop to cancel.") { [weak self] heard in
+                guard let approved = SpokenAnswer.parse(heard) else { return }
+                self?.resolve(approved)
+            }
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow)))
+                self?.resolve(true)
+            }
+        } else {
+            panel.confirm(what, answer: reply)
+            voice?.ask("Should I \(what)?") { [weak self] heard in
+                guard let approved = SpokenAnswer.parse(heard) else { return }
+                self?.resolve(approved)
+            }
         }
         return await withCheckedContinuation { continuation in
             if let answer {

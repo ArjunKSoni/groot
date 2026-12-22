@@ -1,0 +1,371 @@
+"""What something said means for the work in hand, decided in code, without a model.
+
+Two questions are answered here, both from the words alone:
+
+- **Is the speaker done?** `pause_scale` shortens the pause that ends a turn
+  when what was said is plainly complete ("stop", "scroll down."), and
+  lengthens it when it plainly isn't ("open the", "and um"). Groot then acts
+  as soon as the intent is clear instead of always waiting the full pause.
+- **Is it meant for Groot?** `addressed` tells a new command ("open Slack")
+  from talk around the user, for an armed conversation, where a new command
+  said while a task runs replaces it.
+- **What does it do to a task that is running?** `classify` sorts an utterance
+  into stopping, pausing, resuming, correcting, queueing after, ending the
+  session, filler, or a plain request. Only the first few change a running
+  task; filler and, while a task runs, anything not clearly addressed to
+  Groot is background speech and is ignored.
+
+Only words and fixed phrases: the result can make Groot stop or wait, never
+approve or run anything. Approval stays with the helper and the action store.
+"""
+
+import re
+from enum import StrEnum
+
+
+class Intent(StrEnum):
+    STOP = "stop"
+    PAUSE = "pause"
+    RESUME = "resume"
+    CORRECTION = "correction"
+    # Do this once the current task is done ("then open my calendar").
+    QUEUE = "queue"
+    # Done with Groot for now: stop any task and end the session.
+    END = "end"
+    # "um", "okay", "thanks": nothing to act on.
+    FILLER = "filler"
+    REQUEST = "request"
+
+
+# The pause may shrink to this fraction for a complete command, or grow to
+# this multiple for a sentence that is clearly unfinished.
+FASTEST = 0.35
+COMPLETE = 0.6
+UNFINISHED = 1.6
+# Never end a turn sooner than this, however sure: recognizers report the
+# last word a little late.
+SHORTEST_PAUSE = 0.3
+
+# Steering phrases count only in a short utterance: "stop" inside a long
+# sentence is talk about stopping, not a call to stop.
+STEER_WORDS = 5
+
+_PUNCT = re.compile(r"[^\w\s']+")
+_FILLER = frozenset(
+    {
+        "um",
+        "uh",
+        "umm",
+        "uhh",
+        "er",
+        "erm",
+        "hmm",
+        "hm",
+        "mm",
+        "mhm",
+        "ah",
+        "oh",
+        "okay",
+        "ok",
+        "yeah",
+        "yep",
+        "right",
+        "cool",
+        "nice",
+        "great",
+        "thanks",
+        "thank",
+        "you",
+        "alright",
+        "so",
+        "well",
+        "huh",
+        "uh-huh",
+    }
+)
+_STOP = re.compile(
+    r"^(?:(?:okay|ok|no|hey|groot)\s+)*(?:stop(?:\s+(?:it|that|now|there|please))?|cancel"
+    r"(?:\s+(?:it|that|this))?|abort|never\s?mind|forget\s+(?:it|that)|don't\s+do\s+(?:it|that)"
+    r"|that's\s+enough|enough)$"
+)
+_END = re.compile(
+    r"^(?:(?:okay|ok|thanks|thank\s+you)\s+)*(?:that's\s+all|that\s+is\s+all|we're\s+done"
+    r"|i'm\s+done|you're\s+done|you\s+can\s+stop(?:\s+now)?|stop\s+controlling(?:\s+my\s+mac)?"
+    r"|end\s+(?:the\s+)?session|go\s+to\s+sleep|goodbye|bye(?:\s+groot)?|that's\s+it)"
+    r"(?:\s+(?:thanks|thank\s+you|groot))*$"
+)
+_PAUSE = re.compile(
+    r"^(?:(?:okay|ok|hey|groot)\s+)*(?:pause(?:\s+(?:it|that|for\s+a\s+(?:sec|second|moment)))?"
+    r"|hold\s+on|hang\s+on|wait(?:\s+a\s+(?:sec|second|moment|minute))?|one\s+(?:sec|second|moment)"
+    r"|give\s+me\s+a\s+(?:sec|second|moment|minute)|just\s+a\s+(?:sec|second|moment))$"
+)
+_RESUME = re.compile(
+    r"^(?:(?:okay|ok|alright|right)\s+)*(?:resume|continue|go\s+on|carry\s+on|keep\s+going"
+    r"|go\s+ahead|you\s+can\s+continue|okay\s+go|go)(?:\s+(?:now|please))?$"
+)
+_CORRECTION = re.compile(
+    r"^(?:no|nope|not\s+that|not\s+this|actually|i\s+meant|i\s+mean|instead|sorry|wait"
+    r"|wrong|the\s+other\s+one|make\s+it|change\s+it|rather|oops|scratch\s+that|undo\s+that)\b"
+)
+_QUEUE = re.compile(
+    r"^(?:and\s+)?(?:then|after\s+that|afterwards|next|when\s+you're\s+done|once\s+you're\s+done"
+    r"|when\s+you\s+finish|once\s+that's\s+done|later)\b"
+)
+# After "then", these start a story someone is telling, not a request.
+_NARRATING = frozenset(
+    {
+        "i",
+        "he",
+        "she",
+        "they",
+        "we",
+        "you",
+        "it",
+        "there",
+        "the",
+        "his",
+        "her",
+        "their",
+        "our",
+        "that",
+        "this",
+        "was",
+        "is",
+    }
+)
+# How a request to do something on the Mac usually starts: a sentence that
+# starts so and doesn't trail off is complete the moment the words stop.
+_COMMAND_VERBS = frozenset(
+    {
+        "open",
+        "close",
+        "launch",
+        "start",
+        "quit",
+        "play",
+        "pause",
+        "resume",
+        "stop",
+        "show",
+        "hide",
+        "find",
+        "search",
+        "google",
+        "look",
+        "go",
+        "switch",
+        "scroll",
+        "click",
+        "press",
+        "type",
+        "write",
+        "select",
+        "copy",
+        "paste",
+        "cut",
+        "delete",
+        "undo",
+        "redo",
+        "save",
+        "send",
+        "reply",
+        "forward",
+        "move",
+        "drag",
+        "zoom",
+        "mute",
+        "unmute",
+        "turn",
+        "set",
+        "make",
+        "create",
+        "add",
+        "remove",
+        "rename",
+        "draw",
+        "highlight",
+        "point",
+        "take",
+        "read",
+        "check",
+        "bring",
+        "minimize",
+        "maximize",
+        "next",
+        "previous",
+        "back",
+        "skip",
+        "use",
+        "put",
+        "pick",
+        "choose",
+        "download",
+        "upload",
+        "share",
+        "book",
+        "call",
+        "join",
+        "fill",
+        "edit",
+        "change",
+        "sort",
+        "filter",
+        "refresh",
+        "reload",
+        "watch",
+        "listen",
+    }
+)
+# Starts of a sentence meant for Groot even without a verb first.
+_ASKING = (
+    "can you",
+    "could you",
+    "would you",
+    "please",
+    "let's",
+    "lets",
+    "i want",
+    "i need",
+    "i'd like",
+    "show me",
+    "help me",
+    "what",
+    "where",
+    "when",
+    "how",
+    "who",
+    "which",
+    "is there",
+    "are there",
+    "do i",
+    "tell me",
+)
+# A turn that ends on one of these words is still going ("open the", "and").
+_DANGLING = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "and",
+        "or",
+        "but",
+        "to",
+        "of",
+        "in",
+        "on",
+        "at",
+        "for",
+        "with",
+        "from",
+        "into",
+        "onto",
+        "about",
+        "my",
+        "your",
+        "this",
+        "that",
+        "then",
+        "so",
+        "um",
+        "uh",
+        "like",
+        "is",
+        "are",
+        "can",
+        "could",
+        "would",
+        "please",
+        "also",
+        "because",
+        "if",
+    }
+)
+
+
+def normal(text: str) -> str:
+    """Lower case, straight apostrophes, no punctuation, single spaces."""
+    return " ".join(_PUNCT.sub(" ", text.replace("\u2019", "'").lower()).split())
+
+
+def classify(text: str) -> Intent:
+    """What `text` does to a task in hand. Only short utterances steer."""
+    said = normal(text)
+    words = said.split()
+    if not words:
+        return Intent.FILLER
+    if all(word in _FILLER for word in words):
+        return Intent.FILLER
+    short = len(words) <= STEER_WORDS
+    if short and _END.match(said):
+        return Intent.END
+    if short and _STOP.match(said):
+        return Intent.STOP
+    if short and _PAUSE.match(said):
+        return Intent.PAUSE
+    if short and _RESUME.match(said):
+        return Intent.RESUME
+    if (queued := _QUEUE.match(said)) and _asks(said[queued.end() :]):
+        return Intent.QUEUE
+    if _CORRECTION.match(said):
+        return Intent.CORRECTION
+    return Intent.REQUEST
+
+
+def _asks(rest: str) -> bool:
+    """Whether what follows "then" asks for something ("open my calendar")
+    rather than tells a story ("he said...")."""
+    words = rest.split()
+    return bool(words) and words[0] not in _NARRATING
+
+
+def addressed(text: str) -> bool:
+    """Whether a request said while a task runs sounds meant for Groot (a new
+    command) rather than talk around the user ("he said he'd call"). Used only
+    in an armed conversation, where a new command replaces the task."""
+    said = normal(text)
+    words = said.split()
+    if not words or len(words) > 30 or words[0] in _NARRATING:
+        return False
+    return words[0] in _COMMAND_VERBS or said.startswith(_ASKING)
+
+
+def steers(intent: Intent) -> bool:
+    """Whether an utterance with this intent changes a task that is running."""
+    return intent in (
+        Intent.STOP,
+        Intent.PAUSE,
+        Intent.RESUME,
+        Intent.CORRECTION,
+        Intent.QUEUE,
+        Intent.END,
+    )
+
+
+def without_queue_words(text: str) -> str:
+    """ "Then open my calendar" is "open my calendar"."""
+    stripped = _QUEUE.sub("", normal(text), count=1).strip(" ,")
+    return stripped or text.strip()
+
+
+def pause_scale(partial: str) -> float:
+    """How much of the usual end-of-turn pause to wait after these words.
+
+    Short for a steering phrase, shorter for a sentence the recognizer closed
+    with a full stop or question mark, longer for one that dangles.
+    """
+    stripped = partial.strip()
+    words = normal(stripped).split()
+    if not words:
+        return 1.0
+    # Before the trailing-word check: "hold on" ends on "on" but is complete.
+    if classify(stripped) in (Intent.STOP, Intent.PAUSE, Intent.RESUME, Intent.END):
+        return FASTEST
+    if words[-1] in _DANGLING:
+        return UNFINISHED
+    if stripped.endswith((".", "?", "!")):
+        return COMPLETE
+    if len(words) >= 2 and words[0] in _COMMAND_VERBS:
+        # "open notes", "search youtube for lofi": recognizers seldom punctuate
+        # partial words, so the verb says it is a command.
+        return COMPLETE
+    return 1.0

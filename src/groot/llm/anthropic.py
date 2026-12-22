@@ -17,7 +17,7 @@ from anthropic.types.beta import (
     BetaToolResultBlockParam,
 )
 
-from groot.config import Settings
+from groot.config import Effort, Settings
 from groot.errors import LLMError
 from groot.llm.base import (
     SCREENSHOT_LIMIT,
@@ -109,12 +109,15 @@ class AnthropicProvider(BaseLLMProvider):
             self._client = anthropic.AsyncAnthropic()
         return self._client
 
-    def open_session(self, *, system: str, tools: Sequence[ToolSpec]) -> LLMSession:
+    def open_session(
+        self, *, system: str, tools: Sequence[ToolSpec], effort: Effort | None = None
+    ) -> LLMSession:
         return AnthropicSession(
             self,
             system=system,
             tools=[_to_tool_param(t) for t in tools],
             context_management=_clear_old_steps(tools),
+            effort=effort,
         )
 
     async def complete_structured(
@@ -179,12 +182,13 @@ class AnthropicSession(LLMSession):
         system: str,
         tools: list[BetaToolParam],
         context_management: BetaContextManagementConfigParam | None = None,
+        effort: Effort | None = None,
     ) -> None:
         self._provider = provider
         self._system = _system_blocks(system)
         self._tools = tools
         self._context_management = context_management
-        self._output_config: BetaOutputConfigParam = {"effort": provider.settings.effort}
+        self._output_config: BetaOutputConfigParam = {"effort": effort or provider.settings.effort}
         self._messages: list[BetaMessageParam] = []
 
     def add_user_text(self, text: str, image: ImageInput | None = None) -> None:

@@ -78,6 +78,17 @@ clean_run_only = true
 tool_permissions = { add_todo = "private_write", complete_todo = "private_write", remove_todo = "private_write", mark_nudged = "private_write" }
 internal_tools = ["due_todos", "mark_nudged"]
 
+[servers.tasks]
+module = "groot.servers.tasks"
+permission = "read"
+# What you asked Groot to do and how far it got. Groot opens, queues and closes
+# tasks itself; the model only adds titles, progress and context notes, which
+# touch only Groot's own list and run without a confirmation.
+tool_permissions = { note_progress = "private_write", set_title = "private_write", save_context = "private_write", forget_context = "private_write", track_task = "private_write", update_task = "private_write", add_correction = "private_write" }
+internal_tools = ["track_task", "update_task", "add_correction"]
+# Notes may repeat what was on the screen.
+untrusted_content = true
+
 [servers.workspace]
 module = "groot.servers.workspace"
 permission = "irreversible_write"
@@ -100,4 +111,5 @@ module = "groot.servers.computer"
 permission = "local_control"
 # Every screenshot shows text other people wrote.
 untrusted_content = true
-approval_tools = ["confirm"]
+# Both wait for the user's word: the reply after one is always read aloud.
+approval_tools = ["confirm", "review"]

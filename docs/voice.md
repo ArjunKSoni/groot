@@ -49,8 +49,18 @@ which. ⌥⇧Space opens the Groot panel for a typed question.
    begins. Words start a turn; once started, the pause is timed from your
    voice, since recognizers report words late and in bursts. Sound with no
    new words for two seconds more (a TV) ends it anyway.
+   With a recognizer that reports words as they come (Apple Speech), the
+   pause follows what you said: “stop” or a sentence that ends with a full
+   stop or a question mark ends sooner (down to 0.3 s), and one that trails
+   off (“open the…”, “and”) waits longer, so Groot answers as soon as what
+   you want is clear.
 3. Ask **“And Friday?”** without repeating the wake phrase. The microphone
    closes while Groot works out an answer and stays open while it speaks.
+   While it does something on your Mac, it stays open too, for stopping,
+   pausing or correcting the task
+   ([control.md](control.md#talking-over-a-task)); anything else said then is
+   dropped. “Okay”, “thanks” or “um” on their own are not questions: Groot
+   keeps listening.
    Groot keeps speaking through noise, other people and its own voice from
    the speakers; it stops and listens only when you say a stop phrase
    (`voice_interrupt_phrases`: “stop”, “wait”, “hold on”, “hang on”,
@@ -90,6 +100,23 @@ Armed sessions and explicit `groot ask --session` requests have no fixed
 question count. Long sessions can use more tokens and still depend on the
 model’s context limits. Say “new question” to start fresh while armed. An
 unfinished answer or a service restart also ends the saved conversation.
+
+An armed session is built to keep up with you:
+
+- **No loader.** Groot doesn't chime or spin while it works on a request in
+  a conversation. The seedling keeps listening (it reacts to your voice), and
+  you can keep talking.
+- **Acts as soon as you finish.** A sentence that starts like a command
+  ("open Slack", "search YouTube for lofi") ends after a shorter pause.
+- **Common commands skip the model:** open an app or site, search Google or
+  YouTube, show a place on the map, directions, pictures, press a key, close
+  the tab, zoom. An app name Groot can't open goes to the model instead.
+- **A new command replaces the task.** Say "open Slack instead" while Groot
+  is busy and it stops the current task straight away and does the new one.
+  "Stop", "wait", "no, the other one" and "then …" still steer the task as
+  before; talk that isn't meant for Groot is ignored.
+- **Lighter thinking.** The model runs at `session_effort` (default `low`) in
+  a conversation; a held question keeps `effort`.
 
 An armed session supports the same Mac fills and guarded steps as a hold.
 For screen questions, disarm and hold **⌥⇧S**. A spoken yes or no applies

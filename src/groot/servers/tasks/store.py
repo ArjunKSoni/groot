@@ -1,0 +1,212 @@
+"""Tasks on disk: one SQLite file, owned by the tasks server.
+
+A task is one thing the user asked Groot to do: its title, where it stands
+(queued, active, paused, done, failed, stopped), the corrections the user made
+while it ran and the progress notes the model left. Context notes belong to no
+task: facts about the work that later tasks can reuse. Kept apart from the
+request log, which never holds what was asked, and dropped after the
+retention period. Migrations are append-only, as in storage/database.py.
+"""
+
+import secrets
+import sqlite3
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from enum import StrEnum
+from pathlib import Path
+
+MIGRATIONS: tuple[str, ...] = (
+    # 1: tasks and their notes. Times are UTC, so text order is time order.
+    """
+    CREATE TABLE tasks (
+        id          TEXT PRIMARY KEY,
+        title       TEXT NOT NULL,
+        status      TEXT NOT NULL,
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL
+    );
+    CREATE TABLE notes (
+        id          TEXT PRIMARY KEY,
+        task_id     TEXT REFERENCES tasks (id) ON DELETE CASCADE,
+        kind        TEXT NOT NULL,
+        text        TEXT NOT NULL,
+        created_at  TEXT NOT NULL
+    );
+    CREATE INDEX notes_task ON notes (task_id, created_at);
+    """,
+)
+
+
+class Status(StrEnum):
+    QUEUED = "queued"
+    ACTIVE = "active"
+    PAUSED = "paused"
+    DONE = "done"
+    FAILED = "failed"
+    STOPPED = "stopped"
+
+
+OPEN = (Status.QUEUED, Status.ACTIVE, Status.PAUSED)
+
+
+class NoteKind(StrEnum):
+    PROGRESS = "progress"
+    CORRECTION = "correction"
+    CONTEXT = "context"
+
+
+@dataclass(frozen=True)
+class Note:
+    id: str
+    kind: NoteKind
+    text: str
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class Task:
+    id: str
+    title: str
+    status: Status
+    created_at: datetime
+    updated_at: datetime
+    notes: list[Note] = field(default_factory=list)
+
+
+class TaskStore:
+    def __init__(self, path: Path | None) -> None:
+        if path is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(path or ":memory:", check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA foreign_keys = ON")
+        (version,) = self._conn.execute("PRAGMA user_version").fetchone()
+        for number, script in enumerate(MIGRATIONS[version:], start=version + 1):
+            with self._conn:
+                self._conn.executescript(script)
+                self._conn.execute(f"PRAGMA user_version = {number}")
+
+    def add(self, title: str, status: Status, now: datetime) -> Task:
+        task = Task(f"t{secrets.token_hex(3)}", title, status, now, now)
+        with self._conn:
+            self._conn.execute(
+                "INSERT INTO tasks (id, title, status, created_at, updated_at) VALUES (?,?,?,?,?)",
+                (task.id, title, status.value, _utc(now), _utc(now)),
+            )
+        return task
+
+    def set_status(self, task_id: str, status: Status, now: datetime) -> bool:
+        return self._update(task_id, "status", status.value, now)
+
+    def set_title(self, task_id: str, title: str, now: datetime) -> bool:
+        return self._update(task_id, "title", title, now)
+
+    def add_note(self, task_id: str | None, kind: NoteKind, text: str, now: datetime) -> Note:
+        note = Note(f"n{secrets.token_hex(3)}", kind, text, now)
+        with self._conn:
+            if task_id is not None:
+                self._touch(task_id, now)
+            self._conn.execute(
+                "INSERT INTO notes (id, task_id, kind, text, created_at) VALUES (?,?,?,?,?)",
+                (note.id, task_id, kind.value, text, _utc(now)),
+            )
+        return note
+
+    def remove_context(self, note_id: str) -> bool:
+        with self._conn:
+            cursor = self._conn.execute(
+                "DELETE FROM notes WHERE id = ? AND kind = ?", (note_id, NoteKind.CONTEXT.value)
+            )
+        return cursor.rowcount == 1
+
+    def get(self, task_id: str) -> Task | None:
+        tasks = self._select("WHERE id = ?", task_id)
+        return tasks[0] if tasks else None
+
+    def recent(self, *, finished: int) -> list[Task]:
+        """Open tasks oldest first, then the latest `finished` ones, newest first."""
+        marks = ",".join("?" * len(OPEN))
+        opened = self._select(f"WHERE status IN ({marks}) ORDER BY created_at", *OPEN)
+        closed = self._select(
+            f"WHERE status NOT IN ({marks}) ORDER BY updated_at DESC LIMIT ?", *OPEN, str(finished)
+        )
+        return opened + closed
+
+    def contexts(self) -> list[Note]:
+        rows = self._conn.execute(
+            "SELECT id, kind, text, created_at FROM notes WHERE task_id IS NULL ORDER BY created_at"
+        )
+        return [_note(r) for r in rows]
+
+    def close_open(self, now: datetime) -> int:
+        """Tasks left open by a service that stopped: they can't still be running."""
+        marks = ",".join("?" * len(OPEN))
+        with self._conn:
+            cursor = self._conn.execute(
+                f"UPDATE tasks SET status = ?, updated_at = ? WHERE status IN ({marks})",
+                (Status.STOPPED.value, _utc(now), *OPEN),
+            )
+        return cursor.rowcount
+
+    def purge(self, before: datetime) -> None:
+        """Drops finished tasks and context notes last touched before `before`."""
+        marks = ",".join("?" * len(OPEN))
+        with self._conn:
+            self._conn.execute(
+                f"DELETE FROM tasks WHERE updated_at < ? AND status NOT IN ({marks})",
+                (_utc(before), *OPEN),
+            )
+            self._conn.execute(
+                "DELETE FROM notes WHERE task_id IS NULL AND created_at < ?", (_utc(before),)
+            )
+
+    def _update(self, task_id: str, column: str, value: str, now: datetime) -> bool:
+        with self._conn:
+            cursor = self._conn.execute(
+                f"UPDATE tasks SET {column} = ?, updated_at = ? WHERE id = ?",
+                (value, _utc(now), task_id),
+            )
+        return cursor.rowcount == 1
+
+    def _touch(self, task_id: str, now: datetime) -> None:
+        cursor = self._conn.execute(
+            "UPDATE tasks SET updated_at = ? WHERE id = ?", (_utc(now), task_id)
+        )
+        if cursor.rowcount != 1:
+            raise KeyError(task_id)
+
+    def _select(self, where: str, *params: str) -> list[Task]:
+        rows = self._conn.execute(
+            f"SELECT id, title, status, created_at, updated_at FROM tasks {where}", params
+        ).fetchall()
+        tasks = []
+        for r in rows:
+            notes = self._conn.execute(
+                "SELECT id, kind, text, created_at FROM notes WHERE task_id = ?"
+                " ORDER BY created_at",
+                (r["id"],),
+            )
+            tasks.append(
+                Task(
+                    id=r["id"],
+                    title=r["title"],
+                    status=Status(r["status"]),
+                    created_at=datetime.fromisoformat(r["created_at"]),
+                    updated_at=datetime.fromisoformat(r["updated_at"]),
+                    notes=[_note(n) for n in notes],
+                )
+            )
+        return tasks
+
+
+def _note(row: sqlite3.Row) -> Note:
+    return Note(
+        id=row["id"],
+        kind=NoteKind(row["kind"]),
+        text=row["text"],
+        created_at=datetime.fromisoformat(row["created_at"]),
+    )
+
+
+def _utc(moment: datetime) -> str:
+    return moment.astimezone(UTC).isoformat()

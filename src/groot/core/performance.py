@@ -1,7 +1,7 @@
 """`groot perf`: where your questions' time went, and what would make them faster."""
 
 from groot.config import Settings
-from groot.domain.timing import MODEL, TOOL, VOICE
+from groot.domain.timing import HELPER, MODEL, PAUSED, TOOL, VOICE
 from groot.storage.request_log import OTHER, Performance, StageStats
 
 _NAMES = {
@@ -10,6 +10,10 @@ _NAMES = {
     VOICE + "pause": "voice: silence that ends a question",
     VOICE + "transcribe": "voice: speech to text",
     VOICE + "helper": "voice: Mac helper taking the question",
+    HELPER + "act": "Mac helper: doing the step",
+    HELPER + "settle": "Mac helper: waiting for the screen",
+    HELPER + "capture": "Mac helper: screenshot",
+    PAUSED: "paused by you",
 }
 
 
@@ -72,10 +76,11 @@ def hints(perf: Performance, settings: Settings) -> list[str]:
                 else "A faster model or provider makes each round quicker."
             )
         )
-    steps = [s for name, s in stages.items() if name.startswith(TOOL + "computer__")]
+    steps = [s for name, s in stages.items() if name.startswith((TOOL + "computer__", HELPER))]
     spent = sum(s.total_ms for s in steps)
     if steps and perf.total_ms and spent / perf.total_ms >= 0.2:
-        passes = sum(s.passes for s in steps)
+        # The helper's stages are parts of the same steps: count the steps once.
+        passes = sum(s.passes for n, s in stages.items() if n.startswith(TOOL + "computer__"))
         tips.append(
             f"Mac steps take {round(100 * spent / perf.total_ms)}% of the time, "
             f"{seconds(spent // max(1, passes))} each: the helper waits until the screen "

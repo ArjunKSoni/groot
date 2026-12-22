@@ -7,7 +7,7 @@ and refuses everything after the user presses Esc.
 """
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -17,6 +17,27 @@ from mcp.server.mcpserver.exceptions import ToolError
 NOT_RUNNING = "The Groot helper isn't running on this Mac, so Groot can't control it."
 # Long enough for the user to answer a confirmation the helper is showing.
 TIMEOUT_SECONDS = 120.0
+
+
+@dataclass(frozen=True)
+class Pointer:
+    """The user's own pointer, in the screenshot's pixels; `inside` is False when
+    it is beyond the picture (x and y then sit on the nearest edge)."""
+
+    x: int
+    y: int
+    inside: bool
+
+
+@dataclass(frozen=True)
+class Region:
+    """The part of the previous screenshot a zoom shows, in that screenshot's pixels."""
+
+    x: int
+    y: int
+    width: int
+    height: int
+    zoom: float
 
 
 @dataclass(frozen=True)
@@ -31,12 +52,16 @@ class Screenshot:
     display: int = 1
     displays: int = 1
     display_name: str = ""
+    pointer: Pointer | None = None
+    region: Region | None = None
 
 
 @dataclass(frozen=True)
 class HelperReply:
     note: str
     screen: Screenshot | None = None
+    # Where the helper's time went, in ms: "act", "settle", "capture".
+    timings: dict[str, int] = field(default_factory=dict)
 
 
 class Helper(Protocol):
@@ -49,6 +74,14 @@ class HttpHelper:
     def __init__(self, link_path: Path, *, transport: httpx2.AsyncBaseTransport | None = None):
         self._link_path = link_path
         self._transport = transport
+        # One client for the server's life: building one per step costs more
+        # than the step's own trip over loopback.
+        self._http: httpx2.AsyncClient | None = None
+
+    def _client(self) -> httpx2.AsyncClient:
+        if self._http is None:
+            self._http = httpx2.AsyncClient(timeout=TIMEOUT_SECONDS, transport=self._transport)
+        return self._http
 
     async def send(self, command: dict[str, Any]) -> HelperReply:
         # Read per call: the helper writes a new port and token each launch.
@@ -59,12 +92,9 @@ class HttpHelper:
         except (OSError, ValueError, KeyError, TypeError):
             raise ToolError(NOT_RUNNING) from None
         try:
-            async with httpx2.AsyncClient(
-                timeout=TIMEOUT_SECONDS, transport=self._transport
-            ) as http:
-                response = await http.post(
-                    url, json=command, headers={"Authorization": f"Bearer {token}"}
-                )
+            response = await self._client().post(
+                url, json=command, headers={"Authorization": f"Bearer {token}"}
+            )
             body: dict[str, Any] = response.json()
         except httpx2.ConnectError:
             raise ToolError(NOT_RUNNING) from None
@@ -76,9 +106,10 @@ class HttpHelper:
 
 
 def parse_reply(body: dict[str, Any]) -> HelperReply:
+    timings = _timings(body.get("timing"))
     screen = body.get("screen")
     if not isinstance(screen, dict):
-        return HelperReply(note=str(body.get("note", "")))
+        return HelperReply(note=str(body.get("note", "")), timings=timings)
     return HelperReply(
         note=str(body.get("note", "")),
         screen=Screenshot(
@@ -89,5 +120,42 @@ def parse_reply(body: dict[str, Any]) -> HelperReply:
             display=int(screen.get("display", 1)),
             displays=int(screen.get("displays", 1)),
             display_name=str(screen.get("display_name", "")),
+            pointer=_pointer(screen.get("pointer")),
+            region=_region(screen.get("region"), screen.get("zoom")),
         ),
+        timings=timings,
     )
+
+
+def _timings(value: object) -> dict[str, int]:
+    if not isinstance(value, dict):
+        return {}
+    return {
+        str(name): int(ms)
+        for name, ms in value.items()
+        if isinstance(ms, int | float) and not isinstance(ms, bool) and 0 <= ms < 600_000
+    }
+
+
+def _pointer(value: object) -> Pointer | None:
+    if not isinstance(value, dict):
+        return None
+    try:
+        return Pointer(int(value["x"]), int(value["y"]), bool(value.get("inside", True)))
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _region(value: object, zoom: object) -> Region | None:
+    if not isinstance(value, dict):
+        return None
+    try:
+        return Region(
+            int(value["x"]),
+            int(value["y"]),
+            int(value["width"]),
+            int(value["height"]),
+            float(zoom) if isinstance(zoom, int | float) else 1.0,
+        )
+    except (KeyError, TypeError, ValueError):
+        return None

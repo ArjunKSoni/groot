@@ -23,6 +23,8 @@ enum PanelMode {
     case result(title: String, text: String, failed: Bool)
     /// A step on this Mac that needs a yes (Confirm.swift).
     case confirm(String)
+    /// A step that goes ahead at the deadline unless the user stops it (Confirm.swift).
+    case countdown(String, until: Date)
     case todos
     /// The last day's changes; nil while they load.
     case history([HistoryEntry]?)
@@ -39,7 +41,7 @@ enum PanelMode {
     /// waits for its answer, and a question in flight for its own.
     var closesOnBlur: Bool {
         switch self {
-        case .confirm, .thinking: false
+        case .confirm, .countdown, .thinking: false
         default: true
         }
     }
@@ -94,7 +96,7 @@ final class PanelModel: ObservableObject {
     /// Esc: the same as answering no, stopping, or closing, by mode.
     func cancel() {
         switch mode {
-        case .confirm: confirm(false)
+        case .confirm, .countdown: confirm(false)
         case .thinking: break  // Groot's own Esc hotkey stops the answer
         default: actions.close()
         }
@@ -171,6 +173,7 @@ final class Panel: NSObject, NSWindowDelegate {
     /// keyboard (still without bringing the helper to the front).
     func show(_ mode: PanelMode, focus: Bool = true) {
         model.mode = mode
+        fadeLater(mode)
         if !window.isVisible {
             place()
             window.orderFrontRegardless()
@@ -181,7 +184,42 @@ final class Panel: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Bumped by every show and hide, so only the latest message fades.
+    private var shown = 0
+
+    /// How long a message stays: long enough to read, then out of the way.
+    static func readingTime(_ text: String) -> TimeInterval {
+        min(12, max(4, 2 + Double(text.count) * 0.05))
+    }
+
+    /// Answers and outcomes leave by themselves after a few seconds; anything
+    /// that waits for the user (a field, a review, a confirmation) stays.
+    private func fadeLater(_ mode: PanelMode) {
+        shown += 1
+        let text: String
+        switch mode {
+        case .answer(let answer) where answer.waiting.isEmpty: text = answer.text + (answer.note ?? "")
+        case .result(_, let body, _): text = body
+        case .problem(let message): text = message
+        default: return
+        }
+        schedule(shown, after: Self.readingTime(text))
+    }
+
+    private func schedule(_ generation: Int, after delay: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.shown == generation, self.window.isVisible else { return }
+            if NSMouseInRect(NSEvent.mouseLocation, self.window.frame, false) {
+                // Being read or about to be clicked: wait until the pointer leaves.
+                self.schedule(generation, after: 1.5)
+                return
+            }
+            self.hide()
+        }
+    }
+
     func hide() {
+        shown += 1
         model.busy = false
         window.orderOut(nil)
     }
@@ -206,10 +244,19 @@ final class Panel: NSObject, NSWindowDelegate {
         show(.confirm(what), focus: false)
     }
 
-    /// The confirmation was answered, by click or voice.
+    /// Shows a step that runs at `deadline` unless stopped; `answer` hears the click.
+    func countdown(_ what: String, until deadline: Date, answer: @escaping (Bool) -> Void) {
+        model.confirm = answer
+        show(.countdown(what, until: deadline), focus: false)
+    }
+
+    /// The confirmation was answered, by click, voice or its deadline.
     func endConfirm() {
         model.confirm = { _ in }
-        if case .confirm = model.mode { hide() }
+        switch model.mode {
+        case .confirm, .countdown: hide()
+        default: break
+        }
     }
 
     func windowDidResignKey(_ notification: Notification) {

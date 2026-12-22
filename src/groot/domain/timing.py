@@ -3,7 +3,11 @@
 A stage is a name and the milliseconds spent in it, summed over its passes:
 `model` (waiting for the model, one pass per round), `tool:<name>` (one tool,
 one pass per call) and the voice client's own stages: `voice:pause`,
-`voice:transcribe` and `voice:helper`.
+`voice:transcribe` and `voice:helper`. A Mac step's own time is split out of
+its tool stage into what the helper reported: `helper:act` (doing the step,
+including bringing the app forward), `helper:settle` (waiting for the screen to
+answer) and `helper:capture` (the screenshot), so the tool stage keeps only
+Groot's own share. `paused` is time the user held a task paused.
 Only names and numbers: never a question, an answer or a tool's arguments.
 """
 
@@ -16,6 +20,10 @@ from typing import Literal
 MODEL = "model"
 TOOL = "tool:"
 VOICE = "voice:"
+HELPER = "helper:"
+PAUSED = "paused"
+# What the Mac helper reports for each step, in milliseconds.
+HELPER_STAGES = ("act", "settle", "capture")
 # What the voice client measured before asking, sent with the question.
 type VoiceStage = Literal["pause", "transcribe", "helper"]
 
@@ -42,6 +50,14 @@ class Timings:
             yield
         finally:
             self.add(name, (time.monotonic() - started) * 1000)
+
+    def split(self, name: str, ms: float, parts: dict[str, int]) -> None:
+        """One pass of `name` that took `ms`, of which `parts` (stage to ms) were
+        spent elsewhere: each part gets its own stage and `name` the rest."""
+        inner = sum(parts.values())
+        for part, part_ms in parts.items():
+            self.add(part, part_ms)
+        self.add(name, max(0.0, ms - inner))
 
     def merge(self, other: "Timings") -> None:
         for name, stage in other.stages.items():

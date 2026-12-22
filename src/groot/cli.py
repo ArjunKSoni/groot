@@ -143,6 +143,7 @@ def cmd_ask(settings: Settings, args: argparse.Namespace) -> None:
         "can_control": args.control,
         "new_conversation": args.new,
         "in_session": args.session,
+        "steer": args.steer,
     }
     if args.screen:
         event["screen"] = client.take_screen(args.screen)
@@ -269,6 +270,21 @@ def cmd_todos(settings: Settings, args: argparse.Namespace) -> None:
             f"  (due {todo['due']}{', overdue' if todo['overdue'] else ''})" if todo["due"] else ""
         )
         print(f"[{todo['id']}] {todo['text']}{due}")
+
+
+def cmd_tasks(settings: Settings, args: argparse.Namespace) -> None:
+    board: dict[str, Any] = client.request(settings, "GET", "/tasks")
+    if args.json:
+        print(json.dumps(board))
+        return
+    if not board["tasks"]:
+        print("No tasks yet.")
+    for task in board["tasks"]:
+        print(f"[{task['id']}] {task['status']:<8} {task['title']}  ({task['updated']})")
+        for note in task["notes"]:
+            print(f"    {note['kind']}: {note['text']}")
+    for context in board["context"]:
+        print(f"context [{context['id']}] {context['text']}")
 
 
 def cmd_todo_done(settings: Settings, args: argparse.Namespace) -> None:
@@ -717,6 +733,11 @@ def _parser() -> argparse.ArgumentParser:
         "--control", action="store_true", help="the client can do steps on this Mac (the helper)"
     )
     ask.add_argument("--json", action="store_true", help="print the full result as one JSON line")
+    ask.add_argument(
+        "--steer",
+        action="store_true",
+        help="say it to the running task (stop, pause, continue, a correction, then ...)",
+    )
     ask.add_argument("--new", action="store_true", help="start fresh, not a follow-up")
     ask.add_argument(
         "--session",
@@ -738,6 +759,8 @@ def _parser() -> argparse.ArgumentParser:
     reject.add_argument("action_id")
     todos = sub.add_parser("todos", help="list your open to-dos")
     todos.add_argument("--json", action="store_true", help="machine-readable, for the helper")
+    tasks = sub.add_parser("tasks", help="queued, running and recent tasks, with notes")
+    tasks.add_argument("--json", action="store_true", help="machine-readable, for the helper")
     todo_done = sub.add_parser("todo-done", help="mark a to-do done")
     todo_done.add_argument("todo_id")
     memory = sub.add_parser("memory", help="what Groot has learned about you")
@@ -835,6 +858,7 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "confirm": cmd_confirm,
     "reject": cmd_reject,
     "todos": cmd_todos,
+    "tasks": cmd_tasks,
     "todo-done": cmd_todo_done,
     "memory": cmd_memory,
     "run-job": cmd_run_job,

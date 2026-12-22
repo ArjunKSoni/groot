@@ -2,12 +2,54 @@
 // working (listening, thinking, speaking, or showing an error or a stop). It
 // hides when Groot is idle. Clicks pass straight through it; it never takes
 // focus. On by default; ⌥⇧B turns it off or on, and the choice is remembered.
+// What Groot has to tell you ("Opened Chrome.", "Stopped.", an answer) shows in
+// a bubble beside it and fades after a few seconds; only what needs your yes
+// goes to the centre panel.
 
 import AppKit
 import SwiftUI
 
+/// The bubble's words; nil when there is nothing to say.
+@MainActor
+final class BuddyMessage: ObservableObject {
+    @Published var text: String?
+}
+
+private struct BuddyView: View {
+    @ObservedObject var model: SeedlingModel
+    @ObservedObject var message: BuddyMessage
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 6) {
+            SeedlingView(model: model)
+                .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+            if let text = message.text {
+                Text(text)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.primary)
+                    .lineLimit(12)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: Buddy.bubbleWidth, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(.primary.opacity(0.1)))
+                    .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
+                    .padding(.top, 8)
+            }
+        }
+        .fixedSize()
+        .padding(4)
+    }
+}
+
 @MainActor
 final class Buddy {
+    static let bubbleWidth: CGFloat = 300
+    private let message = BuddyMessage()
+    /// Bumped by every message, so only the latest one fades.
+    private var said = 0
     private static let enabledKey = "buddyEnabled"
     private static let offset = CGPoint(x: 24, y: 24)
     private let model: SeedlingModel
@@ -25,13 +67,43 @@ final class Buddy {
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         // A soft shadow keeps it readable on any window it passes over.
-        panel.contentView = NSHostingView(
-            rootView: SeedlingView(model: model).shadow(color: .black.opacity(0.3), radius: 2, y: 1))
+        panel.contentView = hosting
         return panel
     }()
 
+    private lazy var hosting = NSHostingView(rootView: BuddyView(model: model, message: message))
+
     init(model: SeedlingModel) {
         self.model = model
+    }
+
+    /// Shows `text` beside the seedling for long enough to read it, even once
+    /// Groot is idle again. Says whether it could (the buddy may be off).
+    @discardableResult
+    func say(_ text: String) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isEnabled, !text.isEmpty else { return false }
+        said += 1
+        let current = said
+        message.text = text
+        update()
+        resize()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Panel.readingTime(text)) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.said == current else { return }
+                self.message.text = nil
+                self.resize()
+                self.update()
+            }
+        }
+        return true
+    }
+
+    private func resize() {
+        hosting.layoutSubtreeIfNeeded()
+        let size = hosting.fittingSize
+        panel.setContentSize(size)
+        if visible { follow() }
     }
 
     /// Whether the buddy appears at all; it is on until the user turns it off.
@@ -44,7 +116,7 @@ final class Buddy {
 
     /// Shows or hides the buddy for Groot's state, which the model already holds.
     func update() {
-        let wanted = isEnabled && model.state != .idle
+        let wanted = isEnabled && (model.state != .idle || message.text != nil)
         if wanted && !visible {
             show()
         } else if !wanted && visible {
@@ -54,6 +126,7 @@ final class Buddy {
 
     private func show() {
         visible = true
+        resize()
         follow()
         panel.orderFrontRegardless()
         let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged]
@@ -78,7 +151,8 @@ final class Buddy {
         panel.orderOut(nil)
     }
 
-    /// Below and to the right of the cursor, kept on the cursor's screen.
+    /// Below and to the right of the cursor (with the bubble), kept on the
+    /// cursor's screen.
     private func follow() {
         let mouse = NSEvent.mouseLocation
         let size = panel.frame.size

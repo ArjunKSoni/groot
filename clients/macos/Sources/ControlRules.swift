@@ -41,6 +41,8 @@ enum ControlRules {
         "com.hnc.Discord", "com.microsoft.teams2", "org.whispersystems.signal-desktop", "com.facebook.archon",
     ]
 
+    private static let finder = "com.apple.finder"
+
     /// Words on a button that commit something to other people or can't be undone.
     private static let committing =
         #"\b(send|submit|post|publish|tweet|pay|buy|purchase|place order|checkout|check out|"#
@@ -96,6 +98,14 @@ enum ControlRules {
         if key == "return", sendingApps.contains(bundleID) {
             return .confirm("Press Return in \(app), which may send a message")
         }
+        let shortcut = modifiers.union([key])
+        // Quitting (apps ask about unsaved work themselves) and moving to the
+        // Bin (put back with ⌘Z) are undoable; emptying the Bin is not.
+        if bundleID == finder {
+            if shortcut == ["command", "shift", "delete"] || shortcut == ["command", "option", "shift", "delete"] {
+                return .confirm("Empty the Bin in Finder")
+            }
+        }
         return .allow
     }
 
@@ -125,6 +135,17 @@ enum ControlRules {
              .confirm("Press Return in Messages, which may send a message")),
             ("return in Chrome", key("return", modifiers: [], app: "Chrome", bundleID: "com.google.Chrome"), .allow),
             ("command+l", key("l", modifiers: ["command"], app: "Chrome", bundleID: "com.google.Chrome"), .allow),
+            ("quit", key("q", modifiers: ["command"], app: "Pages", bundleID: "com.apple.iWork.Pages"),
+             .allow),
+            ("to the Bin", key("delete", modifiers: ["command"], app: "Finder", bundleID: "com.apple.finder"),
+             .allow),
+            ("empty the Bin", key("delete", modifiers: ["command", "shift"], app: "Finder", bundleID: "com.apple.finder"),
+             .confirm("Empty the Bin in Finder")),
+            ("empty the Bin at once", key("delete", modifiers: ["command", "option", "shift"], app: "Finder",
+                                          bundleID: "com.apple.finder"), .confirm("Empty the Bin in Finder")),
+            ("delete a character", key("delete", modifiers: [], app: "Finder", bundleID: "com.apple.finder"), .allow),
+            ("command+delete in a text editor", key("delete", modifiers: ["command"], app: "TextEdit",
+                                                    bundleID: "com.apple.TextEdit"), .allow),
             ("stroke on a canvas", drag(from: canvas, to: canvas), .allow),
             ("file onto Trash", drag(from: Spot(label: "Notes.txt", app: "Finder", bundleID: "com.apple.finder"),
                                      to: Spot(label: "Trash", app: "Dock", bundleID: "com.apple.dock")),

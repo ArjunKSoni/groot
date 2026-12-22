@@ -232,6 +232,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 voiceAnswering = true
                 hotkeys?.setEscape(true)
                 setStatus(.thinking)
+            case "working":
+                // Armed: Groot acts while still listening, so no spinner.
+                voiceAnswering = true
+                hotkeys?.setEscape(true)
+                setStatus(.listening)
             case "speaking": if voiceAnswering { setStatus(.speaking) }
             case "stopped": finishVoice(); setStatus(.stopped)
             case "error": finishVoice(); setStatus(.error)
@@ -252,20 +257,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let text = reply.fill, let target = focus {
                 Task {
                     let result = await Filler.perform(text, into: target)
-                    if result != "Filled." { panel.show(.problem(result)) }
+                    if result != "Filled." { tell(result) }
                 }
             }
             if let proposal = reply.proposals.first {
                 panel.show(.review(proposal))
-            } else if !reply.speak {
-                // Nothing is read aloud: the result stays in the panel, without
-                // taking the keyboard from the app the task just used.
-                let answer = Answer(question: voiceQuestion, text: reply.answer, note: nil, waiting: [])
-                panel.show(.answer(answer), focus: false)
+            } else {
+                // Beside the buddy, never taking the keyboard from the app in front.
+                tell(reply.answer, question: voiceQuestion)
             }
             Task { await refreshProposals() }
         case "error":
-            if !control.isAsking { panel.show(.problem(event.message ?? "Voice failed.")) }
+            if !control.isAsking { tell(event.message ?? "Voice failed.") }
         default: break
         }
     }
@@ -276,6 +279,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             voice.send("stop")
             finishVoice()
             setStatus(.stopped)
+            tell("Stopped.")
         }
         guard typedBusy else { return }
         control.stop()
@@ -309,14 +313,20 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hotkeys?.setEscape(false)
         if stopped {
             panel.hide()
+            tell("Stopped.")
         } else if output.status == 0, let reply = try? JSONDecoder().decode(Reply.self, from: Data(output.stdout.utf8)) {
             var filled: String?
             if let text = reply.fill, let target { filled = await Filler.perform(text, into: target) }
             setStatus(.idle)
             panel.model.draft = ""
             let note = filled.map { $0 == "Filled." ? "Typed into the field you were in." : $0 }
-            let answer = Answer(question: question, text: reply.answer, note: note, waiting: reply.proposals)
-            panel.show(.answer(answer), focus: filled == nil && !control.didControl)
+            if reply.proposals.isEmpty {
+                tell(reply.answer, question: question, note: note)
+            } else {
+                // Writes wait for the user's yes: they stay in the centre.
+                let answer = Answer(question: question, text: reply.answer, note: note, waiting: reply.proposals)
+                panel.show(.answer(answer), focus: filled == nil && !control.didControl)
+            }
         } else {
             problem("Groot couldn't answer. \(output.error)")
         }
@@ -353,8 +363,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         stopAnswer()
         typedBusy = true
         voice.send("pause")
-        panel.show(.thinking(question), focus: false)
-        panel.releaseFocus()
+        if buddy.isEnabled {
+            // The buddy by the cursor shows Groot working; the centre stays clear.
+            panel.hide()
+        } else {
+            panel.show(.thinking(question), focus: false)
+            panel.releaseFocus()
+        }
         let front = typedFront
         let target = typedTarget
         Task {
@@ -390,12 +405,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Task {
             let output = await Groot.run(run ? ["confirm", proposal.id, "--yes"] : ["reject", proposal.id])
             panel.model.busy = false
+            panel.hide()
             if output.status == 0 {
                 let outcome = output.stdout.split(separator: "\n").last.map(String.init) ?? ""
-                panel.show(.result(title: run ? "Done" : "Rejected", text: outcome, failed: false))
+                tell(outcome.isEmpty ? (run ? "Done." : "Rejected.") : outcome, title: run ? "Done" : "Rejected")
             } else {
                 let title = run ? "Couldn't run it" : "Couldn't reject it"
-                panel.show(.result(title: title, text: output.error, failed: true))
+                tell("\(title). \(output.error)", title: title, failed: true)
             }
             await refreshProposals()
         }
@@ -566,12 +582,44 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// A typed question went wrong: said in the panel, under the question, which
-    /// stays in the field to ask again.
+    /// A typed question went wrong: said beside the buddy (or in the panel,
+    /// under the question, when the buddy is off).
     private func problem(_ message: String) {
         setStatus(.error)
         chime("Basso")
-        panel.show(.problem(message))
+        if buddy.say(message) {
+            hideMessagePanel()
+        } else {
+            panel.show(.problem(message))
+        }
+    }
+
+    /// What Groot has to tell you goes beside the buddy and fades; the centre
+    /// panel is only for what needs your yes. With the buddy off, the panel
+    /// shows it instead (and fades it too).
+    private func tell(
+        _ text: String, question: String = "", note: String? = nil, title: String? = nil, failed: Bool = false
+    ) {
+        let shown = [text, note ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
+        guard !shown.isEmpty else { return }
+        if buddy.say(shown) {
+            hideMessagePanel()
+        } else if let title {
+            panel.show(.result(title: title, text: shown, failed: failed), focus: false)
+        } else {
+            panel.show(.answer(Answer(question: question, text: text, note: note, waiting: [])), focus: false)
+        }
+    }
+
+    /// Takes away a panel that only showed a question or a message, never one
+    /// that waits for the user.
+    private func hideMessagePanel() {
+        guard panel.isVisible else { return }
+        switch panel.model.mode {
+        case .thinking, .problem, .result: panel.hide()
+        case .answer(let answer) where answer.waiting.isEmpty: panel.hide()
+        default: break
+        }
     }
 
 }
@@ -588,7 +636,11 @@ enum Main {
             let control = ControlRules.selfTest()
             let confirm = SpokenAnswer.selfTest()
             let input = ControlInputTests.run()
-            exit(fill && control && confirm && input ? 0 : 1)
+            let held = ControlHeldTests.run()
+            let annotate = AnnotationTests.run()
+            let review = ReviewCountdown.selfTest()
+            let geometry = MainActor.assumeIsolated { GeometryTests.run() }
+            exit(fill && control && confirm && input && held && annotate && review && geometry ? 0 : 1)
         }
         if arguments.count >= 3, arguments[1] == "--listen" {
             Task {

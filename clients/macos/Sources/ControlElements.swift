@@ -22,6 +22,9 @@ enum Elements {
     private static let searchLimit = 4000
     /// Apps already asked to expose their web content (Chrome, Electron apps).
     private static var opened: Set<pid_t> = []
+    /// Of those, the ones Groot switched it on for: set back when the question
+    /// ends, so an app is left as Groot found it (the setting costs it speed).
+    private static var switchedOn: Set<pid_t> = []
 
     struct Found {
         let element: AXUIElement
@@ -41,9 +44,17 @@ enum Elements {
         if candidates.isEmpty, !opened.contains(window.pid) {
             // Chrome and Electron apps build their web content's tree only when asked.
             opened.insert(window.pid)
-            AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-            try await Task.sleep(for: .milliseconds(400))
-            candidates = search(app, for: wanted, roles: roles, in: window)
+            let wasOn = (AX.value(app, "AXManualAccessibility") as? Bool) == true
+            if !wasOn,
+                AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success
+            {
+                switchedOn.insert(window.pid)
+            }
+            // The tree is built in the background: look again until it shows up.
+            for _ in 0..<8 where candidates.isEmpty {
+                try await Task.sleep(for: .milliseconds(50))
+                candidates = search(app, for: wanted, roles: roles, in: window)
+            }
         }
         let ranked = candidates.sorted {
             ($0.score, hypot($0.center.x - point.x, $0.center.y - point.y))
@@ -60,6 +71,16 @@ enum Elements {
             ranked.isEmpty
                 ? "There is no control named “\(name)” in that window. Click by its position alone."
                 : "The control named “\(name)” is covered or off screen. Take a new screenshot.")
+    }
+
+    /// Switches web content's tree back off in the apps Groot switched it on in.
+    static func restore() {
+        for pid in switchedOn where NSRunningApplication(processIdentifier: pid)?.isTerminated == false {
+            AXUIElementSetAttributeValue(
+                AXUIElementCreateApplication(pid), "AXManualAccessibility" as CFString, kCFBooleanFalse)
+        }
+        switchedOn.removeAll()
+        opened.removeAll()
     }
 
     private struct Candidate {

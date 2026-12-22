@@ -26,7 +26,7 @@ from openai.types.responses import (
 )
 from openai.types.shared_params import Reasoning
 
-from groot.config import Settings
+from groot.config import Effort, Settings
 from groot.errors import AuthError, LLMError
 from groot.llm.base import (
     SCREENSHOT_LIMIT,
@@ -106,8 +106,12 @@ class ChatGPTProvider(BaseLLMProvider):
             and model.get("supported_in_api", True)
         ]
 
-    def open_session(self, *, system: str, tools: Sequence[ToolSpec]) -> LLMSession:
-        return ChatGPTSession(self, system=system, tools=[to_tool_param(t) for t in tools])
+    def open_session(
+        self, *, system: str, tools: Sequence[ToolSpec], effort: Effort | None = None
+    ) -> LLMSession:
+        return ChatGPTSession(
+            self, system=system, tools=[to_tool_param(t) for t in tools], effort=effort
+        )
 
     async def complete_structured(
         self, *, system: str, prompt: str, schema: dict[str, Any]
@@ -134,13 +138,14 @@ class ChatGPTProvider(BaseLLMProvider):
         input: list[ResponseInputItemParam],
         tools: list[FunctionToolParam],
         text: ResponseTextConfigParam | None = None,
+        effort: Effort | None = None,
     ) -> Response:
         """Stream one request and return the finished response.
 
         A response that stopped early (`response.incomplete`) is returned for
         the caller to map; a failed or broken stream is an LLMError.
         """
-        reasoning: Reasoning = {"effort": self.settings.effort}
+        reasoning: Reasoning = {"effort": effort or self.settings.effort}
         with mapped_errors(SERVICE, credentials_hint=LOGIN_HINT), _plan_errors():
             stream = await self.client().responses.create(
                 model=self.model,
@@ -187,9 +192,15 @@ def _plan_errors() -> Iterator[None]:
 
 class ChatGPTSession(LLMSession):
     def __init__(
-        self, provider: ChatGPTProvider, *, system: str, tools: list[FunctionToolParam]
+        self,
+        provider: ChatGPTProvider,
+        *,
+        system: str,
+        tools: list[FunctionToolParam],
+        effort: Effort | None = None,
     ) -> None:
         self._provider = provider
+        self._effort = effort
         self._system = system
         self._tools = tools
         self._input: list[ResponseInputItemParam] = []
@@ -236,7 +247,7 @@ class ChatGPTSession(LLMSession):
 
     async def complete(self) -> ModelTurn:
         response = await self._provider.create(
-            instructions=self._system, input=self._input, tools=self._tools
+            instructions=self._system, input=self._input, tools=self._tools, effort=self._effort
         )
         # Replayed unchanged next turn: messages, tool calls and reasoning.
         self._input.extend(

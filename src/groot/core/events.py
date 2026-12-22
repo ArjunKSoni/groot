@@ -27,6 +27,9 @@ class UserMessage(BaseModel):
     new_conversation: bool = False
     # Said in a conversation session: follows up however long the pause was.
     in_session: bool = False
+    # Said while a task was running, to that task: a stop, a pause, a
+    # correction or something to do next. Never starts a task of its own.
+    steer: bool = False
     # What the voice client spent before asking, in milliseconds: waiting for
     # the pause that ends a question, turning speech into text, and for the Mac
     # helper to take the question. Numbers only, for `groot perf`.

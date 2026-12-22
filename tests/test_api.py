@@ -11,12 +11,13 @@ from groot.agent.loop import AgentLoop
 from groot.api.app import create_app
 from groot.api.auth import create_token
 from groot.bootstrap import Services
-from groot.config import Settings
+from groot.config import Effort, Settings
 from groot.core.actions import ActionExecutor
 from groot.core.handler import EventHandler
 from groot.core.history import History
 from groot.core.jobs.base import JobResult
 from groot.core.memories import Memories
+from groot.core.tasks import TaskBoard
 from groot.core.todos import TodoList
 from groot.domain.permissions import PermissionLevel
 from groot.errors import LLMError
@@ -47,7 +48,9 @@ class FailingSession(ScriptedSession):
 
 
 class FailingProvider(ScriptedProvider):
-    def open_session(self, *, system: str, tools: object) -> LLMSession:
+    def open_session(
+        self, *, system: str, tools: object, effort: Effort | None = None
+    ) -> LLMSession:
         return FailingSession(self)
 
 
@@ -102,6 +105,7 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
                 request_log=log,
                 actions=ActionExecutor(hub, store, ttl=timedelta(minutes=30)),
                 todos=TodoList(hub),
+                tasks=TaskBoard(hub),
                 history=History(hub, writes, store),
                 memories=Memories(hub),
             )

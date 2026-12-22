@@ -11,7 +11,7 @@ import json
 import re
 from collections.abc import Sequence
 from contextlib import AsyncExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import TracebackType
 from typing import Any, Self
 
@@ -52,6 +52,9 @@ class CallResult:
     is_error: bool
     # The last JPEG or PNG the tool returned, such as the screen after a step.
     image: ImageInput | None = None
+    # Where a first-party tool's own time went, in ms per stage (a Mac step's
+    # `helper:act`, `helper:settle`...). Numbers only; never shown to the model.
+    timings: dict[str, int] = field(default_factory=dict)
 
 
 _RUNS_UNASKED = frozenset({PermissionLevel.READ, PermissionLevel.PRIVATE_WRITE})
@@ -230,7 +233,22 @@ class ToolHub:
         content = "\n".join(parts)
         if tool.server.added and len(content) > ADDED_RESULT_LIMIT:
             content = content[:ADDED_RESULT_LIMIT] + "\n[result cut short]"
-        return CallResult(content=content, is_error=result.is_error, image=image)
+        timings = {} if tool.server.added else _timings(result.structured_content)
+        return CallResult(content=content, is_error=result.is_error, image=image, timings=timings)
+
+
+def _timings(structured: object) -> dict[str, int]:
+    """The stage timings a first-party server put in its structured result."""
+    if not isinstance(structured, dict):
+        return {}
+    timings = structured.get("timings")
+    if not isinstance(timings, dict):
+        return {}
+    return {
+        str(name): int(ms)
+        for name, ms in timings.items()
+        if isinstance(ms, int | float) and not isinstance(ms, bool) and 0 <= ms < 600_000
+    }
 
 
 def _reason(exc: BaseException) -> str:

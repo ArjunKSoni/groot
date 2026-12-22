@@ -37,6 +37,40 @@ click into another app during a task, Groot brings its app back at the next
 step. Each screenshot shows the display that app is on, so it works on any
 display. Screenshots can still include other windows on that display.
 
+## Talking over a task
+
+You don't have to wait for Groot to finish. In a conversation (⌥⇧/), the
+microphone stays open while a task runs, and what you say goes to that task:
+
+| Say | Groot |
+| --- | --- |
+| "stop", "cancel that", "never mind" | Stops at once, even mid-thought, and lets go of anything it holds |
+| "hold on", "wait a second", "pause" | Pauses before its next step and waits (up to 10 minutes) |
+| "continue", "go ahead", "carry on" | Picks up again, looking at the screen first, since it may have changed |
+| "no, the other one", "actually make it blue", "wait, use Safari" | Takes the correction in your words and carries on from where things are now |
+| "then open my calendar", "after that, email it to Ariel" | Does that next, as soon as this task is done |
+| "Groot, also mute the tab" | Anything after the wake phrase goes to the task too |
+| "that's all", "you can stop now" | Stops and ends the conversation |
+
+Everything else said while it works (filler, someone else talking, a video)
+is dropped on the device and never reaches the task. A steer is answered at
+once in the panel ("Got it.", "Paused.") and never read aloud. A step already
+sent to your Mac is never cut off halfway; the one after it is what changes.
+When a confirmation card is up, the microphone answers the card only.
+
+From a terminal, `groot ask --steer "stop"` does the same.
+
+## Tasks
+
+Every request is a task on Groot's task board: queued, running, paused, done,
+stopped or failed, with its title, the corrections you made and any progress
+notes. Tasks on the Mac run one at a time (there is one pointer): a typed
+request that arrives while another runs waits its turn. The model can give a
+task a better title, leave progress notes on a long one so it can be picked
+up again, and keep context notes for later tasks ("the budget is the Q3
+tab"). See them with `groot tasks`. They live in `tasks.db`, only on your
+Mac, and finished ones go after `task_retention_days` (7).
+
 ## Several displays
 
 With more than one display, every screenshot tells the model which one it
@@ -54,6 +88,19 @@ So "move Chrome to my other monitor" or "on my second screen, click Reply" work
 as tasks. If a display is unplugged or changes resolution after a screenshot,
 Groot refuses the next click on it and takes a new look.
 
+## Seeing more
+
+- **Zoom** looks at part of the last screenshot at the screen's full
+  resolution, for small text, icons or an exact spot. Until the next
+  screenshot, clicks are in the zoomed picture's pixels.
+- Every screenshot says where **your pointer** is. When it's outside the
+  picture, Groot is told which edge it lies beyond, so the cursor never hides
+  what it needs to see and it knows where you are looking.
+- **list_windows** lists windows on every display and desktop (Spaces);
+  **focus_window** brings one forward, switching desktop if needed.
+- **read_focus** says which app, window and field has the keyboard, what the
+  field holds and what is selected (never a password field's contents).
+
 ## Waiting for the screen
 
 After each step Groot waits only until the screen has answered, instead of a
@@ -64,6 +111,17 @@ display, then looks again every few hundredths of a second:
 | --- | --- | --- | --- |
 | click, key, typing, scroll, drag, moving a window | the screen changed, then held still for 0.2 s | 0.8 s | 1.5 s |
 | opening an app or a web address | the screen changed, then held still for 0.5 s | 3 s | 4 s |
+
+Bringing an app forward, raising a window, clicking into a field and asking
+a web page for its controls also wait only until they are ready, not a fixed
+time. Switching to another desktop still waits a quarter of a second: its
+slide animation gives nothing to watch.
+
+When the next few steps don't need a look in between (click the search box,
+type, press Return), the model sends them as one `do_steps` call: each step
+goes through the same checks, but the screen is captured and sent to the
+model once, at the end (or at the first step that fails). That saves a model
+round and a screenshot for every step it groups.
 
 A small change, such as a checkbox ticking, counts. When nothing changed, the
 step's note says "The screen didn't change.", so the model doesn't take a
@@ -139,6 +197,23 @@ box: the steps go to the helper over loopback only.
   Groot itself are never controlled. They're also left out of screenshots, so
   the model never sees them. Password fields are never typed into. Shortcuts
   that log out, lock the screen or force-quit are refused.
+- **Messages sit by the cursor.** What Groot tells you ("Opened Chrome.",
+  "Stopped.", an answer) shows in a bubble beside the seedling by your cursor
+  and fades after a few seconds (longer for longer text). The centre panel is
+  only for what needs your yes (a review, a confirmation, a countdown) and
+  for typing a question. With the buddy off (⌥⇧B), messages show in the
+  panel and fade there.
+- **Quiet unless needed.** After a step Groot shows a few words and says
+  nothing; it speaks only what you can't see on screen, a failure, or a
+  question. It never reads out the screen unless you ask, and doesn't ask
+  "should I…?" when what you want is clear.
+- **Your work is kept.** Emptying the Bin asks you first; quitting an app
+  (the app asks about unsaved work) and moving files to the Bin (⌘Z puts them
+  back) don't. The model is told to rely
+  on an app's own saving and never close unsaved work unless you asked.
+- **Left as found.** Groot turns on Chrome's and Electron apps' page
+  structure to find controls by name; it turns it off again when the task
+  ends.
 
 ## Instant commands
 
@@ -168,6 +243,37 @@ the helper, only while it answers, stopped by Esc, and under the same
 the model starts from what's on screen. Turn them off with
 `groot settings set instant_commands false`.
 
+## Pointer and keys
+
+Groot clicks with the left, right or middle button, once, twice or three
+times, with modifiers held (⌘-click, ⇧-click). It can hover to show a
+tooltip, press and hold a button, move while holding it and let go later, and
+hold a key or a modifier across steps (hold ⇧ while clicking several items).
+Anything held is let go when the task ends, at Esc, when you stop or pause it
+or correct it, and whenever the model asks (`release_all`), so a key is never
+left down. It types text exactly as given, then reads the field back and tells
+the model what it now holds, so a mistyped search or address is caught before
+Return. It presses any key, including , . / ; ' - = ` and \.
+
+## Pointing things out
+
+Groot can draw on your screen to show you something: arrows, lines, boxes,
+circles, a pen or a translucent highlighter, text, and labels on a colored
+background, in any of eight colors or a hex color. It can select, move,
+resize, copy, paste and erase what it drew. Drawings are on a click-through
+layer: they never take a click, never reach an app and are never in a
+screenshot. They go when the answer ends, unless the model keeps them for up
+to ten minutes, and the model is told to erase any that no longer apply.
+
+## Timed steps
+
+"In 10 seconds, click Record" or "show me before you rename it" work: Groot
+can wait up to a minute (Esc ends the wait), wait until a named control
+appears (quicker than a fixed wait), or show a **review** card ("In 5 seconds
+I'll rename the file to Q3 budget") with a countdown. Say "stop", press Esc or
+click Stop and it doesn't happen; click Do it now to go ahead at once. A
+review never replaces the confirmation for sending, buying or deleting.
+
 ## Drawing and dragging
 
 A drag stays within one window. Groot presses at the first point, moves
@@ -191,7 +297,8 @@ refused for the rest of the conversation (say "new question" to start fresh).
 ## Limits
 
 - One step takes a few seconds (waiting for the screen, a screenshot and a
-  model call), so a task with ten steps takes about half a minute.
+  model call), so a task with ten steps takes about half a minute; steps
+  grouped with `do_steps` share one model call.
 - Groot can't see an app on another desktop without switching to it, so a
   task in a full-screen app takes over that screen while it runs.
 - It can't click the menu bar or the Dock: it opens apps and addresses

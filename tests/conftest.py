@@ -9,7 +9,7 @@ import pytest
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from groot.config import REPO_ROOT, Settings
+from groot.config import REPO_ROOT, Effort, Settings
 from groot.domain.calendar import HoldCalendar
 from groot.integrations.google.mcp import GoogleMCP
 from groot.integrations.google.oauth import GoogleTokenStore, OAuthClient
@@ -163,10 +163,14 @@ class ScriptedProvider(BaseLLMProvider):
         self.user_texts: list[str] = []
         self.user_images: list[ImageInput | None] = []
         self.outcomes: list[ToolOutcome] = []
+        self.efforts: list[Effort | None] = []
 
-    def open_session(self, *, system: str, tools: Sequence[ToolSpec]) -> LLMSession:
+    def open_session(
+        self, *, system: str, tools: Sequence[ToolSpec], effort: Effort | None = None
+    ) -> LLMSession:
         self.systems.append(system)
         self.tools = list(tools)
+        self.efforts.append(effort)
         return ScriptedSession(self)
 
     @property
@@ -199,4 +203,7 @@ class FakeHelper:
             raise ToolError(self._refusal)
         if command["action"] == "confirm":
             return HelperReply(note="The user said yes.")
+        if command.get("observe") is False:
+            # As the helper does: a step asked not to look returns no screenshot.
+            return HelperReply(note=self._note)
         return HelperReply(note=self._note, screen=self.screen)
