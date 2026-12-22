@@ -32,7 +32,7 @@ those.
 | `config.py`, `errors.py` | Settings and the error hierarchy | nothing |
 | `domain/` | Shared concepts: `CalendarEvent`, `MailMessage`, verdicts, permission levels and the policy, text hygiene, request timings | config, errors |
 | `llm/` | The neutral model interface, the Anthropic, ChatGPT-plan, OpenAI and OpenAI-compatible (OCP) adapters, the ChatGPT sign-in, the registry | config, errors, domain |
-| `notify/` | The one outbound path (a macOS banner, or one fixed Telegram or Discord chat), used only by jobs | config, errors, domain |
+| `notify/` | Jobs deliver to each selected channel with one fixed destination per channel | config, errors, domain |
 | `tools/` | The server registry (Groot's own `config/servers.toml` and yours in `~/.groot/servers.toml`), managing it (`manage.py`, for `groot mcp` and Settings), the one MCP connection (`connect.py`) and the hub | config, domain, llm |
 | `storage/` | SQLite schema and repositories: request log with stage timings, pending actions, the write log, alerts, briefings | domain, llm |
 | `memory/` | Reading `profile.md` | config |
@@ -126,7 +126,7 @@ hand the question to the model.
 gather data in code through internal read tools (`rules__mail_scan`), triage
 mail with the same `agent/triage.py` that `groot eval-mail` measures, and give the
 model **no tools at all** when writing a briefing. Code then sends the text,
-stripped of links, to the one recipient you configured. Mail alerts involve no
+stripped of links, to you on each channel you selected. Mail alerts involve no
 model: sender and subject, when an `alert` rule fires.
 
 ## A write, end to end
@@ -178,7 +178,8 @@ add it to the `Event` union, and add a branch in `EventHandler.handle`.
 `llm/<vendor>.py` and add one line to `llm/registry.py`.
 
 **A new notification channel**: subclass `Notifier` in `notify/` and add it to
-`notify/registry.py`. It must send to one fixed recipient.
+`notify/registry.py` and `NOTIFY_CHANNELS` in `config.py`. Each channel must send
+to one fixed recipient.
 
 **A new rule**: mail rules are data in `~/.groot/rulebook.toml` (check with
 `groot rules-check`). Calendar rules are code in

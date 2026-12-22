@@ -22,6 +22,48 @@ def env(tmp_path: Path) -> Path:
     return path
 
 
+def test_notification_checkboxes_round_trip_through_settings(env: Path) -> None:
+    # Arrange
+    with env.open("a") as file:
+        file.write("GROOT_DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/1/token\n")
+
+    # Act
+    change(env, "notify_channel", "macos, discord,macos")
+    data = catalog(Settings(_env_file=env), env)
+
+    # Assert
+    row = next(entry for entry in data["settings"] if entry["name"] == "notify_channel")
+    assert row["kind"] == "multiselect"
+    assert row["choices"] == ["macos", "telegram", "discord"]
+    assert row["value"] == "macos,discord"
+    assert row["default"] == "none"
+
+
+def test_clearing_the_last_notification_box_disables_delivery(env: Path) -> None:
+    # Arrange
+    change(env, "notify_channel", "macos")
+
+    # Act
+    change(env, "notify_channel", "none")
+    settings = Settings(_env_file=env)
+
+    # Assert
+    assert settings.notify_channel == "none"
+
+
+@pytest.mark.parametrize("value", ["none,macos", "macos,email", "macos,", "", "macos,discord"])
+def test_invalid_or_unconfigured_channels_leave_settings_intact(env: Path, value: str) -> None:
+    # Arrange
+    original = env.read_text()
+
+    # Act & Assert
+    with pytest.raises(ConfigError):
+        change(env, "notify_channel", value)
+
+    # Assert
+    assert env.read_text() == original
+
+
 def test_catalog_describes_every_setting_without_exposing_secrets(
     settings: Settings, env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

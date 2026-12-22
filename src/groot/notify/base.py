@@ -1,13 +1,16 @@
-"""Notifiers: the one outbound path, to one fixed recipient you configure.
+"""Notifiers deliver to one fixed recipient per channel you select.
 
 The model never gets a notifier as a tool. Jobs call it with finished text,
 which is stripped of links first, and channels turn previews off as well.
 """
 
+import asyncio
+import logging
 from abc import ABC, abstractmethod
 from typing import ClassVar
 
 from groot.domain.text import strip_links, truncate
+from groot.errors import NotifyError
 
 TITLE_LIMIT = 120
 
@@ -39,6 +42,35 @@ class Notifier(ABC):
 
     async def _speak(self, text: str) -> None:
         return None
+
+
+class MultiNotifier(Notifier):
+    """Jobs record delivery once per item, so retry only if every channel failed."""
+
+    def __init__(self, channels: list[Notifier], *, require_all: bool = False) -> None:
+        self.channels = channels
+        self.name = ", ".join(channel.name for channel in channels)
+        self.require_all = require_all
+
+    async def _deliver(self, title: str, body: str) -> None:
+        async def attempt(channel: Notifier) -> str | None:
+            try:
+                await channel.send(title, body)
+            except NotifyError:
+                return channel.name
+            return None
+
+        results = await asyncio.gather(*(attempt(channel) for channel in self.channels))
+        failed = [name for name in results if name is not None]
+        if failed:
+            message = f"Notification delivery failed on {', '.join(failed)}"
+            if self.require_all or len(failed) == len(self.channels):
+                raise NotifyError(message)
+            logging.getLogger(__name__).warning(message)
+
+    async def _speak(self, text: str) -> None:
+        for channel in self.channels:
+            await channel.announce(text)
 
 
 class NullNotifier(Notifier):

@@ -32,7 +32,7 @@ private struct Setting: Identifiable, Decodable {
 
     var id: String { name }
     var initial: String { kind == "secret" ? "" : value.text }
-    var typed: Bool { !["bool", "choice"].contains(kind) }
+    var typed: Bool { !["bool", "choice", "multiselect"].contains(kind) }
     var resettable: Bool { in_env_file && `default` != nil }
 
     func label(for choice: String) -> String {
@@ -53,6 +53,7 @@ private struct Setting: Identifiable, Decodable {
     /// `voice_tts_voice` in Voice is "Text to speech voice": the group's own
     /// name is dropped, and the short forms are spelled out.
     var title: String {
+        if name == "notify_channel" { return "Notification channels" }
         var words = name.split(separator: "_").map(String.init)
         if words.count > 1, words.first == group.lowercased(), words.dropFirst() != ["enabled"] {
             words.removeFirst()
@@ -238,6 +239,14 @@ private struct SettingRow: View {
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
+        case "multiselect":
+            VStack(alignment: .leading, spacing: 7) {
+                ForEach(entry.choices, id: \.self) { choice in
+                    Toggle(entry.label(for: choice), isOn: selection(for: choice))
+                        .toggleStyle(.checkbox)
+                }
+            }
+            .frame(width: 220, alignment: .leading)
         case "choice":
             Picker(entry.title, selection: Binding(get: { draft }, set: choose)) {
                 ForEach(entry.choices, id: \.self) { choice in
@@ -297,6 +306,16 @@ private struct SettingRow: View {
                 help: entry.kind == "secret" ? "Clear the saved value" : "Restore \(entry.default?.text ?? "")"
             ) { Task { await preferences.save(entry, nil) } }
         }
+    }
+
+    private func selection(for choice: String) -> Binding<Bool> {
+        Binding(
+            get: { draft.split(separator: ",").contains(Substring(choice)) },
+            set: { enabled in
+                let current = Set(draft.split(separator: ",").map(String.init))
+                let selected = entry.choices.filter { $0 == choice ? enabled : current.contains($0) }
+                choose(selected.isEmpty ? (entry.default?.text ?? "") : selected.joined(separator: ","))
+            })
     }
 
     /// A switch or a menu applies at once, and goes back if the CLI refuses it.
