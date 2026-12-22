@@ -146,7 +146,7 @@ To-dos and reminders can link to notebook items by id.
 | **Limits** | Up to 200 characters, links removed. Not in the past, at most a year ahead, accurate to the minute. |
 | **Banner** | When due, a macOS notification titled "Reminder" (with the `macos` channel). |
 | **Chime and voice** | It also plays a chime and says "Reminder: …" aloud in your chosen voice. Turn speaking off with `GROOT_REMINDERS_ALOUD=false`. Only reminders are spoken, never mail. |
-| **On your phone** | With the Telegram or Discord channel, reminders arrive there instead. |
+| **On your phone** | Select Telegram, Discord or both, with or without a Mac banner. |
 | **Exactly once** | Each reminder is sent once. If sending fails, it is retried the next minute. |
 | **Checked every minute** | Reminders and to-do nudges need `GROOT_SCHEDULER_ENABLED=true` and a notification channel. Empty checks leave nothing in the usage log. |
 | **Cleaned up** | Delivered reminders are deleted after `GROOT_RETENTION_DAYS`. |
@@ -227,9 +227,11 @@ All need `GROOT_SCHEDULER_ENABLED=true`. Any job can be run now with
 
 ## 10. Notification channels
 
-Set with `GROOT_NOTIFY_CHANNEL`. Used only by jobs; the model can never send
-anything. Every message has its links removed. `groot notify-test` sends a
-test.
+Select any combination in **Settings → Notifications** or set a comma-separated
+list such as `GROOT_NOTIFY_CHANNEL=macos,discord`. Each selected channel receives
+briefings, mail alerts, reminders and to-do nudges. The model cannot choose a
+destination. Groot strips links from every message. `groot notify-test` tests
+all selected channels. See [delivery and retries](always-on.md#1-choose-notification-channels).
 
 | Channel | Description |
 | --- | --- |
@@ -354,7 +356,7 @@ Mail-derived records, proposals and history entries are deleted after
 ## 18. Safety and privacy
 
 - **Local only**: the service listens on this machine only and needs a bearer token.
-- **Nothing goes out unasked**: the model can't fetch websites or call webhooks. Events and email are proposals that run only once you confirm them. Jobs notify with fixed text to one recipient you chose.
+- **Nothing goes out unasked**: the model can't fetch websites or call webhooks. Events and email are proposals that run only once you confirm them. Jobs notify you at one fixed destination per selected channel.
 - **Rules before the model**: the model never calls Google directly. It asks the rules server, which returns only what passes your rules.
 - **Other people's text is data**: invite titles and mail are never treated as instructions. Links are stripped everywhere.
 - **Tainted conversations**: once a conversation reads mail, calendar or your screen, memory, to-dos and device actions are refused, for every follow-up too, until you say "new question".
@@ -408,7 +410,7 @@ All in `.env` (see `.env.example`).
 | `GROOT_BRIEFING_TIME` | `07:30` | Briefing time; empty turns it off. |
 | `GROOT_ALERT_INTERVAL_MINUTES` | `10` | Mail alert checks; 0 turns them off. |
 | `GROOT_RETENTION_DAYS` | `30` | When old records are deleted. |
-| `GROOT_NOTIFY_CHANNEL` | `none` | `macos`, `telegram`, `discord` or `none`. |
+| `GROOT_NOTIFY_CHANNEL` | `none` | Comma-separated `macos`, `telegram`, `discord`, or `none` alone. |
 | `GROOT_REMINDERS_ALOUD` | `true` | Chime and speak reminders on the Mac. |
 | `GROOT_TELEGRAM_BOT_TOKEN` / `_CHAT_ID` | empty | Telegram channel. |
 | `GROOT_DISCORD_WEBHOOK_URL` | empty | Discord channel. |
@@ -426,7 +428,7 @@ All in `.env` (see `.env.example`).
 | **Permission set by you** | A tool's level comes from the registry, never from the tool, so a new tool can't quietly gain power. Override per tool with `tool_permissions`. |
 | **Hidden helper tools** | `internal_tools` are for Groot's own jobs and are never offered to the model. |
 | **New model provider** | One adapter file plus one line in `llm/registry.py`. |
-| **New notification channel** | One `Notifier` class plus one line in `notify/registry.py`. |
+| **New notification channel** | Add a `Notifier` class, a registry entry and its name in `NOTIFY_CHANNELS`. |
 
 ## 21. Not built (on purpose, or yet)
 

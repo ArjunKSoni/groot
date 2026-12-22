@@ -1,14 +1,22 @@
 """Notifier registry: a new channel is a new Notifier plus one branch here."""
 
 from groot.config import Settings
-from groot.notify.base import Notifier, NullNotifier
+from groot.errors import ConfigError
+from groot.notify.base import MultiNotifier, Notifier, NullNotifier
 from groot.notify.discord import DiscordNotifier
 from groot.notify.macos import MacNotifier
 from groot.notify.telegram import TelegramNotifier
 
 
-def build_notifier(settings: Settings) -> Notifier:
-    match settings.notify_channel:
+def build_notifier(settings: Settings, *, require_all: bool = False) -> Notifier:
+    if settings.notify_channel == "none":
+        return NullNotifier()
+    channels = [_channel(name, settings) for name in settings.notify_channel.split(",")]
+    return channels[0] if len(channels) == 1 else MultiNotifier(channels, require_all=require_all)
+
+
+def _channel(name: str, settings: Settings) -> Notifier:
+    match name:
         case "macos":
             return MacNotifier(voice=settings.voice_tts_voice)
         case "telegram":
@@ -17,5 +25,5 @@ def build_notifier(settings: Settings) -> Notifier:
             )
         case "discord":
             return DiscordNotifier(settings.discord_webhook_url.get_secret_value())
-        case "none":
-            return NullNotifier()
+        case _:
+            raise ConfigError("Unknown notification channel")

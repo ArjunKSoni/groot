@@ -12,7 +12,7 @@ from groot.config import Settings
 from groot.core.jobs.reminders import ReminderJob
 from groot.domain.permissions import PermissionLevel
 from groot.errors import NotifyError, ToolError
-from groot.notify.base import NullNotifier
+from groot.notify.base import MultiNotifier, NullNotifier
 from groot.notify.macos import MacNotifier
 from groot.servers.reminders.server import build_server
 from groot.servers.reminders.store import ReminderStore
@@ -340,6 +340,25 @@ class SpeakingNotifier(RecordingNotifier):
 
     async def _speak(self, text: str) -> None:
         self.spoken.append(text)
+
+
+async def test_a_reminder_reaches_both_channels_and_is_spoken_once() -> None:
+    # Arrange
+    store = ReminderStore(None)
+    now = datetime.now(IST)
+    store.add("stretch", now - timedelta(minutes=1), now - timedelta(hours=1))
+    local = SpeakingNotifier()
+    remote = RecordingNotifier()
+    notifier = MultiNotifier([local, remote])
+
+    # Act
+    async with hub_over(store) as hub:
+        await ReminderJob(hub=hub, notifier=notifier).run(now)
+
+    # Assert
+    assert local.sent == remote.sent == [("Reminder", "stretch")]
+    assert local.spoken == ["Reminder: stretch"]
+    assert not store.due(now)
 
 
 @pytest.mark.parametrize("aloud", [True, False])

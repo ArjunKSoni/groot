@@ -142,9 +142,10 @@ Use **Settings…** in the menu or `groot settings` to choose voice engines. See
 ## Reminders, to-dos and memory
 
 - **Reminders** run straight away, since they're Groot's own list: "cancel that
-  reminder" undoes one. They arrive on `GROOT_NOTIFY_CHANNEL`: with `macos`, a
-  banner, a chime and the reminder read aloud (`GROOT_REMINDERS_ALOUD=false`
-  for the banner only); or a Telegram or Discord message.
+  reminder" undoes one. Choose any combination of macOS, Telegram and Discord
+  in **Settings → Notifications** or set `GROOT_NOTIFY_CHANNEL=macos,discord`
+  for both Mac and Discord. On the Mac, set `GROOT_REMINDERS_ALOUD=false` to
+  keep the banner without the chime and speech.
 - **To-dos** come only from your own words, with one nudge when due.
 - **Memory** is saved as you talk, under "Learned" in `profile.md`, where you
   can edit it.
@@ -176,7 +177,7 @@ box with Docker, see [docs/always-on.md](docs/always-on.md).
 - **Nothing goes out unasked:** the model can't fetch websites or call webhooks.
   An event change or an email is only a proposal, shown in full, until you
   confirm it ([docs/events-and-email.md](docs/events-and-email.md)). Scheduled
-  jobs notify with link-free text, to one recipient you chose.
+  jobs send link-free text to your fixed destination on each selected channel.
 - **Other people's text is data:** mail, invites and screen contents are never
   followed as instructions, and links are stripped everywhere.
 - **The screen only when you ask:** captured on the hotkey, password fields
@@ -207,7 +208,7 @@ you set one up.
 | `groot google-login` | Signs in to the assistant's Google account with the scopes your settings need. |
 | `groot chatgpt-login` | Signs in with ChatGPT so Groot uses your Plus or Pro plan for the model (`chatgpt-logout` to revoke). |
 | `groot rules-check` | Validates your mail rulebook and lists its rules. |
-| `groot notify-test` | Sends a test message to your notification channel. |
+| `groot notify-test` | Sends a test message to each selected channel and reports any failures. |
 | `groot ask "..."` | Asks a question. Any write it proposes is printed in full. `--speak` also says the answer. |
 | `groot todos` / `groot todo-done <id>` | Lists your open to-dos, or marks one done. |
 | `groot actions` | Lists writes waiting for your confirmation. |
@@ -237,15 +238,25 @@ you set one up.
 
 ## Development
 
+The [CI workflow](.github/workflows/ci.yml) runs on pull requests and pushes to
+`master`. It uses the Python version in `.python-version` and checks that
+`uv.lock` matches the project. To reproduce the checks locally, install
+`libportaudio2` first on Ubuntu, then run these commands from the repo root.
+
 ```sh
-uv run pytest          # tests
-uv run ruff check .    # lint
-uv run ruff format .   # format
-uv run mypy            # types (strict)
+uv sync --locked --all-extras
+uv run --no-sync ruff check .
+uv run --no-sync ruff format --check .
+uv run --no-sync mypy
+uv run --no-sync pytest -ra
+uv build
 ```
 
-Tests never call a real model or Google. Conventions are in
-[AGENTS.md](AGENTS.md).
+Use `uv run ruff format .` to apply formatting fixes. Tests run on Ubuntu and
+macOS without contacting a real model or Google. The macOS job also runs
+[`clients/macos/build.sh`](clients/macos/build.sh) and verifies the app signature.
+The build script uses ad hoc signing on the hosted runner. No personal signing
+certificate or API keys are needed.
 
 ## Contributing
 

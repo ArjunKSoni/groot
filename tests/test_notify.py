@@ -1,4 +1,5 @@
 import json
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -184,3 +185,86 @@ def test_registry_builds_discord(tmp_path: Path) -> None:
 
     # Assert
     assert isinstance(notifier, DiscordNotifier)
+
+
+def remote_channels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, telegram: int = 200, discord: int = 200
+) -> tuple[Settings, list[httpx2.Request], list[httpx2.Request]]:
+    messages: list[httpx2.Request] = []
+    posts: list[httpx2.Request] = []
+    monkeypatch.setattr(
+        "groot.notify.registry.TelegramNotifier",
+        partial(TelegramNotifier, transport=recorder(messages, telegram)),
+    )
+    monkeypatch.setattr(
+        "groot.notify.registry.DiscordNotifier",
+        partial(DiscordNotifier, transport=recorder(posts, discord)),
+    )
+    settings = settings_for(
+        tmp_path,
+        notify_channel="telegram,discord,telegram",
+        telegram_bot_token=BOT_TOKEN,
+        telegram_chat_id="42",
+        discord_webhook_url=WEBHOOK,
+    )
+    return settings, messages, posts
+
+
+async def test_each_selected_channel_gets_one_link_free_message_at_its_own_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    settings, messages, posts = remote_channels(tmp_path, monkeypatch)
+    notifier = build_notifier(settings)
+
+    # Act
+    await notifier.send("Reminder", "https://example.org " + "x" * 4000)
+
+    # Assert
+    assert len(messages) == len(posts) == 1
+    assert all(b"example.org" not in request.content for request in messages + posts)
+    assert len(json.loads(messages[0].content)["text"]) > 3000
+    assert len(json.loads(posts[0].content)["content"]) <= 2000
+
+
+async def test_partial_delivery_warns_without_retrying_the_successful_channel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Arrange
+    settings, messages, posts = remote_channels(tmp_path, monkeypatch, telegram=403)
+    notifier = build_notifier(settings)
+
+    # Act
+    await notifier.send("Private title", "Private body")
+
+    # Assert
+    assert len(messages) == len(posts) == 1
+    assert "telegram" in caplog.text
+    assert all(secret not in caplog.text for secret in (BOT_TOKEN, WEBHOOK, "Private"))
+
+
+async def test_total_failure_still_raises_for_the_job_to_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    settings, messages, posts = remote_channels(tmp_path, monkeypatch, telegram=403, discord=500)
+    notifier = build_notifier(settings)
+
+    # Act & Assert
+    with pytest.raises(NotifyError, match=r"telegram.*discord"):
+        await notifier.send("Reminder", "stretch")
+
+    # Assert
+    assert len(messages) == len(posts) == 1
+
+
+async def test_notification_test_reports_even_one_failed_channel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    settings, _, _ = remote_channels(tmp_path, monkeypatch, discord=500)
+    notifier = build_notifier(settings, require_all=True)
+
+    # Act & Assert
+    with pytest.raises(NotifyError, match="discord"):
+        await notifier.send("Test", "hello")

@@ -66,17 +66,20 @@ def test_schedules_from_settings(tmp_path: Path) -> None:
     assert jobs["morning_briefing"].daily_at == time(6, 45)
 
 
-def test_reminders_are_checked_only_with_a_channel(tmp_path: Path) -> None:
+@pytest.mark.parametrize("channels", ["macos", "macos,discord,telegram"])
+def test_reminders_are_checked_once_per_minute_across_channels(
+    tmp_path: Path, channels: str
+) -> None:
     # Arrange
     settings = Settings(
-        timezone="Asia/Kolkata", data_dir=tmp_path, notify_channel="macos", _env_file=None
+        timezone="Asia/Kolkata", data_dir=tmp_path, notify_channel=channels, _env_file=None
     )
 
     # Act
-    jobs = {s.job: s for s in schedules_from(settings)}
+    intervals = [s.every for s in schedules_from(settings) if s.job == "reminders"]
 
     # Assert
-    assert jobs["reminders"].every == timedelta(minutes=1)
+    assert intervals == [timedelta(minutes=1)]
 
 
 class FakeClock:

@@ -2,7 +2,7 @@
 
 The run reads untrusted mail and then sends a message, so the model gets no
 tools at all here: code gathers the data, the model only writes text, and code
-sends that text, stripped of links, to the one recipient you configured.
+sends that text, stripped of links, to you on each configured channel.
 """
 
 import json

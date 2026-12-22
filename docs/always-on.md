@@ -7,14 +7,13 @@ adds a timer as a second event source, and sends you two kinds of message:
 - **The morning briefing**: today's calendar and the mail that matters since the last one. Code gathers the data; the model writes the text with no tools; code sends it, stripped of links.
 - **Alerts**: sender and subject, when one of your `alert` rules fires. No model is involved. Each message alerts once.
 
-Both go to one chat you own, on Telegram or Discord. The model never gets a
-way to send anything: only Groot's own jobs post, to that one chat, as plain
-text with links removed and previews off.
+Both go to your selected channels. Each service has one fixed destination
+you own. Only Groot's jobs post automatically, with links removed and previews off.
 
 Telegram and Discord are free, but their servers see the text. Briefings
 contain your schedule and mail subjects, so keep the chat private.
 
-## 1. Pick a channel
+## 1. Choose notification channels
 
 **Telegram** (recommended: a private chat with your own bot, pushed to your phone):
 
@@ -48,7 +47,17 @@ can make it say anything.
 The webhook URL is a secret: anyone holding it can post to that channel.
 Turn on notifications for the channel in the Discord app.
 
-Then check it: `uv run groot notify-test`.
+To use both, keep both sets of credentials and set
+`GROOT_NOTIFY_CHANNEL=telegram,discord` on a single line. On a Mac, you can also
+select **macOS** in **Settings → Notifications** for local banners. Save the
+credentials before selecting a remote channel. Clear all checkboxes or set
+`GROOT_NOTIFY_CHANNEL=none` to disable delivery. Restart the service after manual
+`.env` edits.
+
+Run `uv run groot notify-test` to send a test to every selected channel.
+It reports any failures. For scheduled jobs, one successful delivery counts
+as sent. Groot logs the names of failed channels and does not resend that
+item to them. If all channels fail, due reminders and to-dos remain pending.
 
 ## 2. The box
 

@@ -123,9 +123,9 @@ def cmd_rules_check(settings: Settings, _: argparse.Namespace) -> None:
 def cmd_notify_test(settings: Settings, _: argparse.Namespace) -> None:
     from groot.notify.registry import build_notifier
 
-    notifier = build_notifier(settings)
+    notifier = build_notifier(settings, require_all=True)
     if not notifier.enabled:
-        raise ConfigError("no channel: set GROOT_NOTIFY_CHANNEL to macos, telegram or discord")
+        raise ConfigError("Select one or more notification channels in Settings first")
     asyncio.run(
         notifier.send("Groot test", "Briefings and alerts will arrive here. Nothing to do.")
     )
@@ -467,7 +467,10 @@ def cmd_settings(settings: Settings, args: argparse.Namespace) -> None:
         value = entry["value"]
         if entry["kind"] == "secret":
             value = "(set)" if value else "(not set)"
-        choices = f"  [{' | '.join(entry['choices'])}]" if entry["choices"] else ""
+        if entry["kind"] == "multiselect":
+            choices = f"  [comma-separated: {', '.join(entry['choices'])} or none]"
+        else:
+            choices = f"  [{' | '.join(entry['choices'])}]" if entry["choices"] else ""
         print(f"  {entry['name']} = {value}{choices}")
         print(f"      {entry['help']}")
     print(f"\nChange one with `groot settings set NAME VALUE` (written to {path}).")
@@ -716,7 +719,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("chatgpt-login", help="use your ChatGPT plan for the model, no API key")
     sub.add_parser("chatgpt-logout", help="revoke the ChatGPT sign-in and delete its tokens")
     sub.add_parser("rules-check", help="validate your mail rulebook and list its rules")
-    sub.add_parser("notify-test", help="send a test message to your briefing channel")
+    sub.add_parser("notify-test", help="send a test message to every selected channel")
 
     ask = sub.add_parser("ask", help="ask a question")
     ask.add_argument("question")

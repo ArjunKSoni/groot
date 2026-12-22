@@ -20,10 +20,11 @@ from pydantic.fields import FieldInfo
 from pydantic_settings import SettingsError
 
 from groot import envfile
-from groot.config import Settings
-from groot.errors import ConfigError, GrootError
+from groot.config import NOTIFY_CHANNELS, Settings
+from groot.errors import ConfigError, GrootError, NotifyError
+from groot.notify.registry import build_notifier
 
-Kind = Literal["bool", "int", "float", "text", "path", "choice", "secret"]
+Kind = Literal["bool", "int", "float", "text", "path", "choice", "multiselect", "secret"]
 
 
 def _engine_choices() -> dict[str, Callable[[], list[str]]]:
@@ -97,6 +98,7 @@ def _choice_labels() -> dict[str, dict[str, str]]:
     from groot.voice.models import MLX_STT_LABELS, TTS_LABELS
 
     return {
+        "notify_channel": {"macos": "macOS", "telegram": "Telegram", "discord": "Discord"},
         "voice_tts": dict(TTS_LABELS),
         "voice_stt": {
             "apple": "Apple Speech (Mac)",
@@ -209,6 +211,8 @@ def catalog(settings: Settings, path: Path) -> dict[str, Any]:
         choices = engines[name]() if name in engines else []
         if get_origin(field.annotation) is Literal:
             choices = [str(choice) for choice in get_args(field.annotation)]
+        if name == "notify_channel":
+            choices = list(NOTIFY_CHANNELS)
         default = None if field.is_required() else field.get_default(call_default_factory=True)
         entries.append(
             {
@@ -222,7 +226,7 @@ def catalog(settings: Settings, path: Path) -> dict[str, Any]:
                 "provider": extra.get("provider"),
                 "help": field.description or "",
                 "note": notes.get(name, ""),
-                "kind": _kind(field, choices),
+                "kind": "multiselect" if name == "notify_channel" else _kind(field, choices),
                 "choices": choices,
                 "labels": labels_by_name.get(name, {}),
                 "suggestions": suggested.get(name, []),
@@ -260,6 +264,17 @@ def change(path: Path, name: str, value: str | None) -> None:
             raise ConfigError(f"{name} not changed: {reasons}") from None
         except SettingsError:
             raise ConfigError(f"Cannot read the proposed setting {name}") from None
+        if name in {
+            "notify_channel",
+            "telegram_bot_token",
+            "telegram_chat_id",
+            "discord_webhook_url",
+        }:
+            # Validate selected destinations before the helper restarts the service.
+            try:
+                build_notifier(updated)
+            except NotifyError as exc:
+                raise ConfigError(str(exc)) from None
         current = getattr(updated, name)
         if isinstance(current, SecretStr):
             current = current.get_secret_value()

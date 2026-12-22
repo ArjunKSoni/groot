@@ -17,6 +17,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 
+NOTIFY_CHANNELS = ("macos", "telegram", "discord")
+
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
 
 
@@ -372,9 +374,11 @@ class Settings(BaseSettings):
         scope="both",
     )
 
-    # Where briefings and alerts go: one chat you own (docs/always-on.md).
-    notify_channel: Literal["none", "macos", "telegram", "discord"] = setting(
-        "none", group="Notifications", help="Where briefings and alerts go."
+    notify_channel: str = setting(
+        "none",
+        group="Notifications",
+        help="Each selected channel receives briefings, mail alerts, reminders and to-do nudges. "
+        "Clear all to turn notifications off.",
     )
     telegram_bot_token: SecretStr = setting(
         SecretStr(""), group="Notifications", help="Telegram bot token."
@@ -409,6 +413,19 @@ class Settings(BaseSettings):
     google_redirect_port: int = setting(
         8766, group="Google", help="Local port for the Google sign-in redirect.", scope="client"
     )
+
+    @field_validator("notify_channel")
+    @classmethod
+    def _channels(cls, value: str) -> str:
+        if value.strip() == "none":
+            return "none"
+        names = {part.strip() for part in value.split(",")}
+        if not names.issubset(NOTIFY_CHANNELS):
+            raise ValueError(
+                f"choose comma-separated channels from {', '.join(NOTIFY_CHANNELS)} "
+                "or use none by itself"
+            )
+        return ",".join(name for name in NOTIFY_CHANNELS if name in names)
 
     @field_validator("voice_vosk_model", "voice_tts_voice")
     @classmethod

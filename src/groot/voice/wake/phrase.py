@@ -54,8 +54,11 @@ class _PhraseStream(WakeStream):
             return True
         if self._endpointer.finished(self._at):
             utterance = self._stream.finish()
-            if contains(utterance, self._wake):
-                self.utterance = utterance
+            matched = contains(utterance, self._wake)
+            if matched or contains(self._stream.partial(), self._wake):
+                # A late partial can wake us, but only a verified final
+                # transcript may supply a question in the same breath.
+                self.utterance = utterance if matched else ""
                 self._released = True
                 return True
             self._restart()

@@ -10,14 +10,18 @@ import json
 import subprocess
 import sys
 import threading
+from collections import deque
 
 from groot.config import REPO_ROOT
 from groot.errors import VoiceError
+from groot.voice.audio import FRAME_SECONDS
 from groot.voice.base import Transcriber, TranscriptStream, language
-from groot.voice.phrases import phrases
+from groot.voice.phrases import contains, phrases, tokens, words
 
 HELPER = REPO_ROOT / "clients" / "macos" / "build" / "Groot.app" / "Contents" / "MacOS" / "Groot"
 FINISH_SECONDS = 15
+# Keep at most one short wake utterance in memory for a second on-device pass.
+REPLAY_SECONDS = 8
 
 
 class AppleTranscriber(Transcriber):
@@ -38,13 +42,20 @@ class AppleTranscriber(Transcriber):
         # general transcription. Leave other locales and custom names alone.
         locale = self.settings.voice_locale
         wake = phrases(self.settings.voice_wake_phrases)
+        args = [str(HELPER), "--listen", locale]
         if language(locale) == "en" and all(p in (["groot"], ["hey", "groot"]) for p in wake):
-            return _AppleStream([str(HELPER), "--listen", locale, "--wake"])
-        return self.open()
+            args.append("--wake")
+        return _AppleStream(args, wake=wake)
 
 
 class _AppleStream(TranscriptStream):
-    def __init__(self, args: list[str]) -> None:
+    def __init__(self, args: list[str], *, wake: list[list[str]] | None = None) -> None:
+        self._args = args
+        self._wake = wake
+        self._match = ""
+        self._recent: deque[bytes] = deque(
+            maxlen=round(REPLAY_SECONDS / FRAME_SECONDS) if "--wake" in args and wake else 0
+        )
         try:
             self._process = subprocess.Popen(
                 args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
@@ -67,6 +78,10 @@ class _AppleStream(TranscriptStream):
                 continue
             if "partial" in message:
                 self._partial = str(message["partial"])
+                # Apple can send and revise the name between two 100 ms frames.
+                # Keep the match for the detector. Only final text can be a question.
+                if self._wake and contains(self._partial, self._wake):
+                    self._match = self._partial
                 if self._partial.strip():
                     self._heard.set()
             elif "text" in message:
@@ -76,6 +91,7 @@ class _AppleStream(TranscriptStream):
 
     def feed(self, frame: bytes) -> bool:
         assert self._process.stdin is not None
+        self._recent.append(frame)
         try:
             self._process.stdin.write(frame)
             self._process.stdin.flush()
@@ -86,7 +102,7 @@ class _AppleStream(TranscriptStream):
         return heard
 
     def partial(self) -> str:
-        return self._partial
+        return self._match or self._partial
 
     def finish(self) -> str:
         assert self._process.stdin is not None
@@ -101,7 +117,48 @@ class _AppleStream(TranscriptStream):
         self._reader.join()
         if self._text is None:
             raise VoiceError(self._error or "Apple speech gave no text")
-        return self._text.strip()
+        text = self._text.strip()
+        if not self._recent or not self._wake or contains(text, self._wake):
+            return text
+        return self._wake_text(text)
+
+    def _wake_text(self, text: str) -> str:
+        # An exact opening "Hey Groot" can turn into "Hey Grove" as Apple
+        # finalizes the question. Other revisions need matching question words
+        # too. Never take the question itself from a tentative transcript.
+        heard = words(text)
+        match = words(self._match)
+        similar = heard[:2] in (["hey", "grove"], ["hey", "groove"])
+        if (
+            match[:2] == ["hey", "groot"]
+            and heard[:1] == ["hey"]
+            and (similar or (len(heard) > 2 and match[2:] == heard[2:]))
+        ):
+            name = tokens(text)[1][0]
+            return text[: name.start()] + "Groot" + text[name.end() :]
+        return self._verify_name(text) if similar else text
+
+    def _verify_name(self, original: str) -> str:
+        """Dictation sometimes prefers grove or groove even with the name hint.
+        At a slightly higher pitch it can distinguish the ending. Never accept
+        a sound-alike or a partial from the retry as the wake boundary.
+        """
+        import numpy as np
+
+        samples = np.frombuffer(b"".join(self._recent), dtype=np.int16)
+        if not samples.size:
+            return original
+        faster = np.interp(np.arange(0, samples.size, 1.15), np.arange(samples.size), samples)
+        retry = None
+        try:
+            retry = _AppleStream(self._args)
+            retry.feed(faster.astype(np.int16).tobytes())
+            verified = retry.finish()
+        except VoiceError:
+            if retry is not None:
+                retry.cancel()
+            return original
+        return verified if words(verified)[:2] == ["hey", "groot"] else original
 
     def cancel(self) -> None:
         self._process.kill()
