@@ -197,9 +197,12 @@ box: the steps go to the helper over loopback only.
   Groot itself are never controlled. They're also left out of screenshots, so
   the model never sees them. Password fields are never typed into. Shortcuts
   that log out, lock the screen or force-quit are refused.
-- **Messages fade.** An answer or result leaves the panel by itself after a
-  few seconds (longer for longer text, held while the pointer is over it).
-  Reviews and confirmations stay until you answer.
+- **Messages sit by the cursor.** What Groot tells you ("Opened Chrome.",
+  "Stopped.", an answer) shows in a bubble beside the seedling by your cursor
+  and fades after a few seconds (longer for longer text). The centre panel is
+  only for what needs your yes (a review, a confirmation, a countdown) and
+  for typing a question. With the buddy off (⌥⇧B), messages show in the
+  panel and fade there.
 - **Quiet unless needed.** After a step Groot shows a few words and says
   nothing; it speaks only what you can't see on screen, a failure, or a
   question. It never reads out the screen unless you ask, and doesn't ask
