@@ -140,6 +140,8 @@ class VoiceRuntime:
         self._yield_mic = threading.Event()
         # The session ended from a steer ("that's all"): sleep after the answer.
         self._ended = False
+        # A new command said while a task ran: asked as soon as that task stops.
+        self._switch_to: str | None = None
         self._paused = False
         self._needs_reset = False
         # What hearing the latest question took, in ms, sent with it for `groot perf`.
@@ -433,11 +435,16 @@ class VoiceRuntime:
                 said = ""
             spoken = None
             if said:
-                self._thinking()
+                self._thinking(quietly=True)
                 self._ended = False
+                self._switch_to = None
                 spoken = self._answer(said, screen=None, in_session=True, listen=True)
                 asked = spoken
             self._check()
+            if self._switch_to is not None:
+                # Said while the last task ran: that task is stopped, do this now.
+                said, self._switch_to = self._switch_to, None
+                continue
             if self._ended:
                 if spoken:
                     self._speak(spoken)
@@ -559,9 +566,15 @@ class VoiceRuntime:
                     if stop.is_set():
                         stream.cancel()
 
-    def _thinking(self) -> None:
+    def _thinking(self, *, quietly: bool = False) -> None:
+        """Groot is on it. In a conversation, quietly: no chime and no thinking
+        animation, since the microphone stays open and Groot acts as you speak
+        ("working"); a held question gets both."""
         self._stop_answer.clear()
         self._check()
+        if quietly:
+            self._set("working")
+            return
         self._engines.chimes.play(Cue.HEARD)
         self._set("thinking")
 
@@ -616,10 +629,8 @@ class VoiceRuntime:
         return client.spoken_reply(reply)
 
     def _steer_listener(self) -> SteerListener:
-        def steer(text: str, intent: Intent) -> None:
-            if intent is Intent.END:
-                self._ended = True
-            event: dict[str, object] = {
+        def event(text: str) -> dict[str, object]:
+            return {
                 "text": text,
                 "client": self._abilities.name,
                 "steer": True,
@@ -627,10 +638,25 @@ class VoiceRuntime:
                 "in_session": True,
             }
 
+        def steer(text: str, intent: Intent) -> None:
+            if intent is Intent.END:
+                self._ended = True
+            said = event(text)
+
             def send() -> None:
-                self._service.ask(event)
+                self._service.ask(said)
 
             self._background(send)
+
+        def switch(text: str) -> None:
+            # Sent before the next task starts (this thread starts it), so the
+            # stop can only land on the task it is meant for. A steer returns
+            # at once.
+            self._switch_to = text
+            try:
+                self._service.ask(event("stop"))
+            except GrootError as exc:
+                self._emit({"event": "error", "message": str(exc)})
 
         self._yield_mic.clear()
         return SteerListener(
@@ -642,6 +668,7 @@ class VoiceRuntime:
             wake=self._wake_phrases,
             steer=steer,
             emit=self._emit,
+            switch=switch if self.armed else None,
         )
 
     def _until_stopped(

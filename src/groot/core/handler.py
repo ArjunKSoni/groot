@@ -145,7 +145,7 @@ class EventHandler:
         if not question.strip():
             return EventResult(request_id=trace.id, answer="Okay, new question.", outcome="ok")
         if event.can_control and self._settings.instant_commands and not self._lane.locked():
-            done = await self._instant(trace, question)
+            done = await self._instant(trace, question, session=event.in_session)
             if done is not None:
                 return done
         self._last_instant = None
@@ -201,7 +201,10 @@ class EventHandler:
         trace.followup = conversation is not None
         if conversation is None:
             # Read for every new conversation, so edits to profile.md apply at once.
-            conversation = self._agent.start(load_profile(self._settings.profile_path))
+            conversation = self._agent.start(
+                load_profile(self._settings.profile_path),
+                effort=self._settings.session_effort if event.in_session else None,
+            )
         active = _Active(Steering(), task_id, event.can_control)
         self._active.append(active)
         await self._set_task(task_id, "active")
@@ -287,11 +290,16 @@ class EventHandler:
         self._pending.add(task)
         task.add_done_callback(self._pending.discard)
 
-    async def _instant(self, trace: _Trace, question: str) -> EventResult | None:
-        """Scrolling, tabs and the like, done without the model (agent/instant.py).
-        None when the question isn't one, or it can't run here."""
-        command = instant.match(question) or instant.repeat(
-            question, self._last_instant, since=time.monotonic() - self._last_instant_at
+    async def _instant(self, trace: _Trace, question: str, *, session: bool) -> EventResult | None:
+        """Scrolling, tabs and the like, done without the model (agent/instant.py);
+        in a conversation, opening and searching too. None when the question
+        isn't one, or it can't run here."""
+        command = (
+            instant.match(question)
+            or (instant.match_session(question) if session else None)
+            or instant.repeat(
+                question, self._last_instant, since=time.monotonic() - self._last_instant_at
+            )
         )
         if command is None:
             return None

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, ClassVar, Literal
 
-from groot.config import Settings
+from groot.config import Effort, Settings
 
 
 @dataclass(frozen=True)
@@ -139,7 +139,11 @@ class BaseLLMProvider(ABC):
     def model(self) -> str: ...
 
     @abstractmethod
-    def open_session(self, *, system: str, tools: Sequence[ToolSpec]) -> LLMSession: ...
+    def open_session(
+        self, *, system: str, tools: Sequence[ToolSpec], effort: Effort | None = None
+    ) -> LLMSession:
+        """A conversation; `effort` overrides the setting for it (quicker for a
+        spoken conversation)."""
 
     @abstractmethod
     async def complete_structured(

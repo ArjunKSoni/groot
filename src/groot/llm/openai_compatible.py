@@ -25,7 +25,7 @@ from openai.types.chat import (
 )
 from openai.types.shared_params import ResponseFormatJSONSchema
 
-from groot.config import Settings
+from groot.config import Effort, Settings
 from groot.errors import LLMError
 from groot.llm.base import (
     SCREENSHOT_LIMIT,
@@ -83,9 +83,11 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             self._client = _client(self.settings)
         return self._client
 
-    def open_session(self, *, system: str, tools: Sequence[ToolSpec]) -> LLMSession:
+    def open_session(
+        self, *, system: str, tools: Sequence[ToolSpec], effort: Effort | None = None
+    ) -> LLMSession:
         return OpenAICompatibleSession(
-            self, system=system, tools=[_to_tool_param(t) for t in tools]
+            self, system=system, tools=[_to_tool_param(t) for t in tools], effort=effort
         )
 
     async def complete_structured(
@@ -118,13 +120,14 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         messages: list[ChatCompletionMessageParam],
         tools: list[ChatCompletionFunctionToolParam],
         response_format: ResponseFormatJSONSchema | None = None,
+        effort: Effort | None = None,
     ) -> ChatCompletion:
         with mapped_errors(SERVICE, credentials_hint=CREDENTIALS_HINT):
             return await self.client().chat.completions.create(
                 model=self.model,
                 messages=messages,
                 tools=tools or openai.omit,
-                reasoning_effort=self.settings.effort,
+                reasoning_effort=effort or self.settings.effort,
                 response_format=openai.omit if response_format is None else response_format,
             )
 
@@ -136,8 +139,10 @@ class OpenAICompatibleSession(LLMSession):
         *,
         system: str,
         tools: list[ChatCompletionFunctionToolParam],
+        effort: Effort | None = None,
     ) -> None:
         self._provider = provider
+        self._effort = effort
         self._tools = tools
         self._messages: list[ChatCompletionMessageParam] = [{"role": "system", "content": system}]
         # Every image still in the transcript (the user's window, the screen after
@@ -224,7 +229,9 @@ class OpenAICompatibleSession(LLMSession):
 
     async def complete(self) -> ModelTurn:
         self._fit()
-        completion = await self._provider.create(messages=self._messages, tools=self._tools)
+        completion = await self._provider.create(
+            messages=self._messages, tools=self._tools, effort=self._effort
+        )
         self._messages.append(_assistant_replay(completion.choices[0].message))
         return to_model_turn(completion)
 

@@ -12,12 +12,25 @@ task for the model, so a phrase only matches as a whole:
     move this to the other | main | second screen, move it to display N
     again, more, keep going, a little more            (within 15 s of the last one)
 
+In a conversation (armed, ⌥⇧/), where Groot should act the moment it is
+asked, a few more run without the model too:
+
+    open | switch to | go to <app or site>      (Chrome, Notes, YouTube, github.com)
+    search YouTube for <x>, google <x>, search the web for <x>
+    show <place> on the map, directions to <place>, pictures of <x>
+    press enter | escape | tab | space | delete | an arrow
+    close this tab (a web browser only), zoom in, zoom out
+
+An app name that isn't an app ("open the second link") hands the question to
+the model, as does anything these don't match exactly.
+
 Groot's own name, "please" and "can you" around the phrase are ignored, as is
 the final full stop a dictated sentence ends with.
 """
 
 import re
 from dataclasses import dataclass, field, replace
+from urllib.parse import quote_plus
 
 REPEAT_SECONDS = 15.0
 SCROLL_LINES = {"a little": 3, "a bit": 3, "a little bit": 3, "": 8, "more": 8, "a lot": 20}
@@ -39,6 +52,9 @@ class Instant:
     # Keys that mean something else outside a browser (cmd+[ outdents code,
     # cmd+r replies in Mail): these run only when the app in front is one.
     browser_only: bool = False
+    # When the first step fails having done nothing (no app by that name),
+    # the question goes to the model instead of failing.
+    fallback: bool = False
 
 
 _POLITE_START = re.compile(
@@ -126,6 +142,129 @@ def match(text: str) -> Instant | None:
         where = "the other display" if display == "next" else f"display {display}"
         return Instant((Step("move_window", {"display": display}),), f"Moved it to {where}.")
     return None
+
+
+# Sites people open by name, as an address: not apps on the Mac.
+SITES = {
+    "youtube": "https://www.youtube.com",
+    "gmail": "https://mail.google.com",
+    "google": "https://www.google.com",
+    "google docs": "https://docs.google.com",
+    "google drive": "https://drive.google.com",
+    "google calendar": "https://calendar.google.com",
+    "google maps": "https://www.google.com/maps",
+    "github": "https://github.com",
+    "reddit": "https://www.reddit.com",
+    "linkedin": "https://www.linkedin.com",
+    "wikipedia": "https://www.wikipedia.org",
+    "netflix": "https://www.netflix.com",
+    "twitter": "https://x.com",
+    "chatgpt": "https://chatgpt.com",
+    "whatsapp web": "https://web.whatsapp.com",
+}
+_OPEN = re.compile(r"^(open|launch|start|switch\s+to|go\s+to|bring\s+up)\s+(.+)$")
+# "open the second link", "open my notes on budgets": for the model.
+_NOT_A_NAME = frozenset(
+    {
+        "the",
+        "a",
+        "an",
+        "this",
+        "that",
+        "my",
+        "it",
+        "new",
+        "another",
+        "last",
+        "first",
+        "second",
+        "next",
+        "previous",
+        "all",
+        "up",
+        "file",
+        "link",
+        "tab",
+        "window",
+        "folder",
+    }
+)
+_APP_NAME = re.compile(r"^[a-z0-9][a-z0-9 &.+-]{0,40}$")
+_DOMAIN = re.compile(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/\S*)?$")
+_YOUTUBE = re.compile(
+    r"^(?:search\s+(?:on\s+)?youtube\s+for|youtube\s+search\s+for|"
+    r"(?:search|look)\s+(?:for\s+)?(?=.+\s+on\s+youtube$))\s*(.+?)(?:\s+on\s+youtube)?$"
+)
+_GOOGLE = re.compile(
+    r"^(?:google|search\s+google\s+for|search\s+the\s+web\s+for|look\s+up\s+online)\s+(.+)$"
+)
+_MAP = re.compile(
+    r"^(?:show\s+(?:me\s+)?|find\s+)?(.+?)\s+on\s+(?:the\s+)?(?:map|maps|google\s+maps)$"
+)
+_DIRECTIONS = re.compile(r"^(?:directions|navigate|route)\s+to\s+(.+)$")
+_IMAGES = re.compile(r"^(?:show\s+(?:me\s+)?)?(?:pictures|photos|images)\s+of\s+(.+)$")
+_PRESS = re.compile(
+    r"^(?:press|hit)\s+(enter|return|escape|esc|tab|space|delete|backspace|up|down|left|right"
+    r"|home|end)(?:\s+key)?$"
+)
+_KEYS = {"enter": "return", "esc": "escape", "backspace": "delete"}
+_CLOSE_TAB = re.compile(r"^close\s+(?:this\s+|the\s+)?tab$")
+_ZOOM = re.compile(r"^zoom\s+(in|out)$")
+
+
+def _url(address: str, done: str) -> Instant:
+    return Instant((Step("open_url", {"url": address}),), done)
+
+
+def match_session(text: str) -> Instant | None:
+    """The commands only a conversation runs without the model, or None."""
+    said = phrase(text)
+    if m := _YOUTUBE.match(said):
+        query = m[1].strip()
+        return _url(
+            f"https://www.youtube.com/results?search_query={quote_plus(query)}",
+            f"Searching YouTube for {query}.",
+        )
+    if m := _GOOGLE.match(said):
+        return _url(f"https://www.google.com/search?q={quote_plus(m[1])}", f"Searching for {m[1]}.")
+    if m := _MAP.match(said):
+        return _url(
+            f"https://www.google.com/maps/search/{quote_plus(m[1])}", f"Showing {m[1]} on the map."
+        )
+    if m := _DIRECTIONS.match(said):
+        return _url(
+            f"https://www.google.com/maps/dir/?api=1&destination={quote_plus(m[1])}",
+            f"Directions to {m[1]}.",
+        )
+    if m := _IMAGES.match(said):
+        return _url(
+            f"https://www.google.com/search?tbm=isch&q={quote_plus(m[1])}", f"Pictures of {m[1]}."
+        )
+    if m := _PRESS.match(said):
+        key = _KEYS.get(m[1], m[1])
+        return Instant((_key(key),), f"Pressed {key}.")
+    if _CLOSE_TAB.match(said):
+        return Instant((_key("w", "command"),), "Closed the tab.", browser_only=True)
+    if m := _ZOOM.match(said):
+        return Instant((_key("=" if m[1] == "in" else "-", "command"),), f"Zoomed {m[1]}.")
+    if m := _OPEN.match(said):
+        return _open(m[2].strip())
+    return None
+
+
+def _open(name: str) -> Instant | None:
+    if name in SITES:
+        return _url(SITES[name], f"Opened {_named(name)}.")
+    if _DOMAIN.match(name):
+        return _url(f"https://{name}", f"Opened {name}.")
+    if not _APP_NAME.match(name) or name.split()[0] in _NOT_A_NAME or len(name.split()) > 4:
+        return None
+    return Instant((Step("open_app", {"name": name}),), f"Opened {_named(name)}.", fallback=True)
+
+
+def _named(name: str) -> str:
+    """ "chrome" -> "Chrome" for the reply; the step keeps what was said."""
+    return name[:1].upper() + name[1:]
 
 
 def repeat(text: str, last: Instant | None, *, since: float) -> Instant | None:

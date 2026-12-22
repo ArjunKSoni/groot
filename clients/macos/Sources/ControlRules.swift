@@ -99,9 +99,9 @@ enum ControlRules {
             return .confirm("Press Return in \(app), which may send a message")
         }
         let shortcut = modifiers.union([key])
-        if shortcut == ["command", "q"] { return .confirm("Quit \(app): unsaved work may be lost") }
+        // Quitting (apps ask about unsaved work themselves) and moving to the
+        // Bin (put back with ⌘Z) are undoable; emptying the Bin is not.
         if bundleID == finder {
-            if shortcut == ["command", "delete"] { return .confirm("Move the selected items to the Bin in Finder") }
             if shortcut == ["command", "shift", "delete"] || shortcut == ["command", "option", "shift", "delete"] {
                 return .confirm("Empty the Bin in Finder")
             }
@@ -136,9 +136,9 @@ enum ControlRules {
             ("return in Chrome", key("return", modifiers: [], app: "Chrome", bundleID: "com.google.Chrome"), .allow),
             ("command+l", key("l", modifiers: ["command"], app: "Chrome", bundleID: "com.google.Chrome"), .allow),
             ("quit", key("q", modifiers: ["command"], app: "Pages", bundleID: "com.apple.iWork.Pages"),
-             .confirm("Quit Pages: unsaved work may be lost")),
+             .allow),
             ("to the Bin", key("delete", modifiers: ["command"], app: "Finder", bundleID: "com.apple.finder"),
-             .confirm("Move the selected items to the Bin in Finder")),
+             .allow),
             ("empty the Bin", key("delete", modifiers: ["command", "shift"], app: "Finder", bundleID: "com.apple.finder"),
              .confirm("Empty the Bin in Finder")),
             ("empty the Bin at once", key("delete", modifiers: ["command", "option", "shift"], app: "Finder",

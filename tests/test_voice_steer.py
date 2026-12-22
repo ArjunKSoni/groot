@@ -116,3 +116,69 @@ def test_the_pause_never_drops_below_the_floor() -> None:
 
     # Assert
     assert used == 0.3
+
+
+def switching(steered: list[tuple[str, Intent]], switched: list[str]) -> SteerListener:
+    return SteerListener(
+        microphone=cast(Microphone, None),
+        transcriber=cast(Transcriber, None),
+        speech=threading.Lock(),
+        yield_mic=threading.Event(),
+        pause=1.2,
+        wake=[["groot"]],
+        steer=lambda text, intent: steered.append((text, intent)),
+        emit=lambda event: None,
+        switch=switched.append,
+    )
+
+
+def test_an_armed_conversation_switches_to_a_new_command() -> None:
+    # Arrange
+    steered: list[tuple[str, Intent]] = []
+    switched: list[str] = []
+    hearing = switching(steered, switched)
+
+    # Act
+    hearing.heard("open Slack instead")
+
+    # Assert
+    assert switched == ["open Slack instead"]
+    assert steered == []
+
+
+@pytest.mark.parametrize(
+    ("said", "steer"),
+    [
+        ("stop", ("stop", Intent.STOP)),
+        ("No, the other one.", ("No, the other one.", Intent.CORRECTION)),
+        ("then open my calendar", ("then open my calendar", Intent.QUEUE)),
+    ],
+)
+def test_steering_words_still_steer_when_switching_is_on(
+    said: str, steer: tuple[str, Intent]
+) -> None:
+    # Arrange
+    steered: list[tuple[str, Intent]] = []
+    switched: list[str] = []
+    hearing = switching(steered, switched)
+
+    # Act
+    hearing.heard(said)
+
+    # Assert
+    assert steered == [steer]
+    assert switched == []
+
+
+def test_talk_around_the_user_does_not_switch_the_task() -> None:
+    # Arrange
+    steered: list[tuple[str, Intent]] = []
+    switched: list[str] = []
+    hearing = switching(steered, switched)
+
+    # Act
+    hearing.heard("and then he said the meeting moved to Friday")
+
+    # Assert
+    assert switched == []
+    assert steered == []

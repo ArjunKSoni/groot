@@ -173,6 +173,7 @@ final class Panel: NSObject, NSWindowDelegate {
     /// keyboard (still without bringing the helper to the front).
     func show(_ mode: PanelMode, focus: Bool = true) {
         model.mode = mode
+        fadeLater(mode)
         if !window.isVisible {
             place()
             window.orderFrontRegardless()
@@ -183,7 +184,42 @@ final class Panel: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Bumped by every show and hide, so only the latest message fades.
+    private var shown = 0
+
+    /// How long a message stays: long enough to read, then out of the way.
+    static func readingTime(_ text: String) -> TimeInterval {
+        min(12, max(4, 2 + Double(text.count) * 0.05))
+    }
+
+    /// Answers and outcomes leave by themselves after a few seconds; anything
+    /// that waits for the user (a field, a review, a confirmation) stays.
+    private func fadeLater(_ mode: PanelMode) {
+        shown += 1
+        let text: String
+        switch mode {
+        case .answer(let answer) where answer.waiting.isEmpty: text = answer.text + (answer.note ?? "")
+        case .result(_, let body, _): text = body
+        case .problem(let message): text = message
+        default: return
+        }
+        schedule(shown, after: Self.readingTime(text))
+    }
+
+    private func schedule(_ generation: Int, after delay: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.shown == generation, self.window.isVisible else { return }
+            if NSMouseInRect(NSEvent.mouseLocation, self.window.frame, false) {
+                // Being read or about to be clicked: wait until the pointer leaves.
+                self.schedule(generation, after: 1.5)
+                return
+            }
+            self.hide()
+        }
+    }
+
     func hide() {
+        shown += 1
         model.busy = false
         window.orderOut(nil)
     }

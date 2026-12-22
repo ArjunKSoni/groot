@@ -17,6 +17,7 @@ from groot.agent.prompt import (
     build_user_turn,
 )
 from groot.agent.steering import Steering
+from groot.config import Effort
 from groot.domain.permissions import Decision, PermissionLevel, RunState, decide
 from groot.domain.screen import UNCHANGED, ScreenCapture
 from groot.domain.timing import MODEL, PAUSED, TOOL, Timings
@@ -131,10 +132,11 @@ class AgentLoop:
     def provider(self) -> BaseLLMProvider:
         return self._provider
 
-    def start(self, profile: str) -> Conversation:
-        """Open a new conversation. The system prompt and tool list stay fixed for its life."""
+    def start(self, profile: str, *, effort: Effort | None = None) -> Conversation:
+        """Open a new conversation. The system prompt and tool list stay fixed for its
+        life; `effort`, when given, replaces the setting for it."""
         session = self._provider.open_session(
-            system=build_system_prompt(profile), tools=self._hub.specs()
+            system=build_system_prompt(profile), tools=self._hub.specs(), effort=effort
         )
         return Conversation(session)
 
@@ -436,8 +438,11 @@ class AgentLoop:
             if front is None or not is_browser(front[1]):
                 return None
         moved = False
-        for call in calls:
+        for index, call in enumerate(calls):
             outcome = await step(call)
+            if outcome.is_error and instant.fallback and index == 0:
+                # Nothing was done ("open the second link" is no app): ask the model.
+                return None
             if outcome.is_error:
                 run.must_speak = True
                 return self._finish(run, Outcome.OK, f"Couldn't do that. {outcome.content}", "")

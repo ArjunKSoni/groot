@@ -197,8 +197,16 @@ box: the steps go to the helper over loopback only.
   Groot itself are never controlled. They're also left out of screenshots, so
   the model never sees them. Password fields are never typed into. Shortcuts
   that log out, lock the screen or force-quit are refused.
-- **Your work is kept.** Quitting an app (⌘Q), moving files to the Bin in
-  Finder (⌘⌫) and emptying the Bin ask you first. The model is told to rely
+- **Messages fade.** An answer or result leaves the panel by itself after a
+  few seconds (longer for longer text, held while the pointer is over it).
+  Reviews and confirmations stay until you answer.
+- **Quiet unless needed.** After a step Groot shows a few words and says
+  nothing; it speaks only what you can't see on screen, a failure, or a
+  question. It never reads out the screen unless you ask, and doesn't ask
+  "should I…?" when what you want is clear.
+- **Your work is kept.** Emptying the Bin asks you first; quitting an app
+  (the app asks about unsaved work) and moving files to the Bin (⌘Z puts them
+  back) don't. The model is told to rely
   on an app's own saving and never close unsaved work unless you asked.
 - **Left as found.** Groot turns on Chrome's and Electron apps' page
   structure to find controls by name; it turns it off again when the task

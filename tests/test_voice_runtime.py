@@ -934,3 +934,66 @@ async def test_socket_is_private_and_cannot_inject_helper_commands(device: Devic
         # Assert
         assert mode.st_mode & 0o777 == 0o600
         assert status == {"armed": False, "state": "idle"}
+
+
+class Switching(Device):
+    """A Mac that holds the first task until it is stopped."""
+
+    def __init__(self, settings: Settings) -> None:
+        super().__init__(settings, desktop=True)
+        self.reply = {"answer": "Done"}
+        self.stopped = threading.Event()
+
+    def emit(self, event: dict[str, Any]) -> None:
+        if event["event"] == "heard":
+            self.command("proceed", turn=event["turn"], can_fill=False)
+        super().emit(event)
+
+    def ask(self, event: dict[str, object]) -> dict[str, Any]:
+        self.requests.append(event)
+        if event.get("steer"):
+            self.stopped.set()
+            return {"answer": "", "outcome": "stopped"}
+        asked = [r for r in self.requests if not r.get("steer")]
+        if len(asked) == 1:
+            self.stopped.wait(3)
+            return {"answer": "[quiet]Stopped."}
+        self.sent.set()
+        return self.reply
+
+
+def test_a_new_command_replaces_the_running_task_at_once(settings: Settings) -> None:
+    # Arrange
+    device = Switching(settings)
+    device.mic.say("Groot, open my calendar")
+    device.mic.say("open Slack instead", silence=30)
+
+    # Act
+    device.command("arm")
+    switched = device.sent.wait(5)
+    device.runtime.close()
+
+    # Assert
+    assert switched
+    assert [(r["text"], bool(r.get("steer"))) for r in device.requests] == [
+        ("open my calendar", False),
+        ("stop", True),
+        ("open Slack instead", False),
+    ]
+    assert not [text for text, _ in device.speaker.speech if "Stopped" in text]
+
+
+def test_an_armed_task_runs_without_the_thinking_chime(
+    device: Device, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    cues: list[Cue] = []
+    monkeypatch.setattr(device.runtime._engines.chimes, "play", cues.append)
+    device.mic.say("Groot, what is on tomorrow?")
+
+    # Act
+    device.command("arm")
+    device.wait("working")
+
+    # Assert
+    assert Cue.HEARD not in cues

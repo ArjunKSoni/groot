@@ -4,8 +4,10 @@ In a conversation, the microphone stays open while a task on the Mac runs.
 Each thing said is sorted by `domain/intent.py`: a stop, a pause, carrying on,
 a correction ("no, the other one"), something for afterwards ("then open my
 calendar") or anything said after the wake phrase goes to the task at once, as
-a steer. Everything else (filler, someone else talking, a video) is background
-and is dropped on the device.
+a steer. In an armed conversation a new command ("open Slack") replaces the
+task: it is stopped at once and the new one starts, so Groot follows you as
+you change your mind. Everything else (filler, someone else talking, a
+video) is background and is dropped on the device.
 
 The microphone is shared: when the helper needs it to hear the answer to a
 confirmation card, or to say something, this listener lets go of it until
@@ -16,7 +18,7 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from groot.domain.intent import Intent, classify, pause_scale, steers
+from groot.domain.intent import Intent, addressed, classify, pause_scale, steers
 from groot.voice.audio import FRAME_SECONDS, FrameSource, loudness
 from groot.voice.base import Microphone, Transcriber, TranscriptStream
 from groot.voice.endpoint import Endpointer
@@ -37,6 +39,7 @@ class SteerListener:
         wake: list[list[str]],
         steer: Callable[[str, Intent], None],
         emit: Callable[[dict[str, Any]], None],
+        switch: Callable[[str], None] | None = None,
     ) -> None:
         self._microphone = microphone
         self._transcriber = transcriber
@@ -46,6 +49,7 @@ class SteerListener:
         self._wake = wake
         self._steer = steer
         self._emit = emit
+        self._switch = switch
         self._source: FrameSource | None = None
         self._stream: TranscriptStream | None = None
         self._endpointer = Endpointer(pause)
@@ -69,7 +73,10 @@ class SteerListener:
         if frame is None:
             return
         self._at += FRAME_SECONDS
-        self._endpointer.sounded(self._at, loudness(frame))
+        level = loudness(frame)
+        # The buddy keeps showing it hears you while Groot works.
+        self._emit({"event": "level", "level": level})
+        self._endpointer.sounded(self._at, level)
         if stream.feed(frame):
             self._endpointer.heard(self._at)
             if self._transcriber.streams_words:
@@ -85,7 +92,15 @@ class SteerListener:
         woken = contains(said, self._wake)
         text = after_wake(said, self._wake) if woken else said
         intent = classify(text)
-        if not text.strip() or not (woken or steers(intent)):
+        if not text.strip():
+            return
+        if self._switch is not None and intent is Intent.REQUEST and (woken or addressed(text)):
+            # A new command: drop the task in hand and do this instead.
+            self.last = intent
+            self._emit({"event": "steer", "text": text, "intent": "switch"})
+            self._switch(text)
+            return
+        if not (woken or steers(intent)):
             return
         self.last = intent
         self._emit({"event": "steer", "text": text, "intent": intent.value})

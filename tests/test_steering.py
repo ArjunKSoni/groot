@@ -13,7 +13,7 @@ from mcp.server.mcpserver import MCPServer
 
 from groot.agent.loop import AgentLoop, Outcome
 from groot.agent.steering import Steering
-from groot.config import Settings
+from groot.config import Effort, Settings
 from groot.core.events import UserMessage
 from groot.core.handler import EventHandler
 from groot.core.tasks import TaskBoard
@@ -65,7 +65,9 @@ class SlowProvider(ScriptedProvider):
         super().__init__(settings, [])
         self.steps = steps
 
-    def open_session(self, *, system: str, tools: Sequence[ToolSpec]) -> LLMSession:
+    def open_session(
+        self, *, system: str, tools: Sequence[ToolSpec], effort: Effort | None = None
+    ) -> LLMSession:
         self.tools = list(tools)
         return SlowSession(self)
 

@@ -90,7 +90,7 @@ async def test_the_model_is_told_when_a_reply_may_stay_quiet(settings: Settings)
     provider, _ = await run(settings, turns)
 
     # Assert
-    assert f"start that line with {QUIET_MARK}" in provider.systems[0]
+    assert f"start the reply with {QUIET_MARK}" in provider.systems[0]
 
 
 async def test_answers_after_tool_use_and_sums_usage(settings: Settings) -> None:

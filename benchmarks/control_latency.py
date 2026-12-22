@@ -32,7 +32,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 import groot
 from groot.agent.loop import AgentLoop
-from groot.config import REPO_ROOT, Settings
+from groot.config import REPO_ROOT, Effort, Settings
 from groot.llm.base import (
     BaseLLMProvider,
     ImageInput,
@@ -117,7 +117,9 @@ class Model(BaseLLMProvider):
     def model(self) -> str:
         return "bench"
 
-    def open_session(self, *, system: str, tools: Sequence[ToolSpec]) -> LLMSession:
+    def open_session(
+        self, *, system: str, tools: Sequence[ToolSpec], effort: Effort | None = None
+    ) -> LLMSession:
         return Session(self)
 
     async def complete_structured(

@@ -7,6 +7,7 @@ from groot.domain.intent import (
     FASTEST,
     UNFINISHED,
     Intent,
+    addressed,
     classify,
     pause_scale,
     steers,
@@ -89,7 +90,10 @@ def test_queue_words_are_dropped_from_the_queued_request() -> None:
         ("Scroll down.", COMPLETE),
         ("open the", UNFINISHED),
         ("search for cats and", UNFINISHED),
-        ("open notes", 1.0),
+        ("open notes", COMPLETE),
+        ("search youtube for lofi", COMPLETE),
+        ("open the", UNFINISHED),
+        ("I like cats", 1.0),
         ("", 1.0),
     ],
 )
@@ -99,3 +103,23 @@ def test_the_end_of_turn_pause_follows_the_words(partial: str, scale: float) -> 
 
     # Assert
     assert got == scale
+
+
+@pytest.mark.parametrize(
+    ("said", "meant"),
+    [
+        ("open Slack", True),
+        ("search YouTube for lofi beats", True),
+        ("can you show me the weather", True),
+        ("what's on my calendar", True),
+        ("he said he would call later", False),
+        ("the game was great last night", False),
+        ("", False),
+    ],
+)
+def test_a_new_command_is_told_from_talk_around_the_user(said: str, meant: bool) -> None:
+    # Act
+    got = addressed(said)
+
+    # Assert
+    assert got is meant

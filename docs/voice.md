@@ -101,6 +101,23 @@ question count. Long sessions can use more tokens and still depend on the
 model’s context limits. Say “new question” to start fresh while armed. An
 unfinished answer or a service restart also ends the saved conversation.
 
+An armed session is built to keep up with you:
+
+- **No loader.** Groot doesn't chime or spin while it works on a request in
+  a conversation. The seedling keeps listening (it reacts to your voice), and
+  you can keep talking.
+- **Acts as soon as you finish.** A sentence that starts like a command
+  ("open Slack", "search YouTube for lofi") ends after a shorter pause.
+- **Common commands skip the model:** open an app or site, search Google or
+  YouTube, show a place on the map, directions, pictures, press a key, close
+  the tab, zoom. An app name Groot can't open goes to the model instead.
+- **A new command replaces the task.** Say "open Slack instead" while Groot
+  is busy and it stops the current task straight away and does the new one.
+  "Stop", "wait", "no, the other one" and "then …" still steer the task as
+  before; talk that isn't meant for Groot is ignored.
+- **Lighter thinking.** The model runs at `session_effort` (default `low`) in
+  a conversation; a held question keeps `effort`.
+
 An armed session supports the same Mac fills and guarded steps as a hold.
 For screen questions, disarm and hold **⌥⇧S**. A spoken yes or no applies
 only to a visible Mac step confirmation. Pending writes always require

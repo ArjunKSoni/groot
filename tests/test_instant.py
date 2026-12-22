@@ -265,3 +265,69 @@ async def test_moving_a_window_needs_no_model(settings: Settings) -> None:
     assert g.helper.commands == [{"action": "move_window", "display": "next"}]
     assert result.answer == "Moved it to the other display."
     assert not result.speak
+
+
+@pytest.mark.parametrize(
+    ("said", "tool", "arguments", "done"),
+    [
+        ("open chrome", "open_app", {"name": "chrome"}, "Opened Chrome."),
+        ("open youtube", "open_url", {"url": "https://www.youtube.com"}, "Opened Youtube."),
+        (
+            "search youtube for lofi beats",
+            "open_url",
+            {"url": "https://www.youtube.com/results?search_query=lofi+beats"},
+            None,
+        ),
+        (
+            "show me pune railway station on the map",
+            "open_url",
+            {"url": "https://www.google.com/maps/search/pune+railway+station"},
+            "Showing pune railway station on the map.",
+        ),
+        ("open github.com", "open_url", {"url": "https://github.com"}, "Opened github.com."),
+    ],
+)
+def test_a_conversation_runs_more_commands_without_the_model(
+    said: str, tool: str, arguments: dict[str, object], done: str | None
+) -> None:
+    # Act
+    command = instant.match_session(said)
+
+    # Assert
+    assert command is not None
+    assert command.steps == (instant.Step(tool, arguments),)
+    assert done is None or command.done == done
+
+
+@pytest.mark.parametrize("said", ["open the file I sent yesterday", "open chrome and find my tabs"])
+def test_a_conversation_sends_longer_requests_to_the_model(said: str) -> None:
+    # Act
+    command = instant.match_session(said)
+
+    # Assert
+    assert command is None
+
+
+@pytest.mark.anyio
+async def test_an_unknown_app_falls_back_to_the_model(settings: Settings) -> None:
+    # Arrange
+    helper = FakeHelper("No app named Zorp.")
+
+    async with groot(settings, helper) as g:
+        # Act
+        result = await g.handler.handle(
+            UserMessage(text="open zorp", client="voice", can_control=True, in_session=True)
+        )
+
+    # Assert
+    assert result.answer == "From the model."
+
+
+@pytest.mark.anyio
+async def test_a_held_question_does_not_open_apps_by_itself(settings: Settings) -> None:
+    async with groot(settings) as g:
+        # Act
+        result = await g.ask("open chrome")
+
+    # Assert
+    assert result.answer == "From the model."

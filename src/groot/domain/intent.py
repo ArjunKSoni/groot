@@ -6,6 +6,9 @@ Two questions are answered here, both from the words alone:
   when what was said is plainly complete ("stop", "scroll down."), and
   lengthens it when it plainly isn't ("open the", "and um"). Groot then acts
   as soon as the intent is clear instead of always waiting the full pause.
+- **Is it meant for Groot?** `addressed` tells a new command ("open Slack")
+  from talk around the user, for an armed conversation, where a new command
+  said while a task runs replaces it.
 - **What does it do to a task that is running?** `classify` sorts an utterance
   into stopping, pausing, resuming, correcting, queueing after, ending the
   session, filler, or a plain request. Only the first few change a running
@@ -130,6 +133,113 @@ _NARRATING = frozenset(
         "is",
     }
 )
+# How a request to do something on the Mac usually starts: a sentence that
+# starts so and doesn't trail off is complete the moment the words stop.
+_COMMAND_VERBS = frozenset(
+    {
+        "open",
+        "close",
+        "launch",
+        "start",
+        "quit",
+        "play",
+        "pause",
+        "resume",
+        "stop",
+        "show",
+        "hide",
+        "find",
+        "search",
+        "google",
+        "look",
+        "go",
+        "switch",
+        "scroll",
+        "click",
+        "press",
+        "type",
+        "write",
+        "select",
+        "copy",
+        "paste",
+        "cut",
+        "delete",
+        "undo",
+        "redo",
+        "save",
+        "send",
+        "reply",
+        "forward",
+        "move",
+        "drag",
+        "zoom",
+        "mute",
+        "unmute",
+        "turn",
+        "set",
+        "make",
+        "create",
+        "add",
+        "remove",
+        "rename",
+        "draw",
+        "highlight",
+        "point",
+        "take",
+        "read",
+        "check",
+        "bring",
+        "minimize",
+        "maximize",
+        "next",
+        "previous",
+        "back",
+        "skip",
+        "use",
+        "put",
+        "pick",
+        "choose",
+        "download",
+        "upload",
+        "share",
+        "book",
+        "call",
+        "join",
+        "fill",
+        "edit",
+        "change",
+        "sort",
+        "filter",
+        "refresh",
+        "reload",
+        "watch",
+        "listen",
+    }
+)
+# Starts of a sentence meant for Groot even without a verb first.
+_ASKING = (
+    "can you",
+    "could you",
+    "would you",
+    "please",
+    "let's",
+    "lets",
+    "i want",
+    "i need",
+    "i'd like",
+    "show me",
+    "help me",
+    "what",
+    "where",
+    "when",
+    "how",
+    "who",
+    "which",
+    "is there",
+    "are there",
+    "do i",
+    "tell me",
+)
 # A turn that ends on one of these words is still going ("open the", "and").
 _DANGLING = frozenset(
     {
@@ -208,6 +318,17 @@ def _asks(rest: str) -> bool:
     return bool(words) and words[0] not in _NARRATING
 
 
+def addressed(text: str) -> bool:
+    """Whether a request said while a task runs sounds meant for Groot (a new
+    command) rather than talk around the user ("he said he'd call"). Used only
+    in an armed conversation, where a new command replaces the task."""
+    said = normal(text)
+    words = said.split()
+    if not words or len(words) > 30 or words[0] in _NARRATING:
+        return False
+    return words[0] in _COMMAND_VERBS or said.startswith(_ASKING)
+
+
 def steers(intent: Intent) -> bool:
     """Whether an utterance with this intent changes a task that is running."""
     return intent in (
@@ -242,5 +363,9 @@ def pause_scale(partial: str) -> float:
     if words[-1] in _DANGLING:
         return UNFINISHED
     if stripped.endswith((".", "?", "!")):
+        return COMPLETE
+    if len(words) >= 2 and words[0] in _COMMAND_VERBS:
+        # "open notes", "search youtube for lofi": recognizers seldom punctuate
+        # partial words, so the verb says it is a command.
         return COMPLETE
     return 1.0

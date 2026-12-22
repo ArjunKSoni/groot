@@ -11,7 +11,7 @@ from groot.agent.loop import AgentLoop
 from groot.api.app import create_app
 from groot.api.auth import create_token
 from groot.bootstrap import Services
-from groot.config import Settings
+from groot.config import Effort, Settings
 from groot.core.actions import ActionExecutor
 from groot.core.handler import EventHandler
 from groot.core.history import History
@@ -48,7 +48,9 @@ class FailingSession(ScriptedSession):
 
 
 class FailingProvider(ScriptedProvider):
-    def open_session(self, *, system: str, tools: object) -> LLMSession:
+    def open_session(
+        self, *, system: str, tools: object, effort: Effort | None = None
+    ) -> LLMSession:
         return FailingSession(self)
 
 

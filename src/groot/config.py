@@ -144,6 +144,12 @@ class Settings(BaseSettings):
         ge=100_000,
     )
     effort: Effort = setting("medium", group="Model", help="How hard the model thinks.")
+    # An armed conversation acts as you speak: a quicker model round matters more there.
+    session_effort: Effort = setting(
+        "low",
+        group="Model",
+        help="How hard the model thinks in an armed conversation (⌥⇧/), where speed matters most.",
+    )
     max_tool_rounds: int = setting(
         8, group="Model", help="Tool calls a question may take before Groot gives up."
     )

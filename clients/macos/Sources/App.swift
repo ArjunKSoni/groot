@@ -232,6 +232,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 voiceAnswering = true
                 hotkeys?.setEscape(true)
                 setStatus(.thinking)
+            case "working":
+                // Armed: Groot acts while still listening, so no spinner.
+                voiceAnswering = true
+                hotkeys?.setEscape(true)
+                setStatus(.listening)
             case "speaking": if voiceAnswering { setStatus(.speaking) }
             case "stopped": finishVoice(); setStatus(.stopped)
             case "error": finishVoice(); setStatus(.error)
