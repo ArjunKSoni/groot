@@ -10,10 +10,11 @@ import pytest
 
 from groot.config import Settings
 from groot.errors import VoiceError
+from groot.voice import runtime
 from groot.voice.audio import FRAME_SECONDS, FrameSource
 from groot.voice.barge import after_interrupt, talks_over
 from groot.voice.base import Microphone, Synthesizer, Transcriber, TranscriptStream
-from groot.voice.chimes import Chimes
+from groot.voice.chimes import Chimes, Cue
 from groot.voice.endpoint import Endpointer
 from groot.voice.link import log_emitter, send, serve
 from groot.voice.phrases import after_wake, phrases
@@ -271,6 +272,114 @@ def test_wake_in_progress_survives_the_silence_timeout(settings: Settings) -> No
 
     # Assert
     assert woke
+
+
+def test_arm_chime_means_the_microphone_is_open(
+    device: Device, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    ready = threading.Event()
+    captured = []
+
+    def play(cue: Cue) -> None:
+        if cue == Cue.ARMED:
+            captured.append(device.mic.opened)
+            ready.set()
+
+    monkeypatch.setattr(device.runtime._engines.chimes, "play", play)
+
+    # Act
+    device.command("arm")
+    ready.wait(1)
+
+    # Assert
+    assert captured == [True]
+
+
+@pytest.mark.parametrize("failure", ["stall", "error"])
+def test_armed_listener_recovers_without_resetting_the_conversation(
+    device: Device, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    # Arrange
+    original = device.mic.open
+    opens = 0
+
+    def reopen() -> FrameSource:
+        nonlocal opens
+        opens += 1
+        if opens == 1:
+            if failure == "error":
+                raise VoiceError("device disconnected")
+            return Room(device.mic.settings)
+        return original()
+
+    monkeypatch.setattr(device.mic, "open", reopen)
+    monkeypatch.setattr(runtime, "READ_TIMEOUT", 0.01)
+    monkeypatch.setattr(runtime, "FRAME_TIMEOUT", 0.05)
+    device.mic.say("Hey Groot, what time is it?")
+
+    # Act
+    device.command("arm")
+    answered = device.sent.wait(2)
+
+    # Assert
+    assert answered
+    assert device.runtime.armed
+    assert device.resets == 1
+    assert [request["text"] for request in device.requests] == ["what time is it?"]
+
+
+@pytest.fixture
+def disconnected_mic(
+    device: Device, monkeypatch: pytest.MonkeyPatch
+) -> tuple[threading.Event, list[int]]:
+    failed = threading.Event()
+    attempts: list[int] = []
+
+    def disconnected() -> FrameSource:
+        attempts.append(1)
+        failed.set()
+        raise VoiceError("device disconnected")
+
+    monkeypatch.setattr(device.mic, "open", disconnected)
+    return failed, attempts
+
+
+def test_disarming_cancels_wake_recovery(
+    device: Device, disconnected_mic: tuple[threading.Event, list[int]]
+) -> None:
+    # Arrange
+    failed, attempts = disconnected_mic
+    device.command("arm")
+    failed.wait(1)
+
+    # Act
+    device.command("disarm")
+
+    # Assert
+    assert attempts == [1]
+    assert not device.runtime.armed
+    assert device.runtime.state == "idle"
+    assert not device.speaker.speech
+
+
+def test_persistent_audio_failure_disarms_with_one_error(
+    device: Device,
+    monkeypatch: pytest.MonkeyPatch,
+    disconnected_mic: tuple[threading.Event, list[int]],
+) -> None:
+    # Arrange
+    _, attempts = disconnected_mic
+    monkeypatch.setattr(runtime, "WAKE_RETRY_DELAYS", (0, 0))
+
+    # Act
+    device.command("arm")
+    device.wait("idle")
+
+    # Assert
+    assert len(attempts) == 3
+    assert not device.runtime.armed
+    assert device.speaker.speech == [("device disconnected", False)]
 
 
 def test_wake_recognizer_keeps_the_question_in_the_same_breath(device: Device) -> None:

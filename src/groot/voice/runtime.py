@@ -48,6 +48,8 @@ from groot.voice.phrases import after_wake, is_only, phrases
 # word counts only once the next word has settled it.
 TALK_OVER_SECONDS = 5.0
 READ_TIMEOUT = 0.2
+FRAME_TIMEOUT = 3.0
+WAKE_RETRY_DELAYS = (0.25, 1.0, 2.0)
 JOIN_SECONDS = 5.0
 
 Emit = Callable[[dict[str, Any]], None]
@@ -308,18 +310,37 @@ class VoiceRuntime:
         self._set("idle")
 
     def _armed(self) -> None:
-        self._engines.chimes.play(Cue.ARMED)
         self._reset()
-        self._listen_armed()
+        self._listen_armed(announce=True)
 
-    def _listen_armed(self) -> None:
+    def _listen_armed(self, *, announce: bool = False) -> None:
+        failures = 0
         while True:
             self._check()
             self._set("armed")
-            # Keep the same microphone open across wake-up so a question
-            # started in the same breath loses no frames.
-            with self._microphone() as source:
-                said = self._wait_for_wake(source)
+            started = time.monotonic()
+            try:
+                # Keep the same microphone open across wake-up so a question
+                # started in the same breath loses no frames.
+                with self._microphone() as source:
+                    if announce:
+                        self._engines.chimes.play(Cue.ARMED)
+                        announce = False
+                    said = self._wait_for_wake(source)
+            except VoiceError:
+                self._check()
+                # Reopen both ends after a device change or a speech helper
+                # exit. Never retry a question or reset the conversation.
+                if self.state != "armed":
+                    raise
+                if time.monotonic() - started > 30:
+                    failures = 0
+                if failures >= len(WAKE_RETRY_DELAYS):
+                    raise
+                self._cancel.wait(WAKE_RETRY_DELAYS[failures])
+                failures += 1
+                continue
+            failures = 0
             if said is not None:
                 self._awake(after_wake(said, self._wake_phrases))
             self._engines.chimes.play(Cue.ASLEEP)
@@ -329,11 +350,18 @@ class VoiceRuntime:
             maxlen=round(self._engines.wake.preroll_seconds / FRAME_SECONDS)
         )
         wake = self._engines.wake.open()
+        missed = 0
         try:
             while True:
                 frame = self._read(source)
                 if frame is None:
+                    # Even a silent room supplies PCM. A dead callback can
+                    # leave the device open without supplying another frame.
+                    missed += 1
+                    if missed * READ_TIMEOUT >= FRAME_TIMEOUT:
+                        raise VoiceError("the microphone stopped delivering audio")
                     continue
+                missed = 0
                 recent.append(frame)
                 if wake.feed(frame):
                     self._engines.chimes.play(Cue.LISTEN)

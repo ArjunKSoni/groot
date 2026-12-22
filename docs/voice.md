@@ -41,8 +41,8 @@ which. ⌥⇧Space opens the Groot panel for a typed question.
 
 ## Conversation mode
 
-1. Press **⌥⇧/** or choose **Arm Groot**. The microphone opens and
-   unrelated speech is discarded on the device.
+1. Press **⌥⇧/** or choose **Arm Groot**. The arming sound plays once the
+   microphone opens. Unrelated speech is discarded on the device.
 2. Say **“Groot”** or **“Hey Groot”** and wait for the listening sound, or
    ask **“Groot, what’s on tomorrow?”** in one breath. A 1.2-second pause
    ends a turn (`voice_pause_seconds`), with a 30-second limit after speech
@@ -74,6 +74,17 @@ recognizer for a question spoken in the same breath. Follow-ups and
 hold-to-talk use your configured locale, as do custom wake names. If the
 dictation model is unavailable, Groot falls back to your usual recognizer.
 To require “Hey Groot” again, set `voice_wake_phrases` to `hey groot`.
+
+Groot remembers a wake phrase even if Apple revises the name between
+audio frames. If dictation hears “Hey Grove” or “Hey Groove” without an
+exact match, Groot checks up to eight seconds of recent audio once more
+on the Mac at a slightly higher speed. The second pass must hear “Hey
+Groot” to wake it. Audio stays in memory.
+
+While waiting for the wake phrase, Groot retries a failed listener up to
+three times. Three seconds without any audio frames also triggers recovery.
+A quiet room still produces frames. Disarming cancels retries. If the
+problem persists, Groot disarms and reports the error.
 
 Armed sessions and explicit `groot ask --session` requests have no fixed
 question count. Long sessions can use more tokens and still depend on the
