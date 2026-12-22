@@ -51,6 +51,7 @@ class SlowSession(LLMSession):
         self._provider.outcomes.extend(outcomes)
 
     async def complete(self) -> ModelTurn:
+        self._provider.started += 1
         step = self._provider.steps.pop(0)
         if isinstance(step, ModelTurn):
             return step
@@ -64,6 +65,7 @@ class SlowProvider(ScriptedProvider):
     def __init__(self, settings: Settings, steps: list[Step]) -> None:
         super().__init__(settings, [])
         self.steps = steps
+        self.started = 0  # model calls begun
 
     def open_session(
         self, *, system: str, tools: Sequence[ToolSpec], effort: Effort | None = None
@@ -140,6 +142,20 @@ async def soon() -> None:
         await asyncio.sleep(0)
 
 
+async def until(check: Callable[[], bool]) -> None:
+    """Waits for the run to get somewhere, however slow the machine."""
+    for _ in range(5000):
+        if check():
+            return
+        await asyncio.sleep(0.001)
+    raise AssertionError("the run never got there")
+
+
+async def thinking(r: "Rig", calls: int = 1) -> None:
+    """Waits until the model's `calls`-th turn is under way."""
+    await until(lambda: r.provider.started >= calls)
+
+
 async def test_a_stop_cancels_the_model_call_at_once(settings: Settings) -> None:
     # Arrange
     async with rig(settings, [tool_turn(CLICK), forever()]) as r:
@@ -154,7 +170,7 @@ async def test_a_stop_cancels_the_model_call_at_once(settings: Settings) -> None
                 steering=steering,
             )
         )
-        await asyncio.sleep(0.05)
+        await thinking(r, 2)
         started = time.monotonic()
 
         # Act
@@ -183,7 +199,7 @@ async def test_a_correction_reaches_the_model_as_the_users_own_words(settings: S
                 steering=steering,
             )
         )
-        await asyncio.sleep(0.05)
+        await thinking(r)
 
         # Act
         steering.correct("no, the second one")
@@ -269,7 +285,7 @@ async def test_saying_stop_to_a_running_task_ends_it_quietly(settings: Settings)
     # Arrange
     async with rig(settings, [tool_turn(CLICK), forever()]) as r:
         task = asyncio.ensure_future(r.say("open youtube"))
-        await asyncio.sleep(0.05)
+        await thinking(r, 2)
 
         # Act
         steer = await r.say("stop", steer=True)
@@ -287,7 +303,7 @@ async def test_background_speech_said_to_a_task_is_ignored(settings: Settings) -
     gate = asyncio.Event()
     async with rig(settings, [after(gate, text_turn("Done."))]) as r:
         task = asyncio.ensure_future(r.say("open notes"))
-        await soon()
+        await thinking(r)
 
         # Act
         steer = await r.say("um okay", steer=True)
@@ -306,7 +322,7 @@ async def test_something_for_afterwards_runs_once_the_task_is_done(settings: Set
     steps: list[Step] = [after(gate, text_turn("Opened Notes.")), text_turn("Calendar open.")]
     async with rig(settings, steps) as r:
         task = asyncio.ensure_future(r.say("open notes"))
-        await soon()
+        await thinking(r)
 
         # Act
         queued = await r.say("then open my calendar", steer=True)
@@ -329,9 +345,9 @@ async def test_a_second_task_on_the_mac_waits_its_turn(settings: Settings) -> No
     steps: list[Step] = [after(gate, text_turn("First.")), text_turn("Second.")]
     async with rig(settings, steps) as r:
         first = asyncio.ensure_future(r.say("open notes"))
-        await soon()
+        await thinking(r)
         second = asyncio.ensure_future(r.say("open mail and archive the newsletter"))
-        await soon()
+        await until(lambda: len(r.store.recent(finished=5)) == 2)
         statuses = {t.title: t.status.value for t in r.store.recent(finished=5)}
 
         # Act
@@ -347,7 +363,7 @@ async def test_a_correction_is_recorded_with_its_task(settings: Settings) -> Non
     # Arrange
     async with rig(settings, [forever(), text_turn("Made it blue.")]) as r:
         task = asyncio.ensure_future(r.say("make the title red"))
-        await asyncio.sleep(0.05)
+        await thinking(r)
 
         # Act
         await r.say("actually make it blue", steer=True)
