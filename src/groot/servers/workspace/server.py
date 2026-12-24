@@ -30,6 +30,16 @@ def build_server(book: Notebook, root: Path | None = None) -> MCPServer:
     server = MCPServer("workspace", lifespan=lifespan)
 
     @server.tool()
+    def performance_backlog() -> dict[str, str]:
+        """Read Groot's latest performance improvement candidates for human review."""
+        from groot.core.backlog import BACKLOG
+
+        if BACKLOG.parent.is_symlink() or BACKLOG.is_symlink() or not BACKLOG.is_file():
+            return {"status": "No snapshot. Run groot backlog first."}
+        with BACKLOG.open(encoding="utf-8") as snapshot:
+            return {"snapshot": snapshot.read(12000)}
+
+    @server.tool()
     async def find(
         kind: Kind | None = None,
         space: WorkspaceRef | None = None,

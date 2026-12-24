@@ -50,7 +50,12 @@ async def run_bakeoff(
     for question in questions:
         for provider in providers:
             loop = AgentLoop(
-                provider, hub, actions, writes=writes, max_rounds=settings.max_tool_rounds
+                provider,
+                hub,
+                actions,
+                writes=writes,
+                max_rounds=settings.max_tool_rounds,
+                read_first=settings.read_first,
             )
             started = time.monotonic()
             try:

@@ -19,6 +19,7 @@ from datetime import datetime, timedelta
 
 from groot.agent import instant
 from groot.agent.loop import AgentLoop, AgentRun, Conversation, Outcome
+from groot.agent.speech import Say
 from groot.agent.steering import Steering
 from groot.config import Settings
 from groot.core.conversations import Conversations, fresh_start
@@ -129,14 +130,16 @@ class EventHandler:
         self._lane = asyncio.Lock()
         self._pending: set[asyncio.Future[None]] = set()
 
-    async def handle(self, event: Event) -> EventResult:
+    async def handle(self, event: Event, say: Say | None = None) -> EventResult:
+        """`say`, from a voice client, gets a spoken reply a sentence at a
+        time while the model writes it (agent/speech.py)."""
         match event:
             case UserMessage():
-                return await self._traced(event)
+                return await self._traced(event, say)
             case TimerEvent():
                 return await self._on_timer(event)
 
-    async def _traced(self, event: UserMessage) -> EventResult:
+    async def _traced(self, event: UserMessage, say: Say | None) -> EventResult:
         """A user message on the trace: what was said, everything done for it
         (recorded where it happens, under this request's id) and the reply."""
         trace = _Trace(
@@ -161,7 +164,7 @@ class EventHandler:
         )
         token = CURRENT.set(trace.id)
         try:
-            result = await self._on_user_message(event, trace)
+            result = await self._on_user_message(event, trace, say)
         except Exception as exc:
             self._trace.end(
                 trace.id,
@@ -192,7 +195,9 @@ class EventHandler:
         self._latest_question = None
         self._conversations.forget()
 
-    async def _on_user_message(self, event: UserMessage, trace: _Trace) -> EventResult:
+    async def _on_user_message(
+        self, event: UserMessage, trace: _Trace, say: Say | None
+    ) -> EventResult:
         for stage, ms in event.timings.items():
             trace.timings.add(VOICE + stage, ms)
         fresh, question = fresh_start(event.text)
@@ -220,8 +225,8 @@ class EventHandler:
         task_id = await self._open_task(question, queued=event.can_control and self._lane.locked())
         if event.can_control:
             async with self._lane:
-                return await self._run_task(trace, event, question, task_id)
-        return await self._run_task(trace, event, question, task_id)
+                return await self._run_task(trace, event, question, task_id, say)
+        return await self._run_task(trace, event, question, task_id, say)
 
     def _steer(self, trace: _Trace, active: _Active, said: str, intent: Intent) -> EventResult:
         """What the user said to the run in progress: done at once, answered briefly."""
@@ -274,7 +279,12 @@ class EventHandler:
         entry.task_id = await self._open_task(entry.request, queued=True)
 
     async def _run_task(
-        self, trace: _Trace, event: UserMessage, question: str, task_id: str | None
+        self,
+        trace: _Trace,
+        event: UserMessage,
+        question: str,
+        task_id: str | None,
+        say: Say | None,
     ) -> EventResult:
         """The question, then anything the user queued while it ran, in one conversation."""
         self._latest_question = trace.id
@@ -296,7 +306,7 @@ class EventHandler:
         total = AgentRun()
         asked = question
         try:
-            run = await self._ask(trace, event, question, conversation, active)
+            run = await self._ask(trace, event, question, conversation, active, say=say)
             total = _combined(total, run)
             while run.outcome is Outcome.OK and active.queued and not active.steering.stopped:
                 entry = active.queued.pop(0)
@@ -305,7 +315,9 @@ class EventHandler:
                 active.steering = Steering()
                 active.task_id = task_id
                 await self._set_task(task_id, "active")
-                run = await self._ask(trace, event, asked, conversation, active, queued=True)
+                run = await self._ask(
+                    trace, event, asked, conversation, active, queued=True, say=say
+                )
                 total = _combined(total, run)
         finally:
             self._active.remove(active)
@@ -333,6 +345,7 @@ class EventHandler:
             proposals=[Proposal.of(a) for a in total.proposals],
             client_actions=[ClientAction(kind="fill", text=text) for text in total.fills],
             speak=total.speak,
+            streamed=total.streamed,
             timings=timings,
         )
 
@@ -345,6 +358,7 @@ class EventHandler:
         active: _Active,
         *,
         queued: bool = False,
+        say: Say | None = None,
     ) -> AgentRun:
         """One request in the run. A queued one was said later: the screen
         captured and the field focused for the first one are not its own."""
@@ -361,6 +375,7 @@ class EventHandler:
                 steering=active.steering,
                 task_id=active.task_id,
                 look_first=event.can_control and looks_at_screen(question),
+                say=say,
             )
         except GrootError:
             # The transcript may be half-written: the conversation is dropped.
@@ -527,5 +542,6 @@ def _combined(total: AgentRun, run: AgentRun) -> AgentRun:
         controlled=total.controlled or run.controlled,
         must_speak=total.must_speak or run.must_speak,
         speak=total.speak or run.speak,
+        streamed=total.streamed and run.streamed,
         timings=timings,
     )

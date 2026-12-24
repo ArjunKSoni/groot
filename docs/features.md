@@ -398,6 +398,7 @@ All in `.env` (see `.env.example`).
 | `GROOT_CONTROL_MAX_STEPS` | `40` | Rounds a task on your Mac may take once its first step has run. |
 | `GROOT_VOICE_EARLY_TRANSCRIPTION` | `true` | Whisper and MLX recognizers start during the pause at the end of a question, so it is recognized sooner. |
 | `GROOT_INSTANT_COMMANDS` | `true` | Scrolling, tab switching, going back and moving a window to another display run at once, without the model. |
+| `GROOT_READ_FIRST` | `false` | When the whole question is exactly `use workspace__performance_backlog`, `show performance backlog` or `show the performance backlog` (case and spacing aside), that read runs before the model's first turn, through the usual checks, so the model answers in one round instead of two. Anything else, including mentions, negations, quotes or extra words, goes to the model as usual. |
 | `GROOT_CONVERSATION_MINUTES` | `5` | How long after an answer a question follows up on it; 0 turns follow-ups off. |
 | `GROOT_GOOGLE_SOURCE` | `fixture` | `google` for real data, `fixture` for samples. |
 | `GROOT_FIXTURES_DIR` | `config/fixtures` | Sample data. |

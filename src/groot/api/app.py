@@ -2,12 +2,14 @@
 
 import asyncio
 import contextlib
+import json
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from groot.api.auth import read_token, require_token
@@ -75,6 +77,8 @@ def create_app(settings: Settings, services_factory: ServicesFactory = open_serv
         return found
 
     Svc = Annotated[Services, Depends(services)]
+    # Streamed answers still running, so none is collected half way.
+    running: set[asyncio.Task[None]] = set()
 
     def now() -> datetime:
         return datetime.now(settings.tz)
@@ -89,6 +93,35 @@ def create_app(settings: Settings, services_factory: ServicesFactory = open_serv
             return await svc.handler.handle(event)
         except GrootError as exc:
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+
+    @app.post("/events/stream", dependencies=protected)
+    async def stream_event(event: UserMessage, svc: Svc) -> StreamingResponse:
+        """The same as /events, for a voice client: one JSON line per sentence
+        of a spoken reply as the model writes it (`{"say": ...}`), then the
+        result (`{"result": ...}`) or what went wrong (`{"error": ...}`)."""
+        lines: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+        async def answer() -> None:
+            try:
+                result = await svc.handler.handle(
+                    event, say=lambda text: lines.put_nowait({"say": text})
+                )
+                lines.put_nowait({"result": result.model_dump(mode="json")})
+            except GrootError as exc:
+                lines.put_nowait({"error": str(exc)})
+            finally:
+                lines.put_nowait(None)
+
+        # Kept to the end even if the client goes: a stop reaches the run as a steer.
+        work = asyncio.create_task(answer())
+        running.add(work)
+        work.add_done_callback(running.discard)
+
+        async def body() -> AsyncIterator[str]:
+            while (line := await lines.get()) is not None:
+                yield json.dumps(line) + "\n"
+
+        return StreamingResponse(body(), media_type="application/x-ndjson")
 
     @app.post("/conversation/reset", dependencies=protected, status_code=status.HTTP_204_NO_CONTENT)
     async def reset_conversation(svc: Svc) -> Response:

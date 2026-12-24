@@ -23,6 +23,7 @@ stdout; on a Raspberry Pi it runs on its own and `groot voice-ctl` drives it.
 """
 
 import contextlib
+import queue
 import threading
 import time
 from collections import deque
@@ -62,10 +63,16 @@ JOIN_SECONDS = 5.0
 Emit = Callable[[dict[str, Any]], None]
 
 
+Say = Callable[[str], None]
+
+
 class Service(Protocol):
     """What the runtime needs from Groot: asking, and starting a conversation afresh."""
 
-    def ask(self, event: dict[str, object]) -> dict[str, Any]: ...
+    def ask(self, event: dict[str, object], say: Say | None = None) -> dict[str, Any]:
+        """The whole result. `say`, when given, gets each sentence of a spoken
+        reply as the model writes it, before the result comes."""
+        ...
 
     def reset(self) -> None: ...
 
@@ -74,11 +81,58 @@ class HttpService:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
 
-    def ask(self, event: dict[str, object]) -> dict[str, Any]:
-        return client.ask(self._settings, event)
+    def ask(self, event: dict[str, object], say: Say | None = None) -> dict[str, Any]:
+        if say is None:
+            return client.ask(self._settings, event)
+        return client.ask_streaming(self._settings, event, say)
 
     def reset(self) -> None:
         client.request(self._settings, "POST", "/conversation/reset", timeout=3)
+
+
+class Spoken:
+    """A reply being said: the sentences the service streams while the model
+    writes them, then whatever the whole result leaves to say."""
+
+    def __init__(self) -> None:
+        self._lines: queue.Queue[str | None] = queue.Queue()
+        self._said: list[str] = []
+        # Something to say has come, or the reply has ended.
+        self.ready = threading.Event()
+        self.ended = False
+
+    @property
+    def text(self) -> str:
+        """Everything to say that has come so far."""
+        return " ".join(self._said)
+
+    def add(self, text: str) -> None:
+        if text.strip():
+            self._said.append(text)
+            self._lines.put(text)
+            self.ready.set()
+
+    def end(self) -> None:
+        self.ended = True
+        self._lines.put(None)
+        self.ready.set()
+
+    def pieces(self, stopped: Callable[[], bool]) -> Iterator[str]:
+        """What to say next: everything that has come since the last piece,
+        waiting for more until the reply ends or `stopped()`."""
+        while not stopped():
+            try:
+                line = self._lines.get(timeout=READ_TIMEOUT)
+            except queue.Empty:
+                continue
+            batch = [line]
+            while batch[-1] is not None and not self._lines.empty():
+                batch.append(self._lines.get_nowait())
+            words = [text for text in batch if text is not None]
+            if words:
+                yield " ".join(words)
+            if batch[-1] is None:
+                return
 
 
 @dataclass
@@ -323,7 +377,7 @@ class VoiceRuntime:
             spoken = self._answer(question, screen=self._hold_screen, in_session=False)
             if spoken is not None:
                 self._set("speaking")
-                self._speak(spoken)
+                self._speak_reply(spoken)
         self._set("idle")
 
     def _armed(self) -> None:
@@ -425,12 +479,16 @@ class VoiceRuntime:
                 fallback.cancel()
 
     def _awake(self, said: str | None) -> None:
-        asked: str | None = None
+        asked: Spoken | None = None
         while said is not None:
             self._check()
             if is_only(said, self._sleep_phrases):
                 return
-            if said and classify(said) is Intent.FILLER and not (asked or "").endswith("?"):
+            if (
+                said
+                and classify(said) is Intent.FILLER
+                and not (asked is not None and asked.text.endswith("?"))
+            ):
                 # "Okay", "thanks", "um": nothing to answer, keep listening.
                 said = ""
             spoken = None
@@ -446,17 +504,17 @@ class VoiceRuntime:
                 said, self._switch_to = self._switch_to, None
                 continue
             if self._ended:
-                if spoken:
-                    self._speak(spoken)
+                if spoken is not None:
+                    self._speak_reply(spoken)
                 return
             with self._microphone() as source:
-                over = self._speak_over(source, spoken) if spoken else []
+                over = self._speak_over(source, spoken) if spoken is not None else []
                 if over:
                     self._engines.chimes.play(Cue.LISTEN)
                 self._set("listening")
                 said = self._hear(source, over)
-            if said and over and spoken:
-                said = after_interrupt(said, spoken, self._stop_phrases, self._sleep_phrases)
+            if said and over and spoken is not None:
+                said = after_interrupt(said, spoken.text, self._stop_phrases, self._sleep_phrases)
 
     # Listening
 
@@ -580,8 +638,9 @@ class VoiceRuntime:
 
     def _answer(
         self, question: str, *, screen: str | None, in_session: bool, listen: bool = False
-    ) -> str | None:
-        """Asks Groot; returns what to say aloud, or None when nothing is."""
+    ) -> Spoken | None:
+        """Asks Groot; returns what to say aloud as soon as its first sentence
+        has come (the rest follows while it is said), or None when nothing is."""
         self._check()
         self._turn += 1
         self._accepted.clear()
@@ -615,24 +674,45 @@ class VoiceRuntime:
         listener = (
             self._steer_listener(question) if listen and self._abilities.can_control else None
         )
+        spoken = Spoken()
+        failure: list[GrootError] = []
+        turn = self._turn
+
+        def ask() -> None:
+            try:
+                reply = self._service.ask(event, spoken.add)
+            except GrootError as exc:
+                failure.append(exc)
+                if spoken.text:
+                    # Part of the reply is being said: say what went wrong too.
+                    self._emit({"event": "error", "message": f"Groot could not answer. {exc}"})
+            else:
+                if turn == self._turn and not self._stop_answer.is_set():
+                    self._needs_reset = False
+                    self._emit({"event": "reply", "reply": reply})
+                    # Decided with the whole reply in hand, so a quiet one
+                    # never starts speaking.
+                    spoken.add(client.spoken_reply(reply) or "")
+            finally:
+                spoken.end()
+
         try:
-            reply = self._until_stopped(lambda: self._service.ask(event), listener)
+            began = self._until_ready(ask, spoken.ready, listener)
         except _Stopped:
             # Disarmed or replaced: the service's run must end too, or it keeps
             # the Mac and takes the user's next words as said to it.
-            self._abandon()
+            if not spoken.ended:
+                self._abandon()
             raise
-        except GrootError as exc:
-            self._fail(f"Groot could not answer. {exc}")
-            return None
-        if reply is None:
-            self._abandon()
+        if not began:
+            if not spoken.ended:
+                self._abandon()
             self._set("stopped")
             return None
-        self._needs_reset = False
-        self._emit({"event": "reply", "reply": reply})
-        # Decided with the whole reply in hand, so a quiet one never starts speaking.
-        return client.spoken_reply(reply)
+        if failure and not spoken.text:
+            self._fail(f"Groot could not answer. {failure[0]}")
+            return None
+        return spoken if spoken.text else None
 
     def _abandon(self) -> None:
         """Tells the service to stop the run this device stopped waiting for
@@ -694,43 +774,31 @@ class VoiceRuntime:
             asked=asked,
         )
 
-    def _until_stopped(
-        self, work: Callable[[], dict[str, Any]], listener: SteerListener | None = None
-    ) -> dict[str, Any] | None:
-        """Runs `work`, giving up on it (None) when the answer is stopped.
-        With a `listener`, the microphone stays open meanwhile for what the
-        user says to the task."""
-        done = threading.Event()
-        outcome: list[dict[str, Any]] = []
-        failure: list[GrootError] = []
-
-        def run() -> None:
-            try:
-                outcome.append(work())
-            except GrootError as exc:
-                failure.append(exc)
-            finally:
-                done.set()
-
-        threading.Thread(target=run, daemon=True).start()
+    def _until_ready(
+        self,
+        work: Callable[[], None],
+        ready: threading.Event,
+        listener: SteerListener | None = None,
+    ) -> bool:
+        """Runs `work` on its own thread until `ready`: False when the answer
+        is stopped first. With a `listener`, the microphone stays open
+        meanwhile for what the user says to the task; it closes once the reply
+        begins, so Groot's own voice is never taken as said to it."""
+        threading.Thread(target=work, daemon=True).start()
         try:
-            while not done.is_set():
+            while not ready.is_set():
                 if listener is not None:
                     listener.step()
                 else:
-                    done.wait(READ_TIMEOUT)
+                    ready.wait(READ_TIMEOUT)
                 if self._stop_answer.is_set():
                     self._check()
-                    return None
+                    return False
         finally:
             if listener is not None:
                 listener.close()
         self._check()
-        if self._stop_answer.is_set():
-            return None
-        if failure:
-            raise failure[0]
-        return outcome[0]
+        return not self._stop_answer.is_set()
 
     # Speaking and feedback
 
@@ -739,7 +807,12 @@ class VoiceRuntime:
             if not self._stop_answer.is_set():
                 self._engines.synthesizer.speak(text)
 
-    def _speak_over(self, source: FrameSource, text: str) -> list[bytes]:
+    def _speak_reply(self, spoken: Spoken) -> None:
+        with self._speech:
+            for piece in spoken.pieces(self._stop_answer.is_set):
+                self._engines.synthesizer.speak(piece)
+
+    def _speak_over(self, source: FrameSource, spoken: Spoken) -> list[bytes]:
         """Says the text with the microphone open. When someone stops it, it
         stops and returns the audio heard while it spoke, for `_hear` to start
         the question from; otherwise nothing."""
@@ -748,17 +821,21 @@ class VoiceRuntime:
         self._set("speaking")
         recent: deque[bytes] = deque(maxlen=round(TALK_OVER_SECONDS / FRAME_SECONDS))
         done = threading.Event()
+        halt = threading.Event()
         failure: list[GrootError] = []
 
         def speak() -> None:
             try:
-                self._engines.synthesizer.speak(text)
+                for piece in spoken.pieces(lambda: halt.is_set() or self._stop_answer.is_set()):
+                    self._engines.synthesizer.speak(piece)
             except GrootError as exc:
                 failure.append(exc)
             finally:
                 done.set()
 
-        over = listen_over(text, self._engines.transcriber, self._engines.wake, self._stop_phrases)
+        over = listen_over(
+            lambda: spoken.text, self._engines.transcriber, self._engines.wake, self._stop_phrases
+        )
         threading.Thread(target=speak, daemon=True).start()
         try:
             while not done.is_set() and not self._stop_answer.is_set():
@@ -769,6 +846,7 @@ class VoiceRuntime:
                 if over.feed(frame):
                     return list(recent)
         finally:
+            halt.set()
             # A stop can land before the synthesizer starts, so repeat it until it ends.
             while not done.is_set():
                 self._engines.synthesizer.stop()

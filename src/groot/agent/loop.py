@@ -15,9 +15,11 @@ from groot.agent.prompt import (
     QUIET_MARK,
     SCREEN_NOW,
     build_correction_turn,
+    build_read_results,
     build_system_prompt,
     build_user_turn,
 )
+from groot.agent.speech import QUIET, Say, SpokenReply
 from groot.agent.steering import Steering
 from groot.config import Effort
 from groot.domain.permissions import Decision, PermissionLevel, RunState, decide
@@ -36,7 +38,7 @@ from groot.llm.base import (
 from groot.storage.actions import ActionStore, PendingAction
 from groot.storage.trace import NO_TRACE, Trace
 from groot.storage.writes import Write, WriteLog, ref_of
-from groot.tools.hub import SEPARATOR, ToolHub
+from groot.tools.hub import SEPARATOR, RegisteredTool, ToolHub
 
 log = logging.getLogger(__name__)
 
@@ -66,6 +68,9 @@ class AgentRun:
     must_speak: bool = False
     # Whether a voice client reads the answer aloud (see `_keep_quiet`).
     speak: bool = True
+    # Whether the answer already went to the voice client sentence by sentence
+    # as the model wrote it (`say`), so it must not be said again.
+    streamed: bool = False
     # Time spent waiting for the model and in each tool, for `groot perf`.
     timings: Timings = field(default_factory=Timings)
 
@@ -115,11 +120,28 @@ INTERRUPT = "interrupt"
 _FRONT_APP = re.compile(r"Front app: (.+)\.$")
 COMPUTER = "computer"
 
-_QUIET = re.compile(re.escape(QUIET_MARK) + r"\s*", re.IGNORECASE)
 # Words that ask Groot to say something back: such a reply is always spoken.
 _ASKS_TO_HEAR = re.compile(
     r"\b(tell|say|speak|read|aloud|out loud|let me know|announce|confirm)\b", re.IGNORECASE
 )
+
+# Read first: the whole question, give or take case and spacing, must be one of
+# these commands. A mention, a negation, quotes or any other words around it
+# leave the question to the model.
+READ_FIRST_TOOL = "workspace__performance_backlog"
+READ_FIRST_COMMANDS = frozenset(
+    {
+        "use workspace__performance_backlog",
+        "show performance backlog",
+        "show the performance backlog",
+    }
+)
+
+
+def read_first_command(question: str) -> str | None:
+    """The tool `question` asks for as exactly one read-first command, or None."""
+    said = " ".join(question.split()).lower()
+    return READ_FIRST_TOOL if said in READ_FIRST_COMMANDS else None
 
 
 class AgentLoop:
@@ -133,9 +155,12 @@ class AgentLoop:
         max_rounds: int,
         control_rounds: int | None = None,
         trace: Trace = NO_TRACE,
+        read_first: bool = False,
     ) -> None:
         """`control_rounds` is the budget once a run starts a task on the Mac,
-        one round per step; without it a task gets `max_rounds` like a question."""
+        one round per step; without it a task gets `max_rounds` like a question.
+        `read_first` (off unless set) calls the backlog read before the model's
+        first turn when the question is exactly a read-first command (see `run`)."""
         self._provider = provider
         self._hub = hub
         self._actions = actions
@@ -143,6 +168,7 @@ class AgentLoop:
         self._max_rounds = max_rounds
         self._control_rounds = max(max_rounds, control_rounds or max_rounds)
         self._trace = trace
+        self._read_first = read_first
 
     @property
     def provider(self) -> BaseLLMProvider:
@@ -169,6 +195,7 @@ class AgentLoop:
         steering: Steering | None = None,
         task_id: str | None = None,
         look_first: bool = False,
+        say: Say | None = None,
     ) -> AgentRun:
         """Answer one question, the first in `conversation` or a follow-up.
 
@@ -180,7 +207,13 @@ class AgentLoop:
         corrections); `task_id` names the task for the model's progress notes.
         `look_first` takes a screenshot of the Mac before the model's first
         turn, for a task on the screen: it saves the model a round spent
-        asking for one.
+        asking for one. `say`, for a voice client, gets the reply a sentence at
+        a time while the model writes it, so speaking starts with the first.
+
+        With `read_first` on, a question that is exactly one of
+        `READ_FIRST_COMMANDS` ("use workspace__performance_backlog") has that
+        read called the same way, through every check: the model then answers
+        from its result in one round instead of two, and no screenshot is taken.
         """
         image = None
         if screen is not None and screen.image_base64:
@@ -205,7 +238,26 @@ class AgentLoop:
             task_id=task_id,
             earlier=earlier,
         )
-        if look_first and can_control and image is None:
+        tool = self._read_first_tool(question) if self._read_first and not steer.stopped else None
+        if tool is not None:
+            # A command for that tool's data: no screenshot. A stop while it
+            # reads ends the run before the model is asked.
+            read = await steer.unless_stopped(
+                self._execute(
+                    ToolCall("read-first", tool.spec.name, {}),
+                    state,
+                    run,
+                    can_fill=False,
+                    can_control=False,
+                    now=now,
+                    request_id=request_id,
+                )
+            )
+            if isinstance(read, ToolOutcome):
+                result = (tool.spec.name, read.content, read.is_error)
+                asked += f"\n\n{build_read_results([result])}"
+                run.must_speak = run.must_speak or read.is_error
+        elif look_first and can_control and image is None:
             seen = await self._execute(
                 ToolCall("look-first", f"{COMPUTER}{SEPARATOR}screenshot", {}),
                 state,
@@ -232,8 +284,13 @@ class AgentLoop:
             if corrections := steer.take_corrections():
                 session.add_user_text(build_correction_turn(corrections, now))
             started = time.monotonic()
+            spoken = (
+                SpokenReply(say, may_stay_quiet=_may_stay_quiet(run, question))
+                if say is not None
+                else None
+            )
             with run.timings.measure(MODEL):
-                turn = await steer.race(session.complete())
+                turn = await steer.race(session.complete(spoken.feed if spoken else None))
             elapsed = (time.monotonic() - started) * 1000
             if turn == "stopped":
                 self._trace_model(request_id, rounds, elapsed, status="stopped")
@@ -279,6 +336,7 @@ class AgentLoop:
                 # The round they cut short isn't counted.
                 rounds -= 1
                 continue
+            run.streamed = spoken is not None and spoken.finish(turn.text)
             if turn.stop is StopReason.REFUSAL:
                 return self._finish(run, Outcome.REFUSED, turn.text, question)
             if turn.stop is StopReason.MAX_TOKENS:
@@ -352,6 +410,19 @@ class AgentLoop:
     def _is_mac_step(self, call: ToolCall) -> bool:
         tool = self._hub.get(call.name)
         return tool is not None and tool.permission is PermissionLevel.LOCAL_CONTROL
+
+    def _read_first_tool(self, question: str) -> RegisteredTool | None:
+        """The tool a read-first command asks for, when the model may call it,
+        the registry has it at `read` and it takes no arguments; else None."""
+        name = read_first_command(question)
+        tool = self._hub.get(name) if name is not None else None
+        if (
+            tool is None
+            or tool.permission is not PermissionLevel.READ
+            or tool.spec.input_schema.get("properties")
+        ):
+            return None
+        return tool
 
     async def _release(
         self, run: AgentRun, state: RunState, now: datetime, request_id: str
@@ -617,11 +688,23 @@ class AgentLoop:
 
     @staticmethod
     def _finish(run: AgentRun, outcome: Outcome, text: str, question: str) -> AgentRun:
-        marked = _QUIET.match(text.lstrip()) is not None
+        marked = QUIET.match(text.lstrip()) is not None
         run.outcome = outcome
-        run.answer = _QUIET.sub("", text).strip() or _FALLBACK_ANSWERS.get(outcome, "")
+        run.answer = QUIET.sub("", text).strip() or _FALLBACK_ANSWERS.get(outcome, "")
         run.speak = not (marked and _keep_quiet(run, question))
         return run
+
+
+def _may_stay_quiet(run: AgentRun, question: str) -> bool:
+    """Whether a reply the model marks quiet might stay unspoken: what
+    `_keep_quiet` can tell before the reply is written."""
+    return (
+        run.controlled
+        and not run.must_speak
+        and not run.proposals
+        and not run.fills
+        and _ASKS_TO_HEAR.search(question) is None
+    )
 
 
 def _keep_quiet(run: AgentRun, question: str) -> bool:

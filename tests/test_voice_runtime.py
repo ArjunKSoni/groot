@@ -20,7 +20,7 @@ from groot.voice.endpoint import Endpointer
 from groot.voice.link import log_emitter, send, serve
 from groot.voice.phrases import after_wake, phrases
 from groot.voice.registry import build_wake
-from groot.voice.runtime import ClientAbilities, Engines, VoiceRuntime
+from groot.voice.runtime import ClientAbilities, Engines, Say, VoiceRuntime
 from groot.voice.stt.apple import AppleTranscriber
 from groot.voice.wake.phrase import PhraseWake
 
@@ -140,6 +140,8 @@ class Device:
         self.delay.set()
         self.sent = threading.Event()
         self.reply: dict[str, Any] = {"answer": "Done", "proposals": [{"id": "p"}]}
+        # Sentences the service streams before its result.
+        self.streamed: list[str] = []
         self.runtime = VoiceRuntime(
             settings,
             Engines(
@@ -160,9 +162,12 @@ class Device:
             self.mic.answered()
         self.events.put(event)
 
-    def ask(self, event: dict[str, object]) -> dict[str, Any]:
+    def ask(self, event: dict[str, object], say: Say | None = None) -> dict[str, Any]:
         self.requests.append(event)
         self.sent.set()
+        for sentence in self.streamed:
+            assert say is not None
+            say(sentence)
         self.delay.wait(3)
         return self.reply
 
@@ -660,6 +665,40 @@ def test_a_reply_meant_to_be_heard_is_spoken(device: Device) -> None:
     assert device.speaker.speech == [("No, design review 3 to 4.", False)]
 
 
+def test_a_streamed_reply_starts_speaking_before_the_result_comes(device: Device) -> None:
+    # Arrange
+    device.streamed = ["No, design review 3 to 4.", "Free after."]
+    device.reply = {"answer": "No, design review 3 to 4. Free after.", "streamed": True}
+    device.delay.clear()
+    device.mic.say("am I free at 3?")
+    device.command("hold_start")
+    device.wait("level")
+
+    # Act
+    device.command("hold_end")
+    device.wait("speaking")
+
+    # Assert
+    first = list(device.speaker.speech)
+    device.delay.set()
+    device.wait("idle")
+    assert first == [("No, design review 3 to 4. Free after.", False)]
+    assert device.speaker.speech == first
+
+
+def test_a_streamed_reply_ends_with_the_word_on_a_proposal(device: Device) -> None:
+    # Arrange
+    device.streamed = ["Drafted it."]
+    device.reply = {"answer": "Drafted it.", "streamed": True, "proposals": [{"id": "p"}]}
+
+    # Act
+    hold_and_ask(device, "email Asha")
+
+    # Assert
+    said = " ".join(text for text, _ in device.speaker.speech)
+    assert said == "Drafted it. Nothing has run yet: it waits for your OK."
+
+
 def test_stop_suppresses_a_late_reply(device: Device) -> None:
     # Arrange
     device.delay.clear()
@@ -950,7 +989,7 @@ class Switching(Device):
             self.command("proceed", turn=event["turn"], can_fill=False)
         super().emit(event)
 
-    def ask(self, event: dict[str, object]) -> dict[str, Any]:
+    def ask(self, event: dict[str, object], say: Say | None = None) -> dict[str, Any]:
         self.requests.append(event)
         if event.get("steer"):
             self.stopped.set()

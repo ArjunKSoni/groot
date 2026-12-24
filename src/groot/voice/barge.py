@@ -8,6 +8,8 @@ When questions are transcribed at the end, a streaming wake recognizer can
 still listen for stop phrases. Otherwise only a wake phrase stops speech.
 """
 
+from collections.abc import Callable
+
 from groot.voice.base import Transcriber, TranscriptStream, WakeDetector, WakeStream
 from groot.voice.phrases import contains, occurrences, tokens, words
 
@@ -61,23 +63,27 @@ def _skip(said: list[str], at: int, stops: list[list[str]], own: list[str]) -> i
 
 
 class _StopListener(WakeStream):
-    def __init__(self, stream: TranscriptStream, spoken: str, stops: list[list[str]]) -> None:
+    def __init__(
+        self, stream: TranscriptStream, spoken: Callable[[], str], stops: list[list[str]]
+    ) -> None:
         self._stream = stream
         self._spoken = spoken
         self._stops = stops
 
     def feed(self, frame: bytes) -> bool:
         self._stream.feed(frame)
-        return talks_over(self._stream.partial(), self._spoken, self._stops)
+        return talks_over(self._stream.partial(), self._spoken(), self._stops)
 
     def close(self) -> None:
         self._stream.cancel()
 
 
 def listen_over(
-    spoken: str, transcriber: Transcriber, wake: WakeDetector, stops: list[list[str]]
+    spoken: Callable[[], str], transcriber: Transcriber, wake: WakeDetector, stops: list[list[str]]
 ) -> WakeStream:
-    """Listens while Groot says `spoken`: `feed` is True once someone stops it."""
+    """Listens while Groot speaks: `feed` is True once someone stops it.
+    `spoken()` is what Groot is saying, read on every frame, since a streamed
+    reply grows while it is said."""
     listener = transcriber if transcriber.streams_words else wake.transcriber
     if listener.streams_words:
         return _StopListener(listener.open(), spoken, stops)

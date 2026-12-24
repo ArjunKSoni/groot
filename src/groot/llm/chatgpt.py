@@ -38,6 +38,7 @@ from groot.llm.base import (
     LLMSession,
     ModelTurn,
     StructuredResult,
+    TextSink,
     ToolOutcome,
     ToolSpec,
 )
@@ -140,8 +141,10 @@ class ChatGPTProvider(BaseLLMProvider):
         tools: list[FunctionToolParam],
         text: ResponseTextConfigParam | None = None,
         effort: Effort | None = None,
+        on_text: TextSink | None = None,
     ) -> Response:
-        """Stream one request and return the finished response.
+        """Stream one request and return the finished response; `on_text`
+        gets the reply's text as it arrives.
 
         A response that stopped early (`response.incomplete`) is returned for
         the caller to map; a failed or broken stream is an LLMError.
@@ -164,6 +167,8 @@ class ChatGPTProvider(BaseLLMProvider):
                 extra_headers={"session_id": key},
             )
             async for event in stream:
+                if event.type == "response.output_text.delta" and on_text is not None:
+                    on_text(event.delta)
                 if event.type in ("response.completed", "response.incomplete"):
                     return event.response
                 if event.type == "response.failed":
@@ -259,9 +264,13 @@ class ChatGPTSession(LLMSession):
                 clear()
             del self._images[:count]
 
-    async def complete(self) -> ModelTurn:
+    async def complete(self, on_text: TextSink | None = None) -> ModelTurn:
         response = await self._provider.create(
-            instructions=self._system, input=self._input, tools=self._tools, effort=self._effort
+            instructions=self._system,
+            input=self._input,
+            tools=self._tools,
+            effort=self._effort,
+            on_text=on_text,
         )
         # Replayed unchanged next turn: messages, tool calls and reasoning.
         self._input.extend(

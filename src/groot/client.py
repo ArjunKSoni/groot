@@ -4,6 +4,8 @@ The `groot` client commands and the voice runtime (`groot voice`) both ask
 through here, so a question travels the same way whoever asks it.
 """
 
+import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +20,8 @@ from groot.errors import GrootError
 # Seconds a client waits for the service: a question, or a task on the Mac.
 ASK_TIMEOUT = 180.0
 CONTROL_TIMEOUT = 900.0
+# Said after an answer that proposes something.
+WAITS_FOR_OK = "Nothing has run yet: it waits for your OK."
 
 
 def request(
@@ -77,6 +81,48 @@ def ask(settings: Settings, event: dict[str, object]) -> dict[str, Any]:
     return body
 
 
+def ask_streaming(
+    settings: Settings, event: dict[str, object], say: Callable[[str], None]
+) -> dict[str, Any]:
+    """Posts one question event to /events/stream: `say` gets each sentence of
+    a spoken reply as the model writes it; returns the whole result."""
+    timeout = CONTROL_TIMEOUT if event.get("can_control") else ASK_TIMEOUT
+    token = read_token(settings.api_token_path)
+    result: Any = None
+    try:
+        with httpx2.stream(
+            "POST",
+            settings.base_url + "/events/stream",
+            json=event,
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=timeout,
+        ) as response:
+            if response.is_error:
+                raise GrootError(f"service error {response.status_code}: request failed")
+            for line in response.iter_lines():
+                if not line.strip():
+                    continue
+                try:
+                    item = json.loads(line)
+                except ValueError:
+                    raise GrootError("the service returned invalid JSON") from None
+                if isinstance(item.get("say"), str):
+                    say(item["say"])
+                elif "error" in item:
+                    raise GrootError(f"service error: {item['error']}")
+                elif "result" in item:
+                    result = item["result"]
+    except httpx2.ConnectError:
+        raise GrootError("the service is not running; start it with `groot serve`") from None
+    except httpx2.TimeoutException:
+        raise GrootError("the service took too long to answer") from None
+    except httpx2.HTTPError:
+        raise GrootError("the connection to the service failed") from None
+    if not isinstance(result, dict) or not isinstance(result.get("answer"), str):
+        raise GrootError("the service returned an invalid answer")
+    return result
+
+
 def spoken_reply(body: dict[str, Any]) -> str | None:
     """What a voice client says for a result: the answer, and a word on any proposal.
 
@@ -84,7 +130,10 @@ def spoken_reply(body: dict[str, Any]) -> str | None:
     """
     if body.get("speak") is False:
         return None
+    if body.get("streamed"):
+        # Already said a sentence at a time: only the word on a proposal is left.
+        return WAITS_FOR_OK if body.get("proposals") else None
     spoken: str = body["answer"]
     if body.get("proposals"):
-        spoken += "\nNothing has run yet: it waits for your OK."
+        spoken += f"\n{WAITS_FOR_OK}"
     return spoken

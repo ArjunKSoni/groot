@@ -375,6 +375,13 @@ def cmd_run_job(settings: Settings, args: argparse.Namespace) -> None:
 
 
 def cmd_voice(settings: Settings, args: argparse.Namespace) -> None:
+    if args.realtime_wav is not None:
+        from groot.voice.realtime import trial
+
+        if args.stdio or args.fill or args.control:
+            raise GrootError("--realtime-wav is a one-turn trial: no --stdio, --fill or --control")
+        print(trial(settings, args.realtime_wav))
+        return
     from groot.voice.chimes import build_chimes
     from groot.voice.link import both, log_emitter, serve, stdout_emitter
     from groot.voice.models import setup
@@ -644,6 +651,22 @@ def cmd_stats(settings: Settings, args: argparse.Namespace) -> None:
         )
 
 
+def cmd_backlog(settings: Settings, args: argparse.Namespace) -> None:
+    import time
+
+    from groot.core.backlog import BACKLOG, publish
+
+    while True:
+        print(publish(settings), flush=True)
+        print(f"Saved {BACKLOG}", flush=True)
+        if not args.watch:
+            return
+        try:
+            time.sleep(900)
+        except KeyboardInterrupt:
+            return
+
+
 def cmd_perf(settings: Settings, args: argparse.Namespace) -> None:
     from groot.core.performance import report
     from groot.storage.database import connect
@@ -836,6 +859,12 @@ def _parser() -> argparse.ArgumentParser:
     voice.add_argument("--client", default="voice", help="who is asking, for the request log")
     voice.add_argument("--fill", action="store_true", help="the client can type into a field")
     voice.add_argument("--control", action="store_true", help="the client can do steps on a Mac")
+    voice.add_argument(
+        "--realtime-wav",
+        type=Path,
+        metavar="PATH",
+        help="trial: say a 16 kHz mono WAV to Gemini Live and play its spoken answer",
+    )
     voice_ctl = sub.add_parser("voice-ctl", help="arm, disarm or stop the running voice runtime")
     voice_ctl.add_argument("action", choices=["arm", "disarm", "toggle", "stop", "status"])
     sub.add_parser("voice-setup", help="download the speech models your settings name")
@@ -888,6 +917,8 @@ def _parser() -> argparse.ArgumentParser:
 
     stats = sub.add_parser("stats", help="weekly usage: questions, voice, tokens, speed")
     stats.add_argument("--weeks", type=int, default=4, help="how many weeks to show")
+    backlog = sub.add_parser("backlog", help="refresh the external performance backlog")
+    backlog.add_argument("--watch", action="store_true", help="refresh every 15 minutes")
     perf = sub.add_parser("perf", help="where Groot's time goes, stage by stage, and what helps")
     perf.add_argument("--days", type=int, default=7, help="how far back")
     perf.add_argument("--slowest", type=int, default=5, help="how many slow questions to list")
@@ -929,6 +960,7 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "mcp": cmd_mcp,
     "stats": cmd_stats,
     "perf": cmd_perf,
+    "backlog": cmd_backlog,
     "label-mail": cmd_label_mail,
     "eval-mail": cmd_eval_mail,
     "bakeoff": cmd_bakeoff,

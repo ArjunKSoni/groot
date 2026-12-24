@@ -5,6 +5,7 @@ from mcp.server.mcpserver import MCPServer
 
 from groot.agent.loop import AgentLoop, AgentRun, Outcome
 from groot.agent.prompt import QUIET_MARK, REPLY_STYLE
+from groot.agent.speech import Say
 from groot.config import Settings
 from groot.domain.permissions import PermissionLevel
 from groot.llm.base import ModelTurn, StopReason, Usage
@@ -61,14 +62,50 @@ def servers() -> list[tuple[ServerSpec, MCPServer]]:
     ]
 
 
-async def run(settings: Settings, turns: list[ModelTurn]) -> tuple[ScriptedProvider, AgentRun]:
+async def run(
+    settings: Settings, turns: list[ModelTurn], say: Say | None = None
+) -> tuple[ScriptedProvider, AgentRun]:
     provider = ScriptedProvider(settings, turns)
+    provider.streams = say is not None
     async with ToolHub(servers()) as hub:
         loop = AgentLoop(
             provider, hub, ActionStore(connect(None)), writes=WriteLog(connect(None)), max_rounds=4
         )
-        result = await loop.run("question", loop.start("- Name: Raj"), now=NOW, request_id="r1")
+        result = await loop.run(
+            "question", loop.start("- Name: Raj"), now=NOW, request_id="r1", say=say
+        )
     return provider, result
+
+
+async def test_a_reply_is_said_a_sentence_at_a_time_as_it_streams(settings: Settings) -> None:
+    # Arrange
+    said: list[str] = []
+    turns = [tool_turn(("mail__latest", {})), text_turn("Your last mail is from Asha. Want more?")]
+
+    # Act
+    _, result = await run(settings, turns, say=said.append)
+
+    # Assert
+    assert said == ["Your last mail is from Asha.", "Want more?"]
+    assert result.streamed
+    assert result.answer == "Your last mail is from Asha. Want more?"
+
+
+async def test_a_quiet_mark_on_a_plain_answer_is_dropped_and_it_streams(
+    settings: Settings,
+) -> None:
+    # Arrange
+    said: list[str] = []
+
+    # Act
+    _, result = await run(
+        settings, [text_turn(f"{QUIET_MARK}: Blue light scatters.")], say=said.append
+    )
+
+    # Assert
+    assert said == ["Blue light scatters."]
+    assert result.streamed
+    assert result.answer == "Blue light scatters."
 
 
 async def test_the_model_is_told_to_answer_in_one_short_line(settings: Settings) -> None:

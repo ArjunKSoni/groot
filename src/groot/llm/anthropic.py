@@ -28,6 +28,7 @@ from groot.llm.base import (
     ModelTurn,
     StopReason,
     StructuredResult,
+    TextSink,
     ToolCall,
     ToolOutcome,
     ToolSpec,
@@ -203,7 +204,7 @@ class AnthropicSession(LLMSession):
         # All results for one assistant turn go back in a single user message.
         self._messages.append({"role": "user", "content": [_tool_result(o) for o in outcomes]})
 
-    async def complete(self) -> ModelTurn:
+    async def complete(self, on_text: TextSink | None = None) -> ModelTurn:
         response = await self._provider.create(
             system=self._system,
             messages=self._messages,

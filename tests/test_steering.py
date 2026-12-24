@@ -17,7 +17,7 @@ from groot.config import Effort, Settings
 from groot.core.events import UserMessage
 from groot.core.handler import EventHandler
 from groot.core.tasks import TaskBoard
-from groot.llm.base import LLMSession, ModelTurn, ToolOutcome, ToolSpec
+from groot.llm.base import LLMSession, ModelTurn, TextSink, ToolOutcome, ToolSpec
 from groot.servers.computer.helper import HelperReply
 from groot.servers.computer.server import build_server as build_computer_server
 from groot.servers.tasks.server import build_server as build_tasks_server
@@ -50,7 +50,7 @@ class SlowSession(LLMSession):
     def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None:
         self._provider.outcomes.extend(outcomes)
 
-    async def complete(self) -> ModelTurn:
+    async def complete(self, on_text: TextSink | None = None) -> ModelTurn:
         self._provider.started += 1
         step = self._provider.steps.pop(0)
         if isinstance(step, ModelTurn):
