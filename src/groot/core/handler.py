@@ -430,8 +430,21 @@ class EventHandler:
             await self._set_task(active.task_id, "failed")
             self._record(trace, run, "error")
             raise
-        await self._set_task(active.task_id, _TASK_STATUS.get(run.outcome, "failed"))
+        if run.outcome is Outcome.OVERHEARD:
+            await self._forget_words(trace, active.task_id)
+        else:
+            await self._set_task(active.task_id, _TASK_STATUS.get(run.outcome, "failed"))
         return run
+
+    async def _forget_words(self, trace: _Trace, task_id: str | None) -> None:
+        """Words that were not meant for Groot are kept nowhere."""
+        self._trace.forget_words(trace.id)
+        if self._board is None or task_id is None:
+            return
+        try:
+            await self._board.drop(task_id)
+        except GrootError as exc:
+            log.warning("an overheard task could not be dropped (%s)", type(exc).__name__)
 
     def _look_back(self, trace: _Trace, conversation: Conversation, question: str) -> None:
         """Tells a new conversation what came before it, as far as `question` needs."""
@@ -608,7 +621,6 @@ class EventHandler:
 _TASK_STATUS = {
     Outcome.OK: "done",
     Outcome.STOPPED: "stopped",
-    Outcome.OVERHEARD: "stopped",
 }
 # A conversation whose last question ended so can be followed up on.
 _GOES_ON = (Outcome.OK, Outcome.STOPPED, Outcome.OVERHEARD)

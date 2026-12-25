@@ -566,3 +566,22 @@ async def test_a_correction_during_the_last_step_keeps_the_task_going(settings: 
     # Assert
     assert result.answer == "Playing that."
     assert "no, the other one" in provider.user_texts[-1]
+
+
+async def test_words_not_meant_for_groot_leave_no_task(settings: Settings) -> None:
+    # Arrange
+    async with rig(settings, [text_turn("[not for me]")]) as r:
+        event = UserMessage(
+            text="kal milte hain bhai",
+            client="voice",
+            can_control=True,
+            in_session=True,
+            overhearing=True,
+        )
+
+        # Act
+        result = await r.handler.handle(event)
+
+        # Assert
+        assert result.outcome == "overheard"
+        assert r.store.recent(finished=10) == []

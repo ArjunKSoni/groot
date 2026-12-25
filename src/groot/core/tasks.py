@@ -17,6 +17,7 @@ LIST_TOOL = "tasks__list_tasks"
 TRACK_TOOL = "tasks__track_task"
 UPDATE_TOOL = "tasks__update_task"
 CORRECTION_TOOL = "tasks__add_correction"
+DROP_TOOL = "tasks__drop_task"
 
 
 class TaskBoard:
@@ -39,6 +40,10 @@ class TaskBoard:
     async def correct(self, task_id: str | None, text: str) -> None:
         if task_id is not None:
             await self._hub.call_internal_json(CORRECTION_TOOL, {"task_id": task_id, "text": text})
+
+    async def drop(self, task_id: str) -> None:
+        """Forgets a task opened for words that were not meant for Groot."""
+        await self._hub.call_internal_json(DROP_TOOL, {"task_id": task_id})
 
     async def listing(self) -> dict[str, Any]:
         """The board as the helper and `groot tasks` show it."""

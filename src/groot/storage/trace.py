@@ -120,6 +120,10 @@ class Trace:
     ) -> None:
         """The request is answered (or failed). `parent`: the run a steer was said to."""
 
+    def forget_words(self, request_id: str) -> None:
+        """The words weren't meant for Groot: keep that something was heard,
+        never what, nor what the model wrote about it."""
+
     def purge(self, retention: timedelta) -> None:
         """Delete requests and their steps older than `retention`."""
 
@@ -181,6 +185,9 @@ class TraceLog(Trace):
         parent: str | None = None,
     ) -> None:
         self._put("end", request_id, outcome, latency_ms, answer, error, parent)
+
+    def forget_words(self, request_id: str) -> None:
+        self._put("forget_words", request_id)
 
     def purge(self, retention: timedelta) -> None:
         self._put("purge", time.time() - retention.total_seconds())
@@ -267,6 +274,9 @@ def _apply(conn: sqlite3.Connection, op: str, args: tuple[Any, ...]) -> None:
                     request_id,
                 ),
             )
+        case "forget_words":
+            conn.execute("UPDATE requests SET text = '' WHERE id = ?", args)
+            conn.execute("UPDATE steps SET detail = '{}' WHERE request_id = ?", args)
         case "purge":
             (cutoff,) = args
             conn.execute(
