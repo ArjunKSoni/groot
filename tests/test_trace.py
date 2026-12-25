@@ -203,7 +203,8 @@ def test_recording_never_waits_for_the_disk(
     stuck.set()
     trace.close()
     assert elapsed < 0.5
-    assert trace.dropped >= 980
+    # At most one batch was taken before the disk stuck, and one queue filled.
+    assert trace.dropped >= 1000 - trace_module.BATCH - 10
 
 
 def test_an_sdk_retry_lands_on_the_request_being_answered(

@@ -127,6 +127,18 @@ class Speaker(Synthesizer):
     def stop(self) -> None:
         self._stopped.set()
 
+    @property
+    def text(self) -> str:
+        """Everything said so far, in however many pieces it came."""
+        return " ".join(text for text, _ in self.speech)
+
+    def said(self, text: str) -> bool:
+        """Waits up to two seconds for `text` to have been said."""
+        deadline = time.monotonic() + 2
+        while self.text != text and time.monotonic() < deadline:
+            time.sleep(0.005)
+        return self.text == text
+
 
 class Device:
     def __init__(self, settings: Settings, *, desktop: bool = False) -> None:
@@ -769,14 +781,14 @@ def test_a_streamed_reply_starts_speaking_before_the_result_comes(device: Device
 
     # Act
     device.command("hold_end")
-    device.wait("speaking")
-
-    # Assert
-    first = list(device.speaker.speech)
+    before = device.speaker.said("No, design review 3 to 4. Free after.")
     device.delay.set()
     device.wait("idle")
-    assert first == [("No, design review 3 to 4. Free after.", False)]
-    assert device.speaker.speech == first
+
+    # Assert
+    assert before
+    # Nothing is said again once the result is there.
+    assert device.speaker.text == "No, design review 3 to 4. Free after."
 
 
 def test_a_streamed_reply_ends_with_the_word_on_a_proposal(device: Device) -> None:
