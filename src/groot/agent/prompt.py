@@ -232,12 +232,11 @@ most 12 words.
 # Who saves lasting facts: the learning job (core/jobs/learn.py), or the model itself.
 LEARNS = """\
 - Lasting facts the user mentions about themselves are saved for you afterwards, \
-from their own words. Call remember only when they ask you to remember something; \
-otherwise just answer. When the fact is all they said, reply "Noted.\""""
+from their own words. Call remember, in the words they used, only when they ask you \
+to remember something; otherwise just answer. When the fact is all they said, reply "Noted.\""""
 REMEMBERS = """\
 - When the user states a lasting fact about themselves, their people, places, \
-habits or preferences, remember it and mention it as "Noted: ...". If that is \
-denied, ask them to say "new question" and then say it again."""
+habits or preferences, remember it in their words and mention it as "Noted: ..."."""
 
 LEARN_INSTRUCTIONS = """\
 You keep the long-term memory of a personal assistant for one person. You get what \

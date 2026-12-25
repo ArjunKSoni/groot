@@ -1,6 +1,7 @@
 """Learning about the user from what they say, without being told to.
 
-Runs on the timer, never while an answer is being made, and only when it pays:
+Runs on the timer, never while an answer is being made (right after it, when the
+user asked to remember something the loop couldn't save), and only when it pays:
 requests ("open YouTube") are set aside in code, and the rest wait until there
 are a few of them. Then one short model session with no tools reads them and
 says what is worth keeping, changing or, when memory is nearly full, dropping.
@@ -11,6 +12,7 @@ Changes go through the memory server like the user's own (`core/memories.py`),
 land in the "Learned" section of profile.md and show in `groot history`.
 """
 
+import asyncio
 import json
 from collections.abc import Sequence
 from datetime import datetime, timedelta
@@ -76,10 +78,17 @@ class LearnJob:
         self._memories = memories
         self._writes = writes
         self._profile_path = profile_path
+        # The timer and a request to remember may both start a pass.
+        self._one_at_a_time = asyncio.Lock()
 
     async def run(self, now: datetime) -> JobResult:
+        async with self._one_at_a_time:
+            return await self._learn(now)
+
+    async def _learn(self, now: datetime) -> JobResult:
         waiting = self._journal.unlearned()
-        if not waiting or now - waiting[-1].at < QUIET_FOR:
+        asked = any(e.remember for e in waiting)
+        if not waiting or (now - waiting[-1].at < QUIET_FOR and not asked):
             return JobResult("", quiet=True)
         telling = [e for e in waiting if e.remember or tells_something(e.said)]
         self._journal.mark_learned(e for e in waiting if e not in telling)

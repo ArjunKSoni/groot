@@ -171,7 +171,9 @@ async def test_screen_run_cannot_remember_or_add_todo(settings: Settings, tmp_pa
         provider, _ = await ask(settings, hub, *calls, screen=PAGE)
 
     # Assert
-    assert [o.content.startswith("Denied") for o in provider.outcomes] == [True, True]
+    remembered, added = provider.outcomes
+    assert remembered.content.startswith("Not saved")
+    assert added.content.startswith("Denied")
     assert not (tmp_path / "profile.md").exists()
     assert todos.open() == []
 

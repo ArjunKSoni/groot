@@ -23,11 +23,13 @@ enum Elements {
     static let fields: Set<String> = ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"]
     /// Never read further into a window than this many elements.
     private static let searchLimit = 4000
-    /// Apps already asked to expose their web content (Chrome, Electron apps).
-    private static var opened: Set<pid_t> = []
-    /// Of those, the ones Groot switched it on for: set back when the question
-    /// ends, so an app is left as Groot found it (the setting costs it speed).
-    private static var switchedOn: Set<pid_t> = []
+    /// Apps already asked to expose their web content (Chrome, Electron apps),
+    /// and until when its tree may still be on its way.
+    private static var opened: [pid_t: ContinuousClock.Instant] = [:]
+    /// Of those, the ones Groot switched it on for, and with which setting: set
+    /// back when the question ends, so an app is left as Groot found it (the
+    /// setting costs it speed).
+    private static var switchedOn: [pid_t: String] = [:]
 
     struct Found {
         let element: AXUIElement
@@ -106,16 +108,9 @@ enum Elements {
     ) async throws -> [Candidate] {
         var candidates = search(app, roles: roles, in: window, rank: rank)
         let lacking = { !candidates.contains { $0.score <= enough } }
-        if lacking(), !opened.contains(window.pid) {
-            // Chrome and Electron apps build their web content's tree only when asked.
-            opened.insert(window.pid)
-            let wasOn = (AX.value(app, "AXManualAccessibility") as? Bool) == true
-            let switched = !wasOn
-                && AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success
-            if switched { switchedOn.insert(window.pid) }
+        if lacking() {
             // The tree is built in the background: look again until it shows up.
-            // An app that says no usually has none, but some build it all the same.
-            let end = ContinuousClock.now + .milliseconds(switched ? 1500 : 400)
+            let end = expose(window.pid)
             while lacking(), ContinuousClock.now < end {
                 try await Task.sleep(for: .milliseconds(50))
                 candidates = search(app, roles: roles, in: window, rank: rank)
@@ -124,11 +119,46 @@ enum Elements {
         return candidates
     }
 
+    /// Asks an app that builds its web content's tree only when asked (Chrome,
+    /// Electron apps such as Slack) to do so, once. Until then it doesn't even
+    /// say what has the keyboard. Returns when the tree should be there.
+    @discardableResult
+    static func expose(_ pid: pid_t) -> ContinuousClock.Instant {
+        if let end = opened[pid] { return end }
+        let app = AXUIElementCreateApplication(pid)
+        let chromium = isChromium(pid)
+        let setting = chromium ? "AXEnhancedUserInterface" : "AXManualAccessibility"
+        let wasOn = (AX.value(app, setting) as? Bool) == true
+        let answer = wasOn ? .success : AXUIElementSetAttributeValue(app, setting as CFString, kCFBooleanTrue)
+        // Chrome answers with an error even as it takes the setting.
+        let switched = !wasOn && (answer == .success || (AX.value(app, setting) as? Bool) == true)
+        if switched { switchedOn[pid] = setting }
+        // Chrome starts on its tree two seconds after it is asked. An app that
+        // says no usually has none, but some build it all the same.
+        let wait = switched ? (chromium ? 3500 : 1500) : 400
+        let end = ContinuousClock.now + .milliseconds(wait)
+        // One too busy to answer, as when it is still starting, is asked again.
+        if answer != .cannotComplete || switched { opened[pid] = end }
+        return end
+    }
+
+    /// Whether the app is Chrome or a browser made from it. They don't know
+    /// Electron's setting, only the one VoiceOver uses, which every other Mac
+    /// app has too and should not be given. All of them ship this loader, for
+    /// web pages installed as apps.
+    private static func isChromium(_ pid: pid_t) -> Bool {
+        guard let bundle = NSRunningApplication(processIdentifier: pid)?.bundleURL else { return false }
+        let frameworks = bundle.appending(path: "Contents/Frameworks")
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: frameworks.path)) ?? []
+        return names.contains {
+            FileManager.default.fileExists(atPath: frameworks.appending(path: "\($0)/Helpers/app_mode_loader").path)
+        }
+    }
+
     /// Switches web content's tree back off in the apps Groot switched it on in.
     static func restore() {
-        for pid in switchedOn where NSRunningApplication(processIdentifier: pid)?.isTerminated == false {
-            AXUIElementSetAttributeValue(
-                AXUIElementCreateApplication(pid), "AXManualAccessibility" as CFString, kCFBooleanFalse)
+        for (pid, setting) in switchedOn where NSRunningApplication(processIdentifier: pid)?.isTerminated == false {
+            AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), setting as CFString, kCFBooleanFalse)
         }
         switchedOn.removeAll()
         opened.removeAll()

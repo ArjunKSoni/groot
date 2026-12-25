@@ -12,7 +12,7 @@ from groot.agent.loop import AgentLoop
 from groot.config import Settings
 from groot.core.events import EventResult, UserMessage
 from groot.core.handler import EventHandler
-from groot.domain.screen import NOT_SHOWN, UNCHANGED
+from groot.domain.screen import NO_WINDOW, NOT_SHOWN, UNCHANGED
 from groot.servers.computer.server import build_server as build_computer_server
 from groot.storage.actions import ActionStore
 from groot.storage.database import connect
@@ -131,8 +131,12 @@ class Groot:
     helper: FakeHelper
     log: RequestLog
 
-    async def ask(self, text: str, *, can_control: bool = True) -> EventResult:
-        message = UserMessage(text=text, client="voice", can_control=can_control)
+    async def ask(
+        self, text: str, *, can_control: bool = True, in_session: bool = False
+    ) -> EventResult:
+        message = UserMessage(
+            text=text, client="voice", can_control=can_control, in_session=in_session
+        )
         return await self.handler.handle(message)
 
 
@@ -315,9 +319,7 @@ async def test_an_unknown_app_falls_back_to_the_model(settings: Settings) -> Non
 
     async with groot(settings, helper) as g:
         # Act
-        result = await g.handler.handle(
-            UserMessage(text="open zorp", client="voice", can_control=True, in_session=True)
-        )
+        result = await g.ask("open zorp", in_session=True)
 
     # Assert
     assert result.answer == "From the model."
@@ -596,6 +598,20 @@ async def test_return_is_not_pressed_when_the_text_did_not_land(settings: Settin
     assert [c["action"] for c in helper.commands] == ["type"]
     assert result.speak
     assert result.answer == "I typed it, but the field doesn't show it."
+
+
+@pytest.mark.anyio
+async def test_an_opened_app_that_shows_no_window_is_said_so(settings: Settings) -> None:
+    # Arrange
+    helper = FakeHelper(note=f"Opened Zed. {NO_WINDOW}: what is on the screen is not Zed.")
+
+    async with groot(settings, helper) as g:
+        # Act
+        result = await g.ask("open zed", in_session=True)
+
+    # Assert
+    assert result.speak
+    assert result.answer == "It's open, but it shows no window."
 
 
 @pytest.mark.anyio

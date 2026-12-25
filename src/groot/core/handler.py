@@ -448,8 +448,17 @@ class EventHandler:
                 journal.add(trace.now, question, run.answer, tainted=tainted, remember=run.to_learn)
             except sqlite3.Error as exc:
                 log.warning("the journal could not be written (%s)", type(exc).__name__)
+                return
+            if run.to_learn and "learn" in self._jobs:
+                self._background(self._learn_now())
 
         asyncio.get_running_loop().call_soon(write)
+
+    async def _learn_now(self) -> None:
+        """Saves what the user just asked to remember, without waiting for the timer."""
+        # A failure is logged and tried again by the timer.
+        with contextlib.suppress(GrootError):
+            await self._on_timer(TimerEvent(job="learn"))
 
     async def _open_task(self, question: str, *, queued: bool) -> str | None:
         if self._board is None:

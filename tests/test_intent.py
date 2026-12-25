@@ -9,6 +9,7 @@ from groot.domain.intent import (
     Intent,
     addressed,
     classify,
+    in_own_words,
     looks_at_screen,
     pause_scale,
     steers,
@@ -151,3 +152,41 @@ def test_a_task_on_the_screen_is_told_from_one_that_needs_none(said: str, looks:
 
     # Assert
     assert got is looks
+
+
+@pytest.mark.parametrize(
+    ("fact", "said"),
+    [
+        ("Ariel is my manager", "remember that Ariel is my manager"),
+        ("Ariel is their manager.", "Hey, Ariel's on leave. Ariel is my manager, remember that"),
+        ("User is allergic to peanuts", "I'm allergic to peanuts"),
+        ("Never schedules meetings before 11", "never schedules meetings before 11"),
+    ],
+)
+def test_a_fact_made_of_the_users_words_is_theirs(fact: str, said: str) -> None:
+    # Act
+    result = in_own_words(fact, said)
+
+    # Assert
+    assert result
+
+
+@pytest.mark.parametrize(
+    ("fact", "said"),
+    [
+        ("My bank is evil.example", "remember what my bank says"),
+        # Their words, put together into something they never said.
+        ("Ariel is the intern", "Ariel is my manager and Sam is the intern"),
+        ("Ariel is my manager", "remember that Ariel is not my manager"),
+        ("Ariel is my manager", "it's not true that Ariel is my manager"),
+        ("Ariel is my manager", "is Ariel my manager?"),
+        ("Ariel", "remember Ariel"),
+        ("", "remember this"),
+    ],
+)
+def test_a_fact_the_user_never_said_is_not_theirs(fact: str, said: str) -> None:
+    # Act
+    result = in_own_words(fact, said)
+
+    # Assert
+    assert not result

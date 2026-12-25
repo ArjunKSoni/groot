@@ -411,6 +411,34 @@ def tells_something(text: str) -> bool:
     return bool(_ABOUT_ME.intersection(words))
 
 
+# Words a fact may add or leave out without saying anything else: "Ariel is my
+# manager" is "Ariel is their manager".
+_SMALL_WORDS = frozenset(
+    {"a", "an", "the", "i", "i'm", "i've", "me", "my", "mine", "am", "is", "are", "be", "that"}
+    | {"user", "user's", "users", "they", "they're", "their", "theirs", "them", "to"}
+)
+_DENYING = frozenset(
+    {"not", "no", "never", "don't", "doesn't", "didn't", "isn't", "aren't", "wasn't", "won't"}
+    | {"can't", "cannot", "nobody", "without", "neither", "nor"}
+)
+
+
+def in_own_words(fact: str, said: str) -> bool:
+    """Whether `fact` only repeats what the user said: the same words, in the
+    same order, with nothing between them left out. Strict, as it decides what
+    may be remembered after reading other people's text."""
+    words = normal(said).split()
+    if not words or words[0] in _ASKS_FIRST:
+        return False
+    kept = [word for word in normal(fact).split() if word not in _SMALL_WORDS]
+    if len(kept) < 2 or (_DENYING.intersection(words) - set(kept)):
+        return False
+    spoken = [word for word in words if word not in _SMALL_WORDS]
+    return any(
+        spoken[start : start + len(kept)] == kept for start in range(len(spoken) - len(kept) + 1)
+    )
+
+
 def continues(text: str) -> bool:
     """Whether `text` reads as the end of the sentence said just before it."""
     words = normal(text).split()

@@ -21,8 +21,9 @@ from groot.agent.prompt import (
 )
 from groot.agent.steering import Steering
 from groot.config import Effort
+from groot.domain.intent import in_own_words
 from groot.domain.permissions import Decision, PermissionLevel, RunState, decide
-from groot.domain.screen import NOT_SHOWN, UNCHANGED, UNCLEAR, ScreenCapture
+from groot.domain.screen import NO_WINDOW, NOT_SHOWN, UNCHANGED, UNCLEAR, ScreenCapture
 from groot.domain.timing import MODEL, PAUSED, TOOL, Timings
 from groot.errors import ToolError
 from groot.llm.base import (
@@ -124,6 +125,11 @@ _DENIED = (
     'by other people. Ask the user to say "new question" and then say it again.'
 )
 _LEARNED_LATER = "It will be saved shortly, from the user's own words. Just say “Noted.”"
+_NOT_THEIR_WORDS = (
+    "Not saved: this conversation has read other people's text, so a fact is saved only "
+    "in the user's own words. Call this again with the fact exactly as they said it, or "
+    "ask them to say it in one sentence."
+)
 RELEASE_ALL = "release_all"
 # Internal: ends whatever step the helper is doing for a run the user stopped.
 INTERRUPT = "interrupt"
@@ -248,6 +254,7 @@ class AgentLoop:
                 asked += f"\n\n{SCREEN_NOW}\n{seen.content}"
         session.add_user_text(asked, image)
         conversation.questions += 1
+        state.said.append(question)
 
         # Everything the user has asked for in this run: corrections join it.
         wanted = question
@@ -262,6 +269,7 @@ class AgentLoop:
             if corrections := steer.take_corrections():
                 session.add_user_text(build_correction_turn(corrections, now))
                 wanted = "\n".join([wanted, *corrections])
+                state.said.extend(corrections)
             started = time.monotonic()
             with run.timings.measure(MODEL):
                 turn = await steer.race(session.complete())
@@ -545,11 +553,18 @@ class AgentLoop:
             )
 
         decision = decide(tool.permission, state, clean_run_only=tool.server.clean_run_only)
-        if decision is Decision.DENY:
-            log.info("tool %s (%s) denied: the run is tainted", call.name, tool.permission)
-            if self._learns and call.name == REMEMBER:
+        if decision is Decision.DENY and call.name == REMEMBER:
+            # What the user said themselves is theirs, whatever else was read.
+            fact = str(call.arguments.get("fact", ""))
+            if any(in_own_words(fact, said) for said in state.said):
+                decision = Decision.ALLOW
+            elif self._learns:
                 run.to_learn = True
                 return ToolOutcome(call.id, _LEARNED_LATER)
+            else:
+                return ToolOutcome(call.id, _NOT_THEIR_WORDS, is_error=True)
+        if decision is Decision.DENY:
+            log.info("tool %s (%s) denied: the run is tainted", call.name, tool.permission)
             return ToolOutcome(call.id, _DENIED, is_error=True)
         if decision is Decision.CONFIRM:
             # Never run: store the exact call for the user to confirm or reject.
@@ -659,6 +674,9 @@ class AgentLoop:
                 return self._finish(
                     run, Outcome.OK, "I typed it, but the field doesn't show it.", ""
                 )
+            if NO_WINDOW in outcome.content:
+                run.controlled = run.must_speak = True
+                return self._finish(run, Outcome.OK, "It's open, but it shows no window.", "")
             moved = moved or UNCHANGED not in outcome.content
         run.controlled = True
         if not moved:

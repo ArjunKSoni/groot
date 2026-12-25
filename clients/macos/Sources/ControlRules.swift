@@ -46,7 +46,8 @@ enum ControlRules {
     /// Words on a button that commit something to other people or can't be undone.
     private static let committing =
         #"\b(send|submit|post|publish|tweet|pay|buy|purchase|place order|checkout|check out|"#
-        + #"order now|delete|remove|erase|trash|transfer|book|subscribe|confirm|sign out|log out)\b"#
+        + #"order now|delete|remove|erase|trash|transfer|book|subscribe|confirm|sign out|log out|"#
+        + #"shut down|restart|force quit)\b"#
     /// Longer labels are content (a video title), not a button's action.
     private static let buttonWords = 4
 
@@ -129,6 +130,13 @@ enum ControlRules {
              .confirm("Click “Place order” in Safari")),
             ("video title", click(Spot(label: "Send Me On My Way (Official Video) - Rusted Root",
                                         app: "Chrome", bundleID: "com.google.Chrome")), .allow),
+            ("Shut Down in the Apple menu", click(Spot(label: "Shut Down…", app: "Finder", bundleID: "com.apple.finder")),
+             .confirm("Click “Shut Down…” in Finder")),
+            ("Restart in the Apple menu", click(Spot(label: "Restart…", app: "Finder", bundleID: "com.apple.finder")),
+             .confirm("Click “Restart…” in Finder")),
+            ("Force Quit an app", click(Spot(label: "Force Quit Zen", app: "Zen", bundleID: "app.zen-browser.zen")),
+             .confirm("Click “Force Quit Zen” in Zen")),
+            ("Sleep in the Apple menu", click(Spot(label: "Sleep", app: "Finder", bundleID: "com.apple.finder")), .allow),
             ("play button", click(Spot(label: "Play", app: "Chrome", bundleID: "com.google.Chrome")), .allow),
             ("resend is not send", click(Spot(label: "Sender", app: "Mail", bundleID: "com.apple.mail")), .allow),
             ("Send by name, unlabelled", click(Spot(label: nil, app: "Mail", bundleID: "com.apple.mail"), byName: "send"),

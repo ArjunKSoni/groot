@@ -187,6 +187,7 @@ enum ScreenGrab {
             as? [[String: Any]] ?? []
         let front = windows.first {
             ($0[kCGWindowOwnerPID as String] as? pid_t) == pid && ($0[kCGWindowLayer as String] as? Int) == 0
+                && ControlWindow.isSeen($0)
         }
         return (front?[kCGWindowNumber as String] as? NSNumber).map { CGWindowID($0.uint32Value) }
     }

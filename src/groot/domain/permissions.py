@@ -4,7 +4,7 @@ A tool's level is set in config/servers.toml when its server is registered,
 never by the server itself, so a new tool cannot quietly gain power.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 
 
@@ -51,6 +51,8 @@ class RunState:
     """What the current run has been exposed to."""
 
     read_untrusted: bool = False
+    # What the user said in this conversation, in their own words.
+    said: list[str] = field(default_factory=list)
 
 
 def decide(level: PermissionLevel, run: RunState, *, clean_run_only: bool = False) -> Decision:

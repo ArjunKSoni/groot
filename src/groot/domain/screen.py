@@ -13,6 +13,8 @@ TEXT_LIMIT = 20_000
 UNCHANGED = "The screen didn't change."
 # What it adds when the field it typed into doesn't hold the text.
 NOT_SHOWN = "The field doesn't show the typed text"
+# What it adds when an app it opened has nothing on the screen.
+NO_WINDOW = "It shows no window yet"
 # How it says a step did nothing because it couldn't tell what was meant: the
 # model, which sees the screen, can take such a request from there.
 UNCLEAR = (

@@ -85,7 +85,7 @@ final class Controller {
         didControl = false
         if ContinuousClock.now - geometryTaken > Self.geometryLifetime { geometry = nil }
         confirmation?.resolve(false)
-        targetApp = Self.controllable(NSWorkspace.shared.frontmostApplication)
+        targetApp = Self.appInUse()
         overlay.change { $0.endQuestion() }
     }
 
@@ -160,6 +160,8 @@ final class Controller {
         let before = targetApp
         let note = try await perform(action, command)
         try checkActive()
+        // Asked for now, a page's tree is there by the time a next step needs it.
+        if let app = targetApp { Elements.expose(app.processIdentifier) }
         guard (command["observe"] as? Bool) ?? !Self.observeless.contains(action) else {
             return ["ok": true, "note": note]
         }
@@ -225,7 +227,7 @@ final class Controller {
         case "focus_window":
             return try await focusWindow(app: try Self.string(command, "app"), title: Self.optionalString(command, "title"))
         case "focus":
-            return try focusInfo()
+            return try await focusInfo()
         case "review":
             let seconds = min(30, max(1, (command["seconds"] as? NSNumber)?.doubleValue ?? 5))
             return try await review(try Self.string(command, "text"), seconds: seconds)
@@ -261,7 +263,16 @@ final class Controller {
         let name = Self.optionalString(command, "element")
         // Without a position, the name must mean exactly one control.
         let pixel = command["x"] == nil && name != nil ? nil : try Self.pixel(command)
-        let original = try await aim(at: pixel, named: name)
+        let button = try MouseButton.named(command["button"])
+        let clicks = min(3, max(1, Int(try Self.number(command, "clicks"))))
+        let original: Target
+        do {
+            original = try await aim(at: pixel, named: name)
+        } catch {
+            // Not in any window: perhaps a menu's name in the menu bar.
+            guard button == .left, clicks == 1, let menu = try await menu(at: pixel, named: name) else { throw error }
+            return try await open(menu)
+        }
         let decision =
             if pixel == nil, let name { ControlRules.click(original.spot, byName: name) } else {
                 ControlRules.click(original.spot)
@@ -269,29 +280,66 @@ final class Controller {
         // Only after a confirmation is the target found again: at once, a
         // second search of a busy page (a playing video) only finds it moved.
         let asked = try await check(decision)
+        if asked, button == .left, clicks == 1, let item = original.menuItem {
+            // Answering closed the menu, but its item can still be chosen.
+            guard MenuBar.title(item) == original.label else {
+                throw HelperError("That menu has closed. Open it again.")
+            }
+            return try await choose(item)
+        }
         let target = asked ? try await verified(original, at: pixel, named: name) : original
-        let button = try MouseButton.named(command["button"])
-        let clicks = min(3, max(1, Int(try Self.number(command, "clicks"))))
         // Held keys count too: "hold command" then clicks pick several items.
         let flags = KeyCodes.flags(Set((command["modifiers"] as? [String]) ?? [])).union(held.flags)
         let window = target.window, point = target.point
         pointer.show(at: point)
         defer { pointer.hide() }
-        let watch = try await watching()
         // An open menu tracks the real pointer and ignores posted clicks, but
-        // its items take a press. Never retry a press that may have succeeded.
-        if button == .left, clicks == 1, flags.isEmpty, let item = target.menuItem {
-            let result = AXUIElementPerformAction(item, kAXPressAction as CFString)
-            if result == .success {
-                return try await settled(watch, "Chose the menu item.")
-            }
-            guard result == .actionUnsupported else { throw HelperError("Groot couldn't verify the click.") }
-        }
+        // its items take a press.
+        if button == .left, clicks == 1, flags.isEmpty, let item = target.menuItem { return try await choose(item) }
+        let watch = try await watching()
         try Self.post(clicks: clicks, button.down, button.up, at: point, in: window, flags: flags)
         let kind = button == .left ? "" : button == .right ? "Right-" : "Middle-"
         let times = ["", "Double-", "Triple-"][clicks - 1]
         let what = (times.isEmpty ? kind : times + kind.lowercased()) + "clicked"
         return try await settled(watch, (what.prefix(1).uppercased() + what.dropFirst()) + ".")
+    }
+
+    /// Chooses an item of a menu. Never retried: the press may have worked.
+    private func choose(_ item: AXUIElement) async throws -> String {
+        let watch = try await watching()
+        guard MenuBar.press(item) else { throw HelperError("That menu has closed. Open it again.") }
+        return try await settled(watch, "Chose the menu item.")
+    }
+
+    /// Opens a menu of the menu bar, for a next step to choose from.
+    private func open(_ menu: (item: AXUIElement, app: NSRunningApplication)) async throws -> String {
+        let watch = try await watching()
+        let name = MenuBar.title(menu.item)
+        guard try await MenuBar.open(menu.item, of: menu.app.processIdentifier) else {
+            throw HelperError("The \(name) menu didn't open.")
+        }
+        return try await settled(watch, "Opened the \(name) menu.")
+    }
+
+    /// The menu-bar menu a click means: at `pixel` of the screenshot, where no
+    /// window is, or called `name`. It is the menu of the app Groot works in,
+    /// which comes to the front first, as that is whose menus show.
+    private func menu(at pixel: (x: Int, y: Int)?, named name: String?) async throws
+        -> (item: AXUIElement, app: NSRunningApplication)?
+    {
+        var point: CGPoint?
+        if let pixel {
+            guard let geometry else { return nil }
+            let seen = try geometry.point(x: pixel.x, y: pixel.y)
+            guard !geometry.windows.contains(where: { $0.frame.contains(seen) }) else { return nil }
+            point = seen
+        }
+        guard let app = targetApp ?? Self.appInUse(), !app.isTerminated else { return nil }
+        targetApp = app
+        try await bringForward()
+        let pid = app.processIdentifier
+        let item = point.flatMap { MenuBar.item(at: $0, of: pid) } ?? name.flatMap { MenuBar.item(named: $0, of: pid) }
+        return item.map { ($0, app) }
     }
 
     private static func post(
@@ -478,6 +526,7 @@ final class Controller {
     }
 
     private func type(_ text: String) async throws -> String {
+        await awaitFocus()
         let app = try keyboardTarget(typing: true)
         let watch = try await watching()
         // Short runs of UTF-16, never splitting a character, typed as they are.
@@ -660,25 +709,32 @@ final class Controller {
         let titled = Permissions.screenRecording
         var lines: [String] = []
         var apps = Set<pid_t>()
+        var listed = Set<pid_t>()
         for info in listing where lines.count < 40 {
             guard (info[kCGWindowLayer as String] as? Int) == 0,
                 let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(),
                 let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular,
                 ControlRules.app(app.bundleIdentifier ?? "") == .allow,
                 let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-                let frame = CGRect(dictionaryRepresentation: bounds), frame.width >= 50, frame.height >= 50
+                let frame = CGRect(dictionaryRepresentation: bounds), frame.width >= 50, frame.height >= 50,
+                ControlWindow.isSeen(info)
             else { continue }
             let title = info[kCGWindowName as String] as? String ?? ""
-            // Titles come only with Screen Recording; untitled ones are then an
-            // app's invisible helpers. Without it, one line per app.
-            if titled ? title.isEmpty : !apps.insert(pid).inserted { continue }
             let onScreen = info[kCGWindowIsOnscreen as String] as? Bool ?? false
+            // Titles come only with Screen Recording; untitled ones that don't
+            // show are then an app's helpers. Without it, one line per app.
+            if titled ? title.isEmpty && !onScreen : !apps.insert(pid).inserted { continue }
+            listed.insert(pid)
             let display = Display.most(of: frame, in: displays).map { "display \($0.number)" } ?? "off screen"
             let place = onScreen ? "\(display), this desktop" : "\(display), another desktop or minimized"
             let name = app.localizedName ?? "An app"
             lines.append(
                 "\(lines.count + 1). \(name)" + (title.isEmpty ? "" : " — “\(Self.clip(title, 80))”") + " — \(place)")
         }
+        let others = NSWorkspace.shared.runningApplications.filter {
+            $0.activationPolicy == .regular && !listed.contains($0.processIdentifier) && Self.controllable($0) != nil
+        }.compactMap(\.localizedName)
+        if !others.isEmpty { lines.append("Open, with no window to list: \(others.joined(separator: ", ")).") }
         guard !lines.isEmpty else { return "No app windows are open." }
         return (titled ? "" : "Window titles need Screen Recording, so these are apps only.\n")
             + lines.joined(separator: "\n")
@@ -695,29 +751,99 @@ final class Controller {
         else { throw HelperError("\(name) isn't running. Open it with open_app.") }
         if case .refuse(let reason) = ControlRules.app(app.bundleIdentifier ?? "") { throw HelperError(reason) }
         let appName = app.localizedName ?? name
-        let element = AXUIElementCreateApplication(app.processIdentifier)
-        let windows = AX.value(element, kAXWindowsAttribute) as? [AXUIElement] ?? []
-        var window = AX.element(element, kAXMainWindowAttribute) ?? windows.first
-        if let title {
-            window = windows.first { AX.string($0, kAXTitleAttribute)?.lowercased().contains(title.lowercased()) == true }
-            guard window != nil else { throw HelperError("\(appName) has no window titled like “\(title)”.") }
+        let pid = app.processIdentifier
+        let titled = { (window: AXUIElement) in
+            title.map { MenuNames.isWindow(AX.string(window, kAXTitleAttribute) ?? "", called: $0) } ?? true
+        }
+        // Accessibility lists the windows of this desktop, the others only by title.
+        let here = Self.windows(of: pid).first(where: titled)
+        let elsewhere = Self.titledWindows(of: pid).filter { window in
+            title.map { MenuNames.isWindow(window.title, called: $0) } ?? true
+        }
+        guard title == nil || here != nil || !elsewhere.isEmpty else {
+            throw HelperError("\(appName) has no window titled like “\(title ?? "")”.")
         }
         let watch = try await watching(everyDisplay: true)
-        if let window {
-            if (AX.value(window, kAXMinimizedAttribute) as? Bool) == true {
-                AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
-            }
-            AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
-            AXUIElementPerformAction(window, kAXRaiseAction as CFString)
-        }
+        if let here { Self.show(here) }
         targetApp = app
         try await bringForward()
+        if title == nil ? !Self.hasWindowShowing(pid) : here == nil {
+            guard try await showFromElsewhere(elsewhere, of: pid) else {
+                throw HelperError("Groot couldn't bring that \(appName) window to the front.")
+            }
+        }
         return try await settled(watch, "Brought \(appName) to the front.")
+    }
+
+    /// The app's windows on the desktop that is showing, its main one first.
+    private static func windows(of pid: pid_t) -> [AXUIElement] {
+        let element = AXUIElementCreateApplication(pid)
+        let main = AX.element(element, kAXMainWindowAttribute).map { [$0] } ?? []
+        return main + (AX.value(element, kAXWindowsAttribute) as? [AXUIElement] ?? [])
+    }
+
+    /// Every titled window of an app, on any desktop. Empty without Screen Recording.
+    private static func titledWindows(of pid: pid_t) -> [(id: CGWindowID, title: String)] {
+        let listing = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        return listing.compactMap { info in
+            guard info[kCGWindowOwnerPID as String] as? pid_t == pid, info[kCGWindowLayer as String] as? Int == 0,
+                let id = info[kCGWindowNumber as String] as? CGWindowID,
+                let title = info[kCGWindowName as String] as? String, !title.isEmpty
+            else { return nil }
+            return (id, title)
+        }
+    }
+
+    private static func hasWindowShowing(_ pid: pid_t) -> Bool {
+        ControlWindow.visible().contains { $0.pid == pid && $0.layer == 0 }
+    }
+
+    /// Unminimizes a window and puts it on top of its app's others.
+    private static func show(_ window: AXUIElement) {
+        if (AX.value(window, kAXMinimizedAttribute) as? Bool) == true {
+            AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+        }
+        AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+        AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+    }
+
+    /// Brings one of `windows`, which Accessibility doesn't list, onto the
+    /// screen from its desktop. The app must be in front already.
+    private func showFromElsewhere(_ windows: [(id: CGWindowID, title: String)], of pid: pid_t) async throws -> Bool {
+        for window in windows where MenuBar.chooseWindow(window.title, of: pid) {
+            let wanted = Set(windows.filter { $0.title == window.title }.map(\.id))
+            for _ in 0..<40 {
+                try checkActive()
+                try await Task.sleep(for: .milliseconds(50))
+                guard ControlWindow.visible().contains(where: { wanted.contains($0.id) }) else { continue }
+                // The desktops slide, which has no signal to wait on and swallows clicks.
+                try await Task.sleep(for: .milliseconds(250))
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Makes sure an app just opened shows a window, when it has one: from the
+    /// Dock, or from another desktop. False when nothing of it shows.
+    private func surface(_ app: NSRunningApplication) async throws -> Bool {
+        let pid = app.processIdentifier
+        if Self.hasWindowShowing(pid) { return true }
+        if let window = Self.windows(of: pid).first {
+            Self.show(window)
+            for _ in 0..<20 {
+                if Self.hasWindowShowing(pid) { return true }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        return try await showFromElsewhere(Self.titledWindows(of: pid), of: pid)
     }
 
     /// Where the keyboard is in the task's app: which field, what it says and
     /// what is selected, so the model can check before typing or submitting.
-    private func focusInfo() throws -> String {
+    private func focusInfo() async throws -> String {
+        await awaitFocus()
         guard
             let app = targetApp.flatMap({ $0.isTerminated ? nil : $0 })
                 ?? Self.controllable(NSWorkspace.shared.frontmostApplication)
@@ -863,8 +989,11 @@ final class Controller {
         let app = try await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
         targetApp = app
         let named = url.deletingPathExtension().lastPathComponent
-        if front { return "\(named) is already in front." }
-        return try await settled(watch, "Opened \(named).", .opening)
+        let note = front ? "\(named) is already in front." : try await settled(watch, "Opened \(named).", .opening)
+        // An app that was running may have its windows in the Dock or on
+        // another desktop: the screen would then show something else.
+        guard Permissions.accessibility, !(try await surface(app)) else { return note }
+        return "\(note) It shows no window yet: what is on the screen is not \(named)."
     }
 
     private func openURL(_ address: String, in appName: String?) async throws -> String {
@@ -1144,6 +1273,28 @@ final class Controller {
         return app
     }
 
+    /// The app the user is in. When Groot's own panel is in front, the one
+    /// whose window is on top.
+    private static func appInUse() -> NSRunningApplication? {
+        let front = NSWorkspace.shared.frontmostApplication
+        guard front?.processIdentifier == getpid() else { return controllable(front) }
+        return controllable(
+            ControlWindow.visible().first { $0.layer == 0 }.flatMap {
+                NSRunningApplication(processIdentifier: $0.pid)
+            })
+    }
+
+    /// Waits for the task's app to say what has the keyboard: Slack, Chrome and
+    /// the like don't until asked for their page's tree.
+    private func awaitFocus() async {
+        guard let app = targetApp, !app.isTerminated else { return }
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        let unknown = { AX.element(element, kAXFocusedUIElementAttribute) == nil }
+        guard unknown() else { return }
+        let end = Elements.expose(app.processIdentifier)
+        while unknown(), ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(50)) }
+    }
+
     /// Brings the task's app to the front, switching to its desktop if it is on
     /// another one, unless it is there already. macOS doesn't let an app in the
     /// background activate another, so this goes through Accessibility.
@@ -1210,7 +1361,7 @@ final class Controller {
     private func keyboardTarget(typing: Bool) throws -> NSRunningApplication {
         guard let app = targetApp, !app.isTerminated,
             NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
-        else { throw HelperError("Groot couldn't verify the keyboard target. Stop and tell the user.") }
+        else { throw HelperError("Groot can't tell which app would get the keys. Click into it first.") }
         let focus = AX.element(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedUIElementAttribute)
         if typing, focus == nil {
             throw HelperError("Nothing is focused in \(app.localizedName ?? "that app"). Click the field first.")
@@ -1261,6 +1412,12 @@ final class Controller {
     private func aim(at pixel: (x: Int, y: Int)?, named name: String?) async throws -> Target {
         guard let pixel else {
             guard let name else { throw HelperError("A click needs a position or a name.") }
+            // An open menu is what the app is waiting on.
+            if let app = targetApp, let menu = MenuBar.openMenu(of: app.processIdentifier),
+                let item = try? await Elements.only(name, in: menu)
+            {
+                return try Target(at: item.center, window: menu, app: app)
+            }
             let (app, window) = try await frontWindow(to: "click in")
             return try Target(at: try await Elements.only(name, in: window).center, window: window, app: app)
         }

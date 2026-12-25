@@ -1,5 +1,6 @@
 """Learning lasting facts from what the user said, after the fact and only when it pays."""
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -139,6 +140,30 @@ async def test_one_remark_waits_for_more_but_a_request_to_remember_does_not(
         ("I moved to Indiranagar last week", False),
         ("my name is Raj", True),
     ]
+
+
+async def test_a_request_to_remember_does_not_wait_for_quiet(settings: Settings) -> None:
+    # Arrange
+    async with learner(settings, learned(["Name is Raj"])) as it:
+        it.journal.add(NOW, "my name is Raj", "Noted.", tainted=True, remember=True)
+
+        # Act
+        await it.job.run(NOW)
+
+    # Assert
+    assert learned_facts(settings.profile_path) == ["Name is Raj"]
+
+
+async def test_two_passes_at_once_learn_a_remark_only_once(settings: Settings) -> None:
+    # Arrange
+    async with learner(settings, learned(["Name is Raj"])) as it:
+        it.journal.add(NOW, "my name is Raj", "Noted.", tainted=True, remember=True)
+
+        # Act
+        await asyncio.gather(it.job.run(NOW), it.job.run(NOW))
+
+    # Assert
+    assert len(it.provider.prompts) == 1
 
 
 async def test_a_changed_fact_replaces_the_old_one(settings: Settings) -> None:

@@ -19,18 +19,26 @@ struct ControlWindow: Equatable {
 
     /// Apps' windows, and the menus and pop-ups open in the app in front.
     /// Groot's own windows are left out: they let clicks through and are
-    /// never in a screenshot. The menu bar and the Dock are not windows Groot clicks.
+    /// never in a screenshot. So are invisible ones: an app in full screen keeps
+    /// one over its toolbar, which would take the clicks meant for what is under
+    /// it. The menu bar and the Dock are not windows Groot clicks.
     static func listed(_ windows: [[String: Any]], front: pid_t?, own: pid_t) -> [ControlWindow] {
         windows.compactMap { info in
             guard let layer = info[kCGWindowLayer as String] as? Int,
                 let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid > 0, pid != own,
                 layer == 0 || (layer > 0 && pid == front && layer != Int(CGWindowLevelForKey(.dockWindow))),
+                isSeen(info),
                 let id = info[kCGWindowNumber as String] as? CGWindowID, id != kCGNullWindowID,
                 let bounds = info[kCGWindowBounds as String] as? NSDictionary,
                 let frame = CGRect(dictionaryRepresentation: bounds)
             else { return nil }
             return ControlWindow(pid: pid, id: id, layer: layer, frame: frame)
         }
+    }
+
+    /// Whether a listed window shows anything at all.
+    static func isSeen(_ info: [String: Any]) -> Bool {
+        ((info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1) > 0.01
     }
 
     /// Where `point` from the screenshot is now: the same spot in the window
@@ -185,6 +193,8 @@ enum ControlInputTests {
             info(pid: 7, id: 1, layer: 25, frame: frame),  // Groot's own pointer
             info(pid: 42, id: 2, layer: 101, frame: frame),  // a menu open in the app in front
             info(pid: 9, id: 3, layer: 20, frame: frame),  // the Dock
+            // Full screen: an invisible strip of the same app, above its window.
+            info(pid: 42, id: 5, layer: 0, frame: CGRect(x: 100, y: 200, width: 400, height: 68), alpha: 0),
             info(pid: 42, id: 71, layer: 0, frame: frame),
             info(pid: 7, id: 4, layer: 0, frame: frame),  // Groot's own panel
         ]
@@ -197,6 +207,7 @@ enum ControlInputTests {
         let followed = ControlWindow.locate(point, captured: [window], current: [moved])
         let stretched = ControlWindow.locate(point, captured: [window], current: [resized])
         let listed = ControlWindow.listed(listing, front: 42, own: 7)
+        let underStrip = ControlWindow.locate(point, captured: listed.filter { $0.layer == 0 }, current: [window])
         let click = try? window.mouse(.leftMouseDown, at: point, clicks: 2)
         let drag = try? window.mouse(.rightMouseDragged, at: point, flags: .maskShift)
         let scroll = try? window.wheel(at: point, vertical: -5, horizontal: 0)
@@ -211,6 +222,7 @@ enum ControlInputTests {
             ("moved window keeps the spot", followed?.window == moved && followed?.point == CGPoint(x: 130, y: 205)),
             ("resized window refused", stretched == nil),
             ("lists the front app's menus and windows only", listed.map(\.id) == [2, 71]),
+            ("an invisible strip takes no clicks", underStrip?.window == window),
             ("right button", drag?.getIntegerValueField(.mouseEventButtonNumber) == 1),
             ("middle button", middle?.getIntegerValueField(.mouseEventButtonNumber) == 2),
             ("double click", click?.getIntegerValueField(.mouseEventClickState) == 2),
@@ -230,9 +242,12 @@ enum ControlInputTests {
         return checks.allSatisfy { $0.1 }
     }
 
-    private static func info(pid: pid_t, id: CGWindowID, layer: Int, frame: CGRect) -> [String: Any] {
+    private static func info(
+        pid: pid_t, id: CGWindowID, layer: Int, frame: CGRect, alpha: Double = 1
+    ) -> [String: Any] {
         [
             kCGWindowOwnerPID as String: pid, kCGWindowNumber as String: id, kCGWindowLayer as String: layer,
+            kCGWindowAlpha as String: alpha,
             kCGWindowBounds as String: frame.dictionaryRepresentation,
         ]
     }

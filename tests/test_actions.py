@@ -158,7 +158,8 @@ async def test_memory_is_refused_in_a_run_that_read_mail(
 
         # Assert
         assert run.proposals == []
-        assert provider.outcomes[-1].content.startswith("Denied")
+        assert provider.outcomes[-1].is_error
+        assert provider.outcomes[-1].content.startswith("Not saved")
 
         # Arrange
         # Even a tainted proposal smuggled into the store is refused at confirm time.

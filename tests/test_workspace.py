@@ -320,7 +320,7 @@ async def test_notebook_text_cannot_seed_memory(
         await loop.run("Read", loop.start(""), now=datetime.now(IST), request_id="read")
 
     # Assert
-    assert "Denied" in provider.outcomes[-1].content
+    assert provider.outcomes[-1].content.startswith("Not saved")
     assert not settings.profile_path.exists()
 
 

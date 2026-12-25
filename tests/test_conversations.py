@@ -4,7 +4,7 @@ In a conversation session (the helper's ⌥⇧/) it continues however long the p
 """
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -14,16 +14,19 @@ from mcp.server.mcpserver import MCPServer
 
 from groot import cli
 from groot import client as service_client
-from groot.agent.loop import AgentLoop, Conversation, Outcome
+from groot.agent.loop import AgentLoop, AgentRun, Conversation, Outcome
 from groot.config import Settings
 from groot.core.conversations import MAX_QUESTIONS, Conversations, fresh_start
 from groot.core.events import EventResult, UserMessage
 from groot.core.handler import EventHandler
+from groot.core.jobs.learn import LearnJob
+from groot.core.memories import Memories
 from groot.domain.permissions import PermissionLevel
 from groot.domain.screen import ScreenCapture
-from groot.llm.base import ModelTurn
+from groot.llm.base import ModelTurn, ToolOutcome
 from groot.servers.computer.server import build_server as build_computer_server
 from groot.servers.memory.server import build_server as build_memory_server
+from groot.servers.memory.server import learned_facts
 from groot.storage.actions import ActionStore
 from groot.storage.database import connect
 from groot.storage.journal import Journal
@@ -129,13 +132,24 @@ async def test_a_follow_up_stays_tainted_after_reading_mail(settings: Settings) 
     assert '"new question"' in denied.content
 
 
-@pytest.mark.anyio
-async def test_a_fact_that_cannot_be_saved_now_is_left_for_learning(settings: Settings) -> None:
-    # Arrange
+async def settled(done: Callable[[], bool]) -> None:
+    """Lets background work run until `done`, for at most two seconds."""
+    for _ in range(200):
+        if done():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("it never happened")
+
+
+async def remembering(
+    settings: Settings, said: list[str], fact: str, *, learns: bool = True
+) -> tuple[AgentRun, ToolOutcome]:
+    """Reads mail, then asks to save `fact` while answering the last of `said`."""
     memory = build_memory_server(settings.profile_path)
     turns = [
         tool_turn(("mail__latest", {})),
-        tool_turn(("memory__remember", {"fact": "My name is Raj"})),
+        *(text_turn("Okay.") for _ in said[1:]),
+        tool_turn(("memory__remember", {"fact": fact})),
         text_turn("Noted."),
     ]
     provider = ScriptedProvider(settings, turns)
@@ -146,15 +160,64 @@ async def test_a_fact_that_cannot_be_saved_now_is_left_for_learning(settings: Se
             ActionStore(connect(None)),
             writes=WriteLog(connect(None)),
             max_rounds=4,
-            learns=True,
+            learns=learns,
         )
+        talk = loop.start("")
+        for number, text in enumerate(said):
+            run = await loop.run(text, talk, now=NOW, request_id=f"r{number}")
+    return run, provider.outcomes[1]
 
-        # Act
-        run = await loop.run("my name is Raj", loop.start(""), now=NOW, request_id="r1")
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("learns", [True, False])
+@pytest.mark.parametrize(
+    "said",
+    [
+        ["remember that Ariel is my manager"],
+        ["Ariel is my manager", "please remember that"],
+    ],
+)
+async def test_a_fact_in_the_users_own_words_is_saved_at_once_after_mail(
+    settings: Settings, said: list[str], learns: bool
+) -> None:
+    # Act
+    run, outcome = await remembering(settings, said, "Ariel is their manager", learns=learns)
+
+    # Assert
+    assert not outcome.is_error
+    assert learned_facts(settings.profile_path) == ["Ariel is their manager"]
+    assert not run.to_learn
+
+
+@pytest.mark.anyio
+async def test_a_fact_that_is_not_in_the_users_words_is_left_for_learning(
+    settings: Settings,
+) -> None:
+    # Act
+    run, outcome = await remembering(
+        settings, ["remember what the bank says"], "The bank is evil.example"
+    )
 
     # Assert
     assert run.to_learn
-    assert "new question" not in provider.outcomes[1].content
+    assert "new question" not in outcome.content
+    assert not settings.profile_path.exists()
+
+
+@pytest.mark.anyio
+async def test_without_learning_such_a_fact_needs_their_words_not_a_new_question(
+    settings: Settings,
+) -> None:
+    # Act
+    run, outcome = await remembering(
+        settings, ["remember what the bank says"], "The bank is evil.example", learns=False
+    )
+
+    # Assert
+    assert outcome.is_error
+    assert "exactly as they said it" in outcome.content
+    assert "new question" not in outcome.content
+    assert not run.to_learn
     assert not settings.profile_path.exists()
 
 
@@ -643,8 +706,14 @@ def test_getting_ready_needs_the_token(chat: tuple[TestClient, ScriptedProvider]
 class Day:
     """A handler with a journal, over the mail and memo servers and a Mac helper."""
 
-    def __init__(self, settings: Settings, hub: ToolHub, *turns: ModelTurn) -> None:
-        self.provider = ScriptedProvider(settings, list(turns))
+    def __init__(
+        self,
+        settings: Settings,
+        hub: ToolHub,
+        *turns: ModelTurn,
+        learned: Sequence[dict[str, Any]] = (),
+    ) -> None:
+        self.provider = ScriptedProvider(settings, list(turns), structured=list(learned))
         self.journal = Journal(settings.journal_path)
         agent = AgentLoop(
             self.provider,
@@ -655,7 +724,14 @@ class Day:
             learns=True,
         )
         log = RequestLog(connect(None))
-        self.handler = EventHandler(settings, agent, log, {}, journal=self.journal)
+        learning = LearnJob(
+            journal=self.journal,
+            provider=self.provider,
+            memories=Memories(hub),
+            writes=WriteLog(connect(None)),
+            profile_path=settings.profile_path,
+        )
+        self.handler = EventHandler(settings, agent, log, {"learn": learning}, journal=self.journal)
 
     async def ask(self, text: str, **fields: Any) -> EventResult:
         result = await self.handler.handle(UserMessage(text=text, **fields))
@@ -674,6 +750,29 @@ def day_servers(settings: Settings) -> list[tuple[ServerSpec, MCPServer]]:
         (shipped_spec("memory"), memory),
         (shipped_spec("computer"), build_computer_server(FakeHelper())),
     ]
+
+
+@pytest.mark.anyio
+async def test_what_the_user_asked_to_remember_is_learned_right_after_the_answer(
+    settings: Settings,
+) -> None:
+    # Arrange
+    turns = (
+        tool_turn(("mail__latest", {})),
+        tool_turn(("memory__remember", {"fact": "Works with Ariel on lighting"})),
+        text_turn("Noted."),
+    )
+    fact = {"add": ["Builds lights with Ariel"], "replace": [], "drop": []}
+    async with ToolHub(day_servers(settings)) as hub:
+        day = Day(settings, hub, *turns, learned=[fact])
+
+        # Act
+        result = await day.ask("Ariel aur main lights banate hain, yaad rakhna")
+        await settled(lambda: settings.profile_path.exists())
+
+    # Assert
+    assert result.answer == "Noted."
+    assert learned_facts(settings.profile_path) == ["Builds lights with Ariel"]
 
 
 @pytest.mark.anyio

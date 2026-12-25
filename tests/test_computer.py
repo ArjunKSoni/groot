@@ -11,7 +11,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from groot.agent.loop import AgentLoop, AgentRun, Outcome
 from groot.agent.prompt import build_user_turn
 from groot.config import Settings
-from groot.domain.screen import NOT_SHOWN, UNCHANGED
+from groot.domain.screen import NO_WINDOW, NOT_SHOWN, UNCHANGED
 from groot.llm.base import ImageInput, ModelTurn
 from groot.servers.computer.helper import (
     NOT_RUNNING,
@@ -508,7 +508,9 @@ async def test_a_step_runs_unasked_and_its_screen_reaches_the_model(
     assert writes.since(NOW - timedelta(days=1)) == []
 
 
-async def test_after_a_step_memory_is_refused(settings: Settings, tmp_path: Path) -> None:
+async def test_after_a_step_what_the_screen_says_is_not_remembered(
+    settings: Settings, tmp_path: Path
+) -> None:
     # Arrange
     turns = [
         tool_turn(("computer__screenshot", {})),
@@ -521,7 +523,7 @@ async def test_after_a_step_memory_is_refused(settings: Settings, tmp_path: Path
 
     # Assert
     assert provider.outcomes[1].is_error
-    assert "Denied" in provider.outcomes[1].content
+    assert "Not saved" in provider.outcomes[1].content
     assert not (tmp_path / "profile.md").exists()
 
 
@@ -961,7 +963,12 @@ async def test_a_step_that_worked_ends_the_task_with_its_done_line(
 
 
 @pytest.mark.parametrize(
-    "note", [f"Clicked. {UNCHANGED}", f"Typed. {NOT_SHOWN}: check before going on."]
+    "note",
+    [
+        f"Clicked. {UNCHANGED}",
+        f"Typed. {NOT_SHOWN}: check before going on.",
+        f"Opened Zed. {NO_WINDOW}: what is on the screen is not Zed.",
+    ],
 )
 async def test_a_step_that_did_not_visibly_work_does_not_end_the_task(note: str) -> None:
     # Act

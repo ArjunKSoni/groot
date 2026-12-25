@@ -32,7 +32,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, ImageContent, TextContent
 from pydantic import BaseModel, ConfigDict, Field
 
-from groot.domain.screen import NOT_SHOWN, UNCHANGED
+from groot.domain.screen import NO_WINDOW, NOT_SHOWN, UNCHANGED
 from groot.domain.timing import HELPER, HELPER_STAGES
 from groot.servers.computer.helper import Helper, HelperReply
 
@@ -259,10 +259,11 @@ def build_server(helper: Helper) -> MCPServer:
         `element` (such as "Reply"): the click lands exactly on the control so named
         nearest (x, y). Leave it out for an unlabelled icon or a spot in a picture.
         `element` without x and y clicks the only control with that label, seen or
-        not: it clicks nothing if there are several or none.
+        not: it clicks nothing if there are several or none. Menus work the same way:
+        click "File" or "Apple menu" in the menu bar, then the item in it.
 
-        A click on a button such as Send, Buy, Pay, Delete or Post first asks the
-        user; if they say no, the click does not happen.
+        A click on a button such as Send, Buy, Pay, Delete, Post or Shut Down first
+        asks the user; if they say no, the click does not happen.
         """
         return await step(
             click_command(
@@ -731,7 +732,7 @@ def as_result(
     closing line, passed on only when the step visibly worked."""
     timings = {HELPER + name: ms for name, ms in reply.timings.items() if name in HELPER_STAGES}
     structured: dict[str, Any] = {"timings": timings}
-    if done is not None and UNCHANGED not in reply.note and NOT_SHOWN not in reply.note:
+    if done is not None and not any(n in reply.note for n in (UNCHANGED, NOT_SHOWN, NO_WINDOW)):
         structured["finished"] = one_line(done)
     return CallToolResult(
         content=list(as_content(reply)), structured_content=structured, is_error=is_error
