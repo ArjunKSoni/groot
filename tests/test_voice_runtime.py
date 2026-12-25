@@ -249,6 +249,44 @@ def test_only_the_question_after_wake_and_awake_followups_leave_the_device(
     assert device.resets == 1
 
 
+def test_only_words_said_without_the_name_may_be_for_someone_else(device: Device) -> None:
+    # Arrange
+    device.mic.say("Hey Groot, what is on tomorrow?")
+    device.mic.after_answer("And Friday?")
+    device.mic.after_answer("Groot, and Saturday?")
+    device.mic.after_answer("Thanks Groot.")
+
+    # Act
+    device.command("arm")
+    device.wait("armed")
+    device.wait("armed")
+
+    # Assert
+    assert [(r["text"], r["overhearing"]) for r in device.requests] == [
+        ("what is on tomorrow?", False),
+        ("And Friday?", True),
+        ("Groot, and Saturday?", False),
+    ]
+
+
+def test_after_talk_meant_for_someone_else_groot_waits_for_its_name(device: Device) -> None:
+    # Arrange
+    device.reply = {"answer": "", "outcome": "overheard", "speak": False}
+    device.mic.say("Hey Groot, hello")
+    device.mic.say("kal milte hain bhai")
+    device.mic.say("haan theek hai")
+
+    # Act
+    device.command("arm")
+    device.wait("armed")
+    device.wait("armed")
+
+    # Assert
+    assert [r["text"] for r in device.requests] == ["hello"]
+    assert device.speaker.speech == []
+    assert device.resets == 1  # the conversation goes on once it is called again
+
+
 @pytest.mark.parametrize("wake", ["Hey Groot", "Groot"])
 def test_wake_alone_listens_for_the_next_question(device: Device, wake: str) -> None:
     # Arrange

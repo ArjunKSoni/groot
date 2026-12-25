@@ -12,6 +12,7 @@ from enum import StrEnum
 
 from groot.agent.instant import Instant, is_browser
 from groot.agent.prompt import (
+    NOT_FOR_ME,
     QUIET_MARK,
     SCREEN_NOW,
     build_correction_turn,
@@ -48,6 +49,8 @@ class Outcome(StrEnum):
     REFUSED = "refused"
     TRUNCATED = "truncated"
     MAX_ROUNDS = "max_rounds"
+    # Said to someone else: no reply, and nothing done.
+    OVERHEARD = "overheard"
     # The user stopped the run while it worked.
     STOPPED = "stopped"
 
@@ -69,6 +72,9 @@ class AgentRun:
     # The closing line the latest tool call carried, if it was a step on the Mac
     # that worked: when no other call follows it, the task ends there.
     finished: str | None = None
+    # The user asked for a fact to be saved and this conversation may not:
+    # it is learned from their own words instead (core/jobs/learn.py).
+    to_learn: bool = False
     # Whether a voice client reads the answer aloud (see `_keep_quiet`).
     speak: bool = True
     # Whether the answer already went to the voice client sentence by sentence
@@ -94,6 +100,9 @@ class Conversation:
     # show (a command done without it, a task the user stopped): told to it
     # with the next question, then dropped.
     notes: list[str] = field(default_factory=list)
+    # What a new conversation is told of the ones before it (core/recap.py),
+    # with its first question.
+    recap: str = ""
 
 
 _FALLBACK_ANSWERS = {
@@ -115,6 +124,11 @@ _NOT_RUN = {
         "have changed: look again before acting."
     ),
 }
+_DENIED = (
+    "Denied: this action cannot run in a conversation that has read content written "
+    'by other people. Ask the user to say "new question" and then say it again.'
+)
+_LEARNED_LATER = "It will be saved shortly, from the user's own words. Just say “Noted.”"
 RELEASE_ALL = "release_all"
 # Internal: ends whatever step the helper is doing for a run the user stopped.
 INTERRUPT = "interrupt"
@@ -122,6 +136,7 @@ INTERRUPT = "interrupt"
 # The computer server's step result names the app in front (`as_content`).
 _FRONT_APP = re.compile(r"Front app: (.+)\.$")
 COMPUTER = "computer"
+REMEMBER = "memory__remember"
 
 # Words that ask Groot to say something back: such a reply is always spoken.
 _ASKS_TO_HEAR = re.compile(
@@ -159,11 +174,13 @@ class AgentLoop:
         control_rounds: int | None = None,
         trace: Trace = NO_TRACE,
         read_first: bool = False,
+        learns: bool = False,
     ) -> None:
         """`control_rounds` is the budget once a run starts a task on the Mac,
         one round per step; without it a task gets `max_rounds` like a question.
         `read_first` (off unless set) calls the backlog read before the model's
-        first turn when the question is exactly a read-first command (see `run`)."""
+        first turn when the question is exactly a read-first command (see `run`).
+        `learns` says lasting facts are saved from the user's words afterwards."""
         self._provider = provider
         self._hub = hub
         self._actions = actions
@@ -172,6 +189,7 @@ class AgentLoop:
         self._control_rounds = max(max_rounds, control_rounds or max_rounds)
         self._trace = trace
         self._read_first = read_first
+        self._learns = learns
 
     @property
     def provider(self) -> BaseLLMProvider:
@@ -181,7 +199,9 @@ class AgentLoop:
         """Open a new conversation. The system prompt and tool list stay fixed for its
         life; `effort`, when given, replaces the setting for it."""
         session = self._provider.open_session(
-            system=build_system_prompt(profile), tools=self._hub.specs(), effort=effort
+            system=build_system_prompt(profile, learns=self._learns),
+            tools=self._hub.specs(),
+            effort=effort,
         )
         return Conversation(session)
 
@@ -199,6 +219,7 @@ class AgentLoop:
         task_id: str | None = None,
         look_first: bool = False,
         say: Say | None = None,
+        overhearing: bool = False,
     ) -> AgentRun:
         """Answer one question, the first in `conversation` or a follow-up.
 
@@ -212,6 +233,8 @@ class AgentLoop:
         turn, for a task on the screen: it saves the model a round spent
         asking for one. `say`, for a voice client, gets the reply a sentence at
         a time while the model writes it, so speaking starts with the first.
+        `overhearing` says the words were heard without Groot's name: when they
+        weren't meant for it, the run ends as OVERHEARD.
 
         With `read_first` on, a question that is exactly one of
         `READ_FIRST_COMMANDS` ("use workspace__performance_backlog") has that
@@ -232,6 +255,7 @@ class AgentLoop:
         state = conversation.state
         steer = steering or Steering()
         earlier, conversation.notes = conversation.notes, []
+        recap, conversation.recap = conversation.recap, ""
         asked = build_user_turn(
             question,
             now,
@@ -240,6 +264,8 @@ class AgentLoop:
             can_control=can_control,
             task_id=task_id,
             earlier=earlier,
+            recap=recap,
+            overhearing=overhearing,
         )
         tool = self._read_first_tool(question) if self._read_first and not steer.stopped else None
         if tool is not None:
@@ -295,6 +321,7 @@ class AgentLoop:
                     say,
                     may_stay_quiet=_may_stay_quiet(run, wanted),
                     held=lambda: steer.followed,
+                    overhearing=overhearing and rounds == 1,
                 )
                 if say is not None
                 else None
@@ -354,6 +381,9 @@ class AgentLoop:
                 # The round they cut short isn't counted.
                 rounds -= 1
                 continue
+            if overhearing and rounds == 1 and NOT_FOR_ME in turn.text.lower():
+                run.outcome, run.speak = Outcome.OVERHEARD, False
+                return run
             run.streamed = spoken is not None and spoken.finish(turn.text)
             if turn.stop is StopReason.REFUSAL:
                 return self._finish(run, Outcome.REFUSED, turn.text, wanted)
@@ -594,13 +624,10 @@ class AgentLoop:
         decision = decide(tool.permission, state, clean_run_only=tool.server.clean_run_only)
         if decision is Decision.DENY:
             log.info("tool %s (%s) denied: the run is tainted", call.name, tool.permission)
-            return ToolOutcome(
-                call.id,
-                "Denied: this action cannot run in a conversation that has read "
-                'content written by other people. Ask the user to say "new question" '
-                "and then say it again.",
-                is_error=True,
-            )
+            if self._learns and call.name == REMEMBER:
+                run.to_learn = True
+                return ToolOutcome(call.id, _LEARNED_LATER)
+            return ToolOutcome(call.id, _DENIED, is_error=True)
         if decision is Decision.CONFIRM:
             # Never run: store the exact call for the user to confirm or reject.
             action = self._actions.propose(

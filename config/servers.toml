@@ -62,6 +62,13 @@ permission = "private_write"
 clean_run_only = true
 tool_permissions = { list_memories = "read" }
 
+[servers.recall]
+module = "groot.servers.recall"
+# What you asked before and what Groot answered, from its own journal.
+permission = "read"
+# An answer may repeat mail, invites or the screen.
+untrusted_content = true
+
 [servers.reminders]
 module = "groot.servers.reminders"
 permission = "read"

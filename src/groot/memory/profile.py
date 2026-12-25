@@ -1,10 +1,12 @@
 """Memory you own: profile.md, written by you and loaded into the system prompt.
 
 Nothing read from mail or calendar is ever written here. Additions come only
-from your own messages, through the memory server, and you approve each one.
+from your own words, through the memory server, under the "Learned" heading.
 """
 
 from pathlib import Path
+
+LEARNED_HEADING = "## Learned"
 
 PROFILE_TEMPLATE = """\
 # Profile
@@ -29,3 +31,8 @@ def load_profile(path: Path) -> str:
         return path.read_text().strip()
     except FileNotFoundError:
         return ""
+
+
+def hand_written(profile: str) -> str:
+    """The profile without what Groot learned."""
+    return profile.partition(f"\n{LEARNED_HEADING}")[0].strip()

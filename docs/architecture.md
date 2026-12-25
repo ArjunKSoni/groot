@@ -34,12 +34,12 @@ those.
 | `llm/` | The neutral model interface, the Anthropic, ChatGPT-plan, OpenAI and OpenAI-compatible (OCP) adapters, the ChatGPT sign-in, the registry | config, errors, domain |
 | `notify/` | Jobs deliver to each selected channel with one fixed destination per channel | config, errors, domain |
 | `tools/` | The server registry (Groot's own `config/servers.toml` and yours in `~/.groot/servers.toml`), managing it (`manage.py`, for `groot mcp` and Settings), the one MCP connection (`connect.py`) and the hub | config, domain, llm |
-| `storage/` | SQLite schema and repositories: request log with stage timings, pending actions, the write log, alerts, briefings, the conversation trace (its own `trace.db`, written on a background thread) | domain, llm |
-| `memory/` | Reading `profile.md` | config |
+| `storage/` | SQLite schema and repositories: request log with stage timings, pending actions, the write log, alerts, briefings, the journal of what was asked and answered (its own `journal.db`), the conversation trace (its own `trace.db`, written on a background thread) | domain, llm |
+| `memory/` | Reading `profile.md`, what you wrote apart from what was learned | config |
 | `agent/` | The loop, prompts, instant commands, mail triage | domain, llm, tools, storage |
-| `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, evals, the `groot perf` report, the conversation timeline's wording (`timeline.py`) | agent and everything below it |
+| `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, evals, the `groot perf` report, what a new conversation is told of earlier ones (`recap.py`), the conversation timeline's wording (`timeline.py`) | agent and everything below it |
 | `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP | domain, errors, tools.connect |
-| `servers/` | First-party MCP servers (`rules`, `memory`, `reminders`, `todos`, `tasks`, `workspace`, `computer`, `desk`), each runnable as `python -m` | domain, integrations, tools.registry |
+| `servers/` | First-party MCP servers (`rules`, `memory`, `recall`, `reminders`, `todos`, `tasks`, `workspace`, `computer`, `desk`), each runnable as `python -m` | domain, integrations, memory, storage.journal, tools.registry |
 | `voice/` | Shared microphone, wake detection, endpointing, transcription, speech engines, steering a running task, client commands | client, config, domain, errors |
 | `client.py` | Authenticated service requests for CLI and voice | api.auth, config, domain, errors |
 | `settings_catalog.py`, `envfile.py` | Settings schema and validated atomic edits for CLI and Mac | config, registries, errors |
@@ -54,7 +54,7 @@ loop never imports a server or an integration.
 ## A question, end to end
 
 1. Typed questions use `groot ask`. Voice hotkeys reach `groot voice --stdio` over a private pipe. Both use `client.py`, which POSTs `{"text": ...}` to `/events` with the bearer token.
-2. `handle(event)` stamps the current time in your zone. If the last answer came less than `GROOT_CONVERSATION_MINUTES` ago, or the question comes from a conversation session (`in_session`, the helper's ⌥⇧/), it takes that conversation from `core/conversations.py` (in memory only) to follow up on; otherwise it loads `profile.md` and the loop starts a new one.
+2. `handle(event)` stamps the current time in your zone. If the last answer came less than `GROOT_CONVERSATION_MINUTES` ago, or the question comes from a conversation session (`in_session`, the helper's ⌥⇧/), it takes that conversation from `core/conversations.py` (in memory only) to follow up on; otherwise it loads `profile.md`, the loop starts a new one and `core/recap.py` adds what the journal holds that this question needs.
 3. A new conversation opens a model session with a cacheable system prompt (instructions + profile) and the sorted tool list. The loop sends the question with the date, time, zone and whether a field can be filled. A follow-up adds it to the same session, which keeps its transcript and its taint.
 4. For each tool call the loop asks `domain/permissions.decide`: reads run, writes become **proposals**, and some tools are denied outright after untrusted content.
 5. The rules server queries its source (fixture or Google), maps results to narrow domain models (no descriptions, bodies or links), applies your rulebook and returns what passes.
@@ -243,6 +243,8 @@ Never edit one that has shipped.
 | Loopback only, bearer token | `config.py` (`_loopback_only`), `api/auth.py` |
 | Permission levels enforced before every call | `domain/permissions.py`, `agent/loop.py` |
 | Writes become proposals; confirmed actions run exactly as stored | `storage/actions.py`, `core/actions.py` |
+| An earlier answer that may repeat other people's text taints the conversation it comes back into | `core/recap.py`, `core/handler.py` (`_look_back`) |
+| Learning is given only the user's words, and has no tools | `core/jobs/learn.py` |
 | Memory, to-dos and physical tools refused after untrusted content | `RunState.read_untrusted`, `clean_run_only` in the registry |
 | A run carrying the screen starts tainted; screen text cannot close its block | `agent/loop.py`, `agent/prompt.py` (`build_user_turn`) |
 | Fills offered only to clients that can type, one per answer, never submitted | `local_input` in `domain/permissions.py`, `agent/loop.py`, `clients/macos/Sources/Fill.swift` |

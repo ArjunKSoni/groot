@@ -18,8 +18,8 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from groot.domain.text import strip_links
+from groot.memory.profile import LEARNED_HEADING
 
-LEARNED_HEADING = "## Learned"
 FACT_LIMIT = 300
 MAX_FACTS = 200
 # How alike a request to forget must be to a learned fact to remove it.

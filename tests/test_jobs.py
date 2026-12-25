@@ -11,6 +11,7 @@ from groot.domain.permissions import PermissionLevel
 from groot.notify.base import Notifier, NullNotifier
 from groot.storage.actions import ActionStore
 from groot.storage.database import connect
+from groot.storage.journal import Journal
 from groot.storage.proactive import ProactiveLog
 from groot.storage.writes import Write, WriteLog
 from groot.tools.hub import ToolHub
@@ -163,3 +164,25 @@ async def test_purge_drops_old_mail_derived_rows_and_history() -> None:
     assert result.summary == "Purged 1 alert record(s), 1 action(s) and 1 history entry."
     assert [w.created_at for w in writes.since(old)] == [now]
     assert log.already_alerted(["m-old", "m-new"]) == {"m-new"}
+
+
+async def test_purge_drops_old_journal_entries(settings: Settings) -> None:
+    # Arrange
+    conn, now = connect(None), datetime.now(IST)
+    journal = Journal(settings.journal_path)
+    for days in (31, 1):
+        journal.add(now - timedelta(days=days), f"{days} days ago", "Yes.", tainted=False)
+    purge = PurgeJob(
+        log=ProactiveLog(conn),
+        actions=ActionStore(conn),
+        writes=WriteLog(conn),
+        retention=timedelta(days=30),
+        journal=journal,
+        journal_retention=timedelta(days=30),
+    )
+
+    # Act
+    await purge.run(now)
+
+    # Assert
+    assert [e.said for e in journal.since(now - timedelta(days=60))] == ["1 days ago"]

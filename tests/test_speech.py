@@ -141,3 +141,30 @@ def test_only_the_answer_is_said_when_something_was_written_before_it() -> None:
     # Assert
     assert whole
     assert said == ["It is sunny."]
+
+
+@pytest.mark.parametrize("text", ["[not for me]", "[Not for me]\nThey are on a call. Really."])
+def test_nothing_is_said_to_words_meant_for_someone_else(text: str) -> None:
+    # Arrange
+    said: list[str] = []
+    reply = SpokenReply(said.append, may_stay_quiet=False, overhearing=True)
+
+    # Act
+    stream(reply, text)
+    whole = reply.finish(text)
+
+    # Assert
+    assert not whole
+    assert said == []
+
+
+def test_an_answer_to_words_said_without_the_name_still_streams() -> None:
+    # Arrange
+    said: list[str] = []
+    reply = SpokenReply(said.append, may_stay_quiet=False, overhearing=True)
+
+    # Act
+    stream(reply, "It is sunny. Enjoy")
+
+    # Assert
+    assert said == ["It is sunny."]

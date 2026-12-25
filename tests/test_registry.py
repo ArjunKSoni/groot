@@ -28,6 +28,7 @@ def test_shipped_registry_loads() -> None:
         "google_calendar",
         "gmail",
         "memory",
+        "recall",
         "reminders",
         "todos",
         "tasks",

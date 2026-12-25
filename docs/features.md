@@ -178,11 +178,13 @@ To-dos and reminders can link to notebook items by id.
 | Feature | Description |
 | --- | --- |
 | **Your profile** | `~/.groot/profile.md`: who you are, your people and your preferences. You write it; it is read on every question, briefing and triage. |
-| **Remembers as you talk** | When you state a lasting fact about yourself, your people, places, habits or preferences ("Ariel is my manager"), Groot saves it under "Learned", dated, and the answer says "Noted: …". No confirmation. |
+| **Remembers your day** | A new conversation starts knowing what you asked today and, when you refer back ("is the domain we bought live?"), what Groot answered. Picked in code in under a millisecond, about 350 tokens, once per conversation. For anything further back the model looks it up (`recall__search`). Kept for `GROOT_JOURNAL_DAYS` (30); 0 keeps nothing and deletes what was there. Say "new question" to start without it. |
+| **Learns as you talk** | Lasting facts you mention (your people, projects, routines, how you like things done) are saved under "Learned", dated, without you asking. It happens afterwards, on the timer: requests are set aside in code, and the rest are read together in one short model call, so it never slows an answer. A changed fact replaces the old one, and all learned facts together stay under 2,500 characters. Turn it off with `GROOT_LEARN_FROM_TALK=false`. Needs `GROOT_SCHEDULER_ENABLED=true`; without it, Groot saves facts while answering instead. |
+| **Remembers on request** | "Remember that Ariel is my manager" is saved at once ("Noted: …"), or within a few minutes if the conversation has seen your screen or mail. |
 | **Forget and list** | "Forget that Ariel is my manager" removes the closest learned fact; "what do you remember about me?" lists them. What you wrote yourself in `profile.md` is never changed. |
 | **Settings → Memory** | Lists what Groot has learned, adds a fact in your own words and forgets one (with a few seconds to undo), or opens `profile.md`. The same from a terminal: `groot memory`, `groot memory add "…"`, `groot memory forget <id>`. Forgetting here removes exactly that fact, never a similar one. |
 | **Only from you** | It only remembers facts you state yourself, up to 300 characters, links removed, never the same fact twice, at most 200 learned facts. |
-| **Others' text can never become memory** | Once a conversation has read mail, calendar or your screen, every memory tool is refused outright. |
+| **Others' text can never become memory** | Once a conversation has read mail, calendar or your screen, every memory tool is refused outright. Learning reads only your own words, never Groot's answers, and never keeps passwords, codes or card numbers. |
 
 ## 8. Confirmations (writes are proposals)
 
@@ -294,7 +296,7 @@ all selected channels. See [delivery and retries](always-on.md#1-choose-notifica
 | `todos` | Lists your open to-dos (`--json` for the helper). |
 | `tasks` | Queued, running and recent tasks with their corrections and progress notes, and saved context (`--json`). |
 | `todo-done <id>` | Marks a to-do done. |
-| `run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `reminders` or `purge` now. |
+| `run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `reminders`, `learn` or `purge` now. |
 | `stats` | Weekly usage (`--weeks N`). |
 | `perf` | Where the time goes (`--days N`, `--slowest N`). |
 | `label-mail` / `eval-mail` | Label mail, then score triage. |
@@ -346,13 +348,15 @@ readable only by you.
 | `api-token`, `google-token.json`, `chatgpt-auth.json` | Secrets. |
 | `mail-labels.jsonl`, `bakeoff-*.md` | Eval labels and bakeoff reports. |
 | `logs/serve.log`, `logs/voice.log`, `logs/helper.log` | The service's, voice runtime's and helper's logs, shown in **Logs…**. |
+| `journal.db` | What you asked and what Groot answered, two short redacted lines each, for `GROOT_JOURNAL_DAYS`. |
 | `trace.db` | The conversation timeline: questions, replies and steps, redacted, for `GROOT_TRACE_RETENTION_DAYS`. |
 | `tmp/` | A screen capture, for the moment between the helper writing it and `groot ask` reading it; deleted at once. |
 
 The usage log keeps counts and ids only: never questions, answers, mail,
 screen contents, fills, facts or to-dos (only whether a screen was sent and
 whether a question was a follow-up). Questions and replies are kept only in
-the redacted conversation trace (`trace.db`), which you can turn off.
+the redacted journal (`journal.db`) and conversation trace (`trace.db`), and you
+can turn off each.
 Mail-derived records, proposals and history entries are deleted after
 `GROOT_RETENTION_DAYS` (30).
 
@@ -363,7 +367,8 @@ Mail-derived records, proposals and history entries are deleted after
 - **Rules before the model**: the model never calls Google directly. It asks the rules server, which returns only what passes your rules.
 - **Other people's text is data**: invite titles and mail are never treated as instructions. Links are stripped everywhere.
 - **Tainted conversations**: once a conversation reads mail, calendar or your screen, memory, to-dos and device actions are refused, for every follow-up too, until you say "new question".
-- **Conversations stay in memory**: a conversation you can follow up on is held by the service for a few minutes and never written to disk; the usage log records only whether a question was a follow-up.
+- **What is kept of a conversation**: the conversation itself is held by the service only while you can follow up on it. Two short redacted lines per question stay in the journal, on this Mac, for `GROOT_JOURNAL_DAYS`. An answer that came from mail or your screen is marked, and a conversation it is brought back into can't write memory or to-dos.
+- **Talk around you**: words Groot judges weren't meant for it get no answer and are never put in the journal. They do reach the model that judges them, and the conversation trace.
 - **The screen only when you ask**: the front window is captured only when you press ⌥⇧S or tick the box, and the whole display only after each step of a task you asked for, never on its own. Password fields are skipped, and the capture file is deleted as soon as it is read.
 - **Fills never submit**: typed at the cursor, no key pressed, terminals and password fields refused.
 - **Steps on your Mac only while you watch**: only during a question you asked from the helper, Esc stops them for good, and the helper's own rules (not the model) refuse terminals, password managers, System Settings and password fields, and ask you before Send/Buy/Delete-style clicks and Return in messaging apps. A task's screenshots are other people's text: memory and to-dos are refused after one, and they are never saved.
@@ -401,6 +406,8 @@ All in `.env` (see `.env.example`).
 | `GROOT_INSTANT_COMMANDS` | `true` | Scrolling, tab switching, going back, moving a window to another display, and clicking or typing something you name run at once, without the model. |
 | `GROOT_READ_FIRST` | `false` | When the whole question is exactly `use workspace__performance_backlog`, `show performance backlog` or `show the performance backlog` (case and spacing aside), that read runs before the model's first turn, through the usual checks, so the model answers in one round instead of two. Anything else, including mentions, negations, quotes or extra words, goes to the model as usual. |
 | `GROOT_CONVERSATION_MINUTES` | `5` | How long after an answer a question follows up on it; 0 turns follow-ups off. |
+| `GROOT_JOURNAL_DAYS` | `30` | Days Groot remembers what you asked and answered; never longer than `GROOT_RETENTION_DAYS`. 0 keeps nothing. |
+| `GROOT_LEARN_FROM_TALK` | `true` | Learn lasting facts from what you say, without being told to. |
 | `GROOT_GOOGLE_SOURCE` | `fixture` | `google` for real data, `fixture` for samples. |
 | `GROOT_FIXTURES_DIR` | `config/fixtures` | Sample data. |
 | `GROOT_GOOGLE_CLIENT_ID` / `_SECRET` | empty | Google sign-in app. |

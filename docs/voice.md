@@ -75,10 +75,16 @@ which. ⌥⇧Space opens the Groot panel for a typed question.
    (see [Music and other sound](#music-and-other-sound)); elsewhere, without
    headphones, the recognizer can miss a short stop word said under it: say
    it clearly, or use Esc.
+   Once Groot is awake, what you say needs no name, so it can also hear you
+   talking to someone else, a call or a video. It judges that in the same turn
+   that would answer you: if the words weren't meant for it, it says nothing,
+   does nothing and waits for its name again. Start with “Groot” when you want
+   to be sure. The first thing you say after its name always counts as meant for it.
 4. Say **“that’s all”** or **“thanks Groot”**, or stay quiet for 20 seconds.
    Groot waits for the wake phrase again, keeping the conversation.
 5. Press **⌥⇧/** again or choose **Disarm Groot** to close the microphone.
-   Arming and disarming clear the conversation. Hold keys wait until disarm.
+   Arming and disarming end the conversation; the next one still knows what you
+   talked about ([memory](features.md#7-memory-profilemd)). Hold keys wait until disarm.
 
 With Apple speech and the default English wake phrases, Groot uses on-device
 US English short dictation with hints for its name. It keeps the same

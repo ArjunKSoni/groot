@@ -76,7 +76,7 @@ private struct Section: Identifiable {
     var id: String { title }
 
     static let known = [
-        Section(title: "General", symbol: "gearshape", about: "How Groot looks, your time zone, and when a question follows up."),
+        Section(title: "General", symbol: "gearshape", about: "How Groot looks, your time zone, and what it remembers of your talks."),
         Section(title: "Model", symbol: "sparkles", about: "Which model answers, and how hard it works."),
         Section(title: MemoryPane.title, symbol: "brain", about: MemoryPane.about),
         Section(title: "Google", symbol: "calendar", about: "The assistant's Google account: calendars and mail."),

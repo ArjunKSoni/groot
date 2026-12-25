@@ -62,7 +62,7 @@ def test_schedules_from_settings(tmp_path: Path) -> None:
     jobs = {s.job: s for s in schedules_from(settings)}
 
     # Assert
-    assert set(jobs) == {"purge", "morning_briefing"}
+    assert set(jobs) == {"purge", "morning_briefing", "learn"}
     assert jobs["morning_briefing"].daily_at == time(6, 45)
 
 
@@ -158,3 +158,26 @@ async def test_missed_runs_fire_once_after_sleep() -> None:
     # Assert
     # One catch-up run on waking, then back on the daily rhythm.
     assert fired == [at(10, 9, 0), at(11, 7, 30)]
+
+
+@pytest.mark.parametrize(
+    ("journal_days", "learn_from_talk", "learns"),
+    [(30, True, True), (30, False, False), (0, True, False)],
+)
+def test_learning_needs_the_journal_and_its_setting(
+    tmp_path: Path, journal_days: int, learn_from_talk: bool, learns: bool
+) -> None:
+    # Arrange
+    settings = Settings(
+        timezone="Asia/Kolkata",
+        data_dir=tmp_path,
+        journal_days=journal_days,
+        learn_from_talk=learn_from_talk,
+        _env_file=None,
+    )
+
+    # Act
+    jobs = [schedule.job for schedule in schedules_from(settings)]
+
+    # Assert
+    assert ("learn" in jobs) is learns

@@ -12,7 +12,7 @@ speaks, and the next task still needs them.
 import re
 from collections.abc import Callable
 
-from groot.agent.prompt import QUIET_MARK
+from groot.agent.prompt import NOT_FOR_ME, QUIET_MARK
 
 # Receives one sentence (or line) of the reply, in order.
 Say = Callable[[str], None]
@@ -29,14 +29,22 @@ class SpokenReply:
     """Collects one model turn's text as it streams and sends each sentence
     once it is complete. `may_stay_quiet` says whether a quiet mark could keep
     this reply unspoken (see `_keep_quiet` in the loop), and `held()`, asked
-    before the first sentence goes, whether it must wait for the whole result."""
+    before the first sentence goes, whether it must wait for the whole result.
+    `overhearing` says it may turn out that nobody spoke to Groot: then nothing
+    is said."""
 
     def __init__(
-        self, say: Say, *, may_stay_quiet: bool, held: Callable[[], bool] = lambda: False
+        self,
+        say: Say,
+        *,
+        may_stay_quiet: bool,
+        held: Callable[[], bool] = lambda: False,
+        overhearing: bool = False,
     ) -> None:
         self._say = say
         self._may_stay_quiet = may_stay_quiet
         self._held = held
+        self._overhearing = overhearing
         self._started = False
         self._text = ""
         self._sent = 0
@@ -46,6 +54,8 @@ class SpokenReply:
     def feed(self, delta: str) -> None:
         """A piece of the reply as the model writes it."""
         self._text += delta
+        if self._overhearing and NOT_FOR_ME in self._text.lower():
+            self._quiet = True
         if self._quiet is None:
             self._settle_mark(final=False)
         if self._quiet is False:

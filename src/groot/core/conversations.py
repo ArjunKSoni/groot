@@ -5,7 +5,8 @@ conversation; anything later, or a question starting "new question", starts
 fresh. A question asked in a conversation session (the helper's ⌥⇧/, which
 keeps listening until it is pressed again) continues it however long the pause
 was. There is one user, so there is one conversation, whichever client asks.
-It lives in memory only: a restart forgets it, and nothing is written to disk.
+It lives in memory only: a restart forgets it. What was asked and answered stays
+in the journal, which the next conversation starts from (`core/recap.py`).
 """
 
 import re
