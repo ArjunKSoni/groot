@@ -270,6 +270,55 @@ def test_a_slow_step_is_flagged() -> None:
 
 
 @pytest.mark.parametrize(
+    ("kind", "status", "name", "detail", "title"),
+    [
+        ("asked", "ok", "memory__revise", {}, "Checked that you asked for memory: revise"),
+        (
+            "asked",
+            "unsure",
+            "memory__revise",
+            {},
+            "Couldn't tell that you asked for memory: revise: shown to you",
+        ),
+        (
+            "answered",
+            "ok",
+            "computer__confirm",
+            {"said": "make it Monday"},
+            "You answered the card with “make it Monday”",
+        ),
+    ],
+)
+def test_steps_say_what_happened_in_plain_words(
+    kind: str, status: str, name: str, detail: dict[str, object], title: str
+) -> None:
+    # Arrange
+    started = NOW.timestamp() - 60
+    step = {"id": 1, "at": started, "kind": kind, "name": name, "status": status}
+    row: dict[str, Any] = {
+        "id": "r1",
+        "parent": None,
+        "started_at": started,
+        "client": "voice",
+        "kind": "question",
+        "text": "merge them",
+        "answer": "Merged.",
+        "outcome": "ok",
+        "latency_ms": 900,
+        "error": None,
+        "details": {},
+        "steps": [step | {"duration_ms": 5, "detail": detail}],
+    }
+
+    # Act
+    entry = describe(row, IST, NOW)
+
+    # Assert
+    assert entry["steps"][0]["title"] == title
+    assert not entry["failed"]
+
+
+@pytest.mark.parametrize(
     ("text", "kept", "gone"),
     [
         ("Authorization: Bearer abc.def.ghijklmnop", "Bearer [redacted]", "ghijklmnop"),

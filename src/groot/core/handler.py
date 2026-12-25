@@ -279,8 +279,9 @@ class EventHandler:
             return EventResult(request_id=trace.id, answer="Okay, new question.", outcome="ok")
         if event.can_control and self._settings.instant_commands and not self._lane.locked():
             done = await self._instant(trace, question, session=event.in_session)
-            if done is not None:
+            if isinstance(done, EventResult):
                 return done
+            question = done
         self._last_instant = None
         task_id = await self._open_task(question, queued=event.can_control and self._lane.locked())
         if event.can_control:
@@ -523,10 +524,11 @@ class EventHandler:
         task.add_done_callback(self._pending.discard)
         return task
 
-    async def _instant(self, trace: _Trace, question: str, *, session: bool) -> EventResult | None:
+    async def _instant(self, trace: _Trace, question: str, *, session: bool) -> EventResult | str:
         """Scrolling, tabs and the like, done without the model (agent/instant.py);
-        in a conversation, opening and searching too. None when the question
-        isn't one, or it can't run here."""
+        in a conversation, opening and searching too. When the question isn't one,
+        or it can't run here, what to ask the model: the question, with what the
+        user answered a step's card."""
         command = (
             instant.match(question)
             or (instant.match_session(question) if session else None)
@@ -535,12 +537,14 @@ class EventHandler:
             )
         )
         if command is None:
-            return None
+            return question
         run = await self._agent.run_instant(
             command, can_control=True, now=trace.now, request_id=trace.id
         )
         if run is None:
-            return None
+            return question
+        if run.replied:
+            return f"{question}\n{run.replied}"
         worked = not run.must_speak
         self._last_instant = command if worked else None
         self._last_instant_at = time.monotonic()

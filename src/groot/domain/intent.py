@@ -350,6 +350,33 @@ def addressed(text: str) -> bool:
     return _commands(said)
 
 
+# How an answer to a card starts, besides the words that steer a task.
+_ANSWERING = frozenset(
+    {"yes", "yeah", "yep", "yup", "sure", "no", "nope", "nah", "but", "wait", "haan", "nahi"}
+)
+# Longer than this is someone talking, not answering.
+ANSWER_WORDS = 25
+# Words of a card's question that say nothing about which card it is.
+_CARD_WORDS = frozenset({"should", "with", "from", "into", "that", "this", "which", "seconds"})
+
+
+def answers(text: str, asked: str) -> bool:
+    """Whether words said while a card asks `asked` sound like an answer to it
+    ("change Friday to Monday", "Ariel is away") rather than talk around the
+    user. A plain yes or no is read by the helper, whatever this says."""
+    said = normal(text)
+    words = said.split()
+    if not words or len(words) > ANSWER_WORDS:
+        return False
+    intent = classify(text)
+    if intent is Intent.FILLER:
+        return False
+    names = {word for word in normal(asked).split() if len(word) > 3} - _CARD_WORDS
+    return (
+        steers(intent) or words[0] in _ANSWERING or _commands(said) or not names.isdisjoint(words)
+    )
+
+
 # How the rest of a sentence starts when the user paused in the middle of it
 # ("open the Jira board ... and assign it to me").
 _CONTINUING = frozenset(
@@ -487,8 +514,8 @@ _ON_SCREEN = frozenset(
         "right",
     }
 )
-# Groot's own records: a screenshot would bar writing them for the conversation
-# (they are clean_run_only), and they need no screen.
+# Groot's own records need no screen, and once one has been read each change to
+# them has to be checked first (agent/asked.py).
 _OWN_RECORDS = frozenset(
     {"remember", "forget", "remind", "reminder", "reminders", "todo", "todos", "profile"}
 )

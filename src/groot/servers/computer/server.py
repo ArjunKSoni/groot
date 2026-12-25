@@ -9,6 +9,8 @@ the front. The helper is the guard, in code the model cannot talk past: it
 acts only during a question it sent, refuses
 terminals, password managers and password fields, asks the user before a
 Send/Buy/Delete-style click or a Return that sends a message, and stops at Esc.
+A card can be answered in the user's own words ("change Friday to Monday"): the
+step is then not done, and the loop hands the model what they said.
 
 `do_steps` runs several steps in one call, looking at the screen only after
 the last (or the first that fails): one model round instead of one per step.
@@ -448,6 +450,10 @@ def build_server(helper: Helper) -> MCPServer:
                     is_error=True,
                 )
             _add(timings, reply.timings)
+            if reply.said:
+                worked = f"Steps 1-{number - 1} worked. " if number > 1 else ""
+                note = f"{worked}Step {number} ({steps[number - 1].action}): {reply.note}"
+                return as_result(HelperReply(note, timings=timings, said=reply.said))
             notes.append(f"{number}. {reply.note or 'Done.'}")
         if reply is None:
             raise ToolError("give at least one step")
@@ -581,24 +587,27 @@ def build_server(helper: Helper) -> MCPServer:
     async def review(
         action: Annotated[str, Field(min_length=1, max_length=300)],
         seconds: Annotated[int, Field(ge=1, le=30)] = 5,
-    ) -> str:
+    ) -> CallToolResult:
         """Show the user what you are about to do with a countdown of `seconds`,
         when they asked to see it first or to have time to stop you. `action` is a
         verb phrase, read as "In 5 seconds I'll <action>" ("rename the file to
         Q3 budget"). If they stop it, don't do it. It never replaces confirm for
         sending, buying or deleting."""
-        reply = await helper.send(
+        return await note(
             {"action": "review", "text": " ".join(action.split()), "seconds": seconds}
         )
-        return reply.note
 
     @server.tool()
-    async def confirm(action: Annotated[str, Field(min_length=1, max_length=300)]) -> str:
+    async def confirm(
+        action: Annotated[str, Field(min_length=1, max_length=300)],
+    ) -> CallToolResult:
         """Ask the user before anything that sends, posts, submits, buys, books,
         deletes or shares. `action` says exactly what will happen, such as
-        "Send the message 'On my way' to Ariel in WhatsApp". Stop if they say no."""
-        reply = await helper.send({"action": "confirm", "text": " ".join(action.split())})
-        return reply.note
+        "Send the message 'On my way' to Ariel in WhatsApp". Call it with everything
+        filled in, right before the step itself: their yes covers that one step, so
+        Groot doesn't ask again. They may answer in their own words: do what they
+        say. Stop if they say no."""
+        return as_result(await helper.send({"action": "confirm", "text": " ".join(action.split())}))
 
     return server
 
@@ -728,14 +737,19 @@ def as_result(
     reply: HelperReply, *, done: str | None = None, is_error: bool = False
 ) -> CallToolResult:
     """The step's note and screen for the model, and what only Groot reads in the
-    structured part: the helper's timings, for `groot perf`, and the task's
-    closing line, passed on only when the step visibly worked."""
+    structured part: the helper's timings, for `groot perf`, the task's closing
+    line, passed on only when the step visibly worked, and what the user answered
+    the step's card with, which is theirs and not the screen's."""
     timings = {HELPER + name: ms for name, ms in reply.timings.items() if name in HELPER_STAGES}
     structured: dict[str, Any] = {"timings": timings}
     if done is not None and not any(n in reply.note for n in (UNCHANGED, NOT_SHOWN, NO_WINDOW)):
         structured["finished"] = one_line(done)
+    if reply.said:
+        structured["said"] = reply.said
     return CallToolResult(
-        content=list(as_content(reply)), structured_content=structured, is_error=is_error
+        content=list(as_content(reply)),
+        structured_content=structured,
+        is_error=is_error or bool(reply.said),
     )
 
 

@@ -40,9 +40,9 @@ executed: {"created": {...}}
 
 Memory doesn't use this flow: mention that Ariel is your manager and Groot saves
 it by itself, a few minutes later. Ask it to remember something and it does so at
-once. In a run that read mail, calendar invites or your screen it saves only what
-you said yourself, word for word, and learning reads only your own words, so
-nothing other people wrote can become memory. Facts land under "Learned" in
+once. In a run that read mail, calendar invites or your screen, a change you didn't
+ask for, or one that saves something you never said, is shown to you first, and
+learning reads only your own words. Facts land under "Learned" in
 `profile.md`, each with the day and whether you asked for it or it was picked up, where you can edit or delete them, or say "forget that…".
 
 ## Not here: mail drafts

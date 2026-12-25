@@ -43,6 +43,10 @@ final class Controller {
     private static let geometryLifetime = Duration.seconds(120)
     /// The confirmation on screen, if any: Esc or a click or a spoken reply answers it.
     private var confirmation: Confirmation?
+    /// The yes the user has already given, if it covers the next step.
+    private var consent = Consent()
+    /// Whether this step only put the cursor in a text field.
+    private var intoField = false
     weak var voice: VoiceLink?
     private let pointer = ControlPointer()
     /// The app the task works in, kept in front while steps run.
@@ -69,6 +73,9 @@ final class Controller {
     /// Steps that answer with a note alone unless asked for the screen: they
     /// change nothing a screenshot would show (annotations are never in one).
     private static let observeless: Set<String> = ["windows", "focus", "review", "annotate", "release_all"]
+    /// Steps that only look or move the view: what a yes was given for is still
+    /// what is on the screen after one.
+    private static let harmless: Set<String> = observeless.union(["screenshot", "zoom", "wait", "wait_for", "move", "scroll"])
     /// Steps that need no Accessibility: they only look, wait or draw on Groot's own overlay.
     private static let withoutAccessibility: Set<String> = ["screenshot", "zoom", "wait", "review", "annotate", "windows"]
 
@@ -80,12 +87,15 @@ final class Controller {
     }
 
     /// A question was sent: steps may run until it is answered or stopped.
-    func begin() {
+    /// `words` are what the user asked, and `deliberate` whether they surely
+    /// said it to Groot (typed, held to talk, or by name).
+    func begin(saying words: String, deliberate: Bool) {
         state = .active
         didControl = false
         if ContinuousClock.now - geometryTaken > Self.geometryLifetime { geometry = nil }
-        confirmation?.resolve(false)
+        confirmation?.resolve(.no)
         targetApp = Self.appInUse()
+        consent.begin(saying: words, deliberate: deliberate, in: targetApp?.processIdentifier)
         overlay.change { $0.endQuestion() }
     }
 
@@ -97,7 +107,8 @@ final class Controller {
         pointer.hide()
         targetApp = nil
         // A card left from this question must not answer a later one.
-        confirmation?.resolve(false)
+        confirmation?.resolve(.no)
+        consent.end()
         overlay.change { $0.endQuestion() }
         if !inSession { Elements.restore() }
     }
@@ -110,29 +121,55 @@ final class Controller {
         if state == .active { state = .stopped }
         releaseHeld()
         pointer.hide()
-        confirmation?.resolve(false)
+        confirmation?.resolve(.no)
+        consent.end()
     }
+
+    /// The answer's text was typed into a field of `app`: a message there is
+    /// one Groot wrote, as if a step had typed it.
+    func filled(in app: pid_t) { consent.typed(in: app) }
 
     func handle(_ command: JSON) async -> JSON {
         settleTime = .zero
         captureTime = .zero
+        intoField = false
         let started = ContinuousClock.now
+        let action = command["action"] as? String ?? "?"
         var reply: JSON
         do {
             reply = try await respond(command)
+        } catch let answer as CardReply {
+            // The words go apart from the note: they are the user's, not the screen's.
+            reply = [
+                "ok": false, "said": answer.said,
+                "error": "Not done: the user answered the card with something else. Follow what they said.",
+            ]
         } catch {
             reply = ["ok": false, "error": (error as? HelperError)?.description ?? "That step failed: \(error)"]
         }
+        let worked = (reply["ok"] as? Bool) == true
+        keepConsent(after: action, worked: worked)
         let total = ContinuousClock.now - started
         // The step's kind and outcome only: its reason may name what is on screen.
-        let action = command["action"] as? String ?? "?"
-        let outcome = (reply["ok"] as? Bool) == true ? "ok" : "refused or failed"
+        let outcome = worked ? "ok" : reply["said"] == nil ? "refused or failed" : "answered in words"
         HelperLog.info("step \(action) \(outcome) in \(Self.ms(total)) ms")
         reply["timing"] = [
             "act": Self.ms(total - settleTime - captureTime), "settle": Self.ms(settleTime),
             "capture": Self.ms(captureTime),
         ]
         return reply
+    }
+
+    /// What a step leaves of the user's yes: nothing, unless what they said it
+    /// about is still as it was.
+    private func keepConsent(after action: String, worked: Bool) {
+        switch action {
+        case "confirm", "interrupt": break
+        case "type":
+            if worked, let app = targetApp { consent.typed(in: app.processIdentifier) } else { consent.end() }
+        case "click" where !worked || intoField: break
+        default: if !Self.harmless.contains(action) { consent.end() }
+        }
     }
 
     private func respond(_ command: JSON) async throws -> JSON {
@@ -146,10 +183,7 @@ final class Controller {
         didControl = true
         let action = command["action"] as? String ?? ""
         if action == "confirm" {
-            let approved = await ask(try Self.string(command, "text"))
-            try checkActive()
-            let note = approved ? "The user said yes: go ahead." : "The user said no: stop and tell them."
-            return ["ok": true, "note": note]
+            return ["ok": true, "note": try await confirm(try Self.string(command, "text"))]
         }
         panel.stepAside()
         if action == "zoom" {
@@ -279,7 +313,8 @@ final class Controller {
             }
         // Only after a confirmation is the target found again: at once, a
         // second search of a busy page (a playing video) only finds it moved.
-        let asked = try await check(decision)
+        let asked = try await check(decision, in: original.app)
+        intoField = original.isField && decision == .allow
         if asked, button == .left, clicks == 1, let item = original.menuItem {
             // Answering closed the menu, but its item can still be chosen.
             guard MenuBar.title(item) == original.label else {
@@ -385,7 +420,7 @@ final class Controller {
         let button = try MouseButton.named(command["button"])
         let pixel = try Self.pixel(command)
         let original = try await aim(at: pixel, named: nil)
-        let asked = try await check(ControlRules.click(original.spot))
+        let asked = try await check(ControlRules.click(original.spot), in: original.app)
         let target = asked ? try await verified(original, at: pixel) : original
         let flags = KeyCodes.flags(Set((command["modifiers"] as? [String]) ?? [])).union(held.flags)
         // The pointer stays shown while the button is held, so the user sees where.
@@ -412,7 +447,7 @@ final class Controller {
             let decision = ControlRules.drag(from: start, to: end.spot)
             if decision != .allow {
                 do {
-                    try await check(decision)
+                    try await check(decision, in: end.app)
                 } catch {
                     // Said no: let go where it was, never on the control it named.
                     releaseHeld()
@@ -436,7 +471,7 @@ final class Controller {
         let found = try await Elements.named(
             name, roles: Elements.fields, in: window, near: CGPoint(x: window.frame.midX, y: window.frame.midY))
         let target = try Target(at: found.center, window: window, app: app)
-        try await check(ControlRules.click(target.spot))
+        try await check(ControlRules.click(target.spot), in: app)
         try checkActive()
         pointer.show(at: found.center)
         defer { pointer.hide() }
@@ -468,7 +503,7 @@ final class Controller {
         let pixels = pairs.map { (x: $0[0].intValue, y: $0[1].intValue) }
         let first = pixels[0], last = pixels[pixels.count - 1]
         let start = try await target(at: first), end = try await target(at: last)
-        let asked = try await check(ControlRules.drag(from: start.spot, to: end.spot))
+        let asked = try await check(ControlRules.drag(from: start.spot, to: end.spot), in: end.app)
         let source = asked ? try await verified(start, at: first) : start
         if asked { _ = try await verified(end, at: last) }
         let window = source.window
@@ -588,7 +623,7 @@ final class Controller {
         try await check(
             ControlRules.key(
                 key, modifiers: modifiers, app: app.localizedName ?? "that app",
-                bundleID: app.bundleIdentifier ?? ""))
+                bundleID: app.bundleIdentifier ?? ""), in: app)
         let flags = KeyCodes.flags(modifiers)
         try await bringForward()
         guard try keyboardTarget(typing: false) == app else { throw HelperError("The keyboard target changed.") }
@@ -612,7 +647,7 @@ final class Controller {
         try await check(
             ControlRules.key(
                 key, modifiers: modifiers.union(held.modifierSet), app: app.localizedName ?? "that app",
-                bundleID: app.bundleIdentifier ?? ""))
+                bundleID: app.bundleIdentifier ?? ""), in: app)
         try await bringForward()
         guard try keyboardTarget(typing: false) == app else { throw HelperError("The keyboard target changed.") }
         try held.press(key, in: app.processIdentifier)
@@ -885,9 +920,32 @@ final class Controller {
     /// `seconds` unless the user stops it. Never a stand-in for ControlRules'
     /// confirmations, which still ask when the step itself runs.
     private func review(_ what: String, seconds: Double) async throws -> String {
-        let approved = await ask(what, review: seconds)
+        let answer = await ask(what, for: Commit(card: what), review: seconds)
         try checkActive()
-        return approved ? "No objection: go ahead." : "The user stopped it: don't do it and say so."
+        switch answer {
+        case .yes: return "No objection: go ahead."
+        case .no: return "The user stopped it: don't do it and say so."
+        case .said(let words): throw CardReply(said: words)
+        }
+    }
+
+    /// The model asks before a step that commits to something. A yes covers
+    /// that step, so its own check doesn't ask again; and when the user's own
+    /// words already told Groot to do it, nothing is asked at all.
+    private func confirm(_ what: String) async throws -> String {
+        let commit = Commit(card: what), app = targetApp?.processIdentifier
+        if consent.covers(commit, in: app) { return "The user already told you to: go ahead." }
+        let answer = await ask(what, for: commit)
+        try checkActive()
+        switch answer {
+        case .yes:
+            consent.approve(commit, in: app)
+            return "The user said yes: go ahead."
+        case .no:
+            consent.end()
+            return "The user said no: stop and tell them."
+        case .said(let words): throw CardReply(said: words)
+        }
     }
 
     /// Draws or edits annotations on Groot's overlay, in pixels of the latest screenshot.
@@ -1236,30 +1294,39 @@ final class Controller {
 
     /// Says and shows what Groot is about to do, and waits for Do it or Stop,
     /// clicked or said (Confirm.swift).
-    private func ask(_ what: String, review seconds: Double? = nil) async -> Bool {
-        let confirmation = Confirmation(what, panel: panel, review: seconds)
+    private func ask(_ what: String, for commit: Commit?, review seconds: Double? = nil) async -> CardAnswer {
+        let confirmation = Confirmation(what, commit: commit, panel: panel, review: seconds)
         self.confirmation = confirmation
-        let approved = await confirmation.ask(voice: voice)
+        let answer = await confirmation.ask(voice: voice)
         self.confirmation = nil
         // The card must be gone before the step it allowed, so nothing lands
         // on it: wait for that rather than a fixed time (it usually already is).
         for _ in 0..<10 where panel.isVisible {
             try? await Task.sleep(for: .milliseconds(30))
         }
-        return approved
+        return answer
     }
 
-    /// Goes ahead, or asks the user first. True when it asked: the screen may
-    /// have changed while the card was up, so the target is looked at again.
+    /// Goes ahead, or asks the user first unless they have just said yes to this
+    /// (Consent.swift). True when it asked: the screen may have changed while the
+    /// card was up, so the target is looked at again.
     @discardableResult
-    private func check(_ decision: ControlDecision) async throws -> Bool {
+    private func check(_ decision: ControlDecision, in app: NSRunningApplication) async throws -> Bool {
         switch decision {
         case .allow: return false
         case .refuse(let reason): throw HelperError(reason)
-        case .confirm(let what):
-            guard await ask(what) else { throw HelperError("The user said no to: \(what). Stop and tell them.") }
-            try checkActive()
-            return true
+        case .confirm(let what, let commit):
+            let pid = app.processIdentifier
+            let covered = consent.covers(commit, in: pid)
+            if !covered {
+                switch await ask(what, for: commit) {
+                case .yes: try checkActive()
+                case .no: throw HelperError("The user said no to: \(what). Stop and tell them.")
+                case .said(let words): throw CardReply(said: words)
+                }
+            }
+            if commit == .send { consent.sent(from: pid) } else { consent.end() }
+            return !covered
         }
     }
 
@@ -1537,6 +1604,8 @@ private struct Target {
     let label: String?
     /// The item, when the point is on an open menu or pop-up's item.
     let menuItem: AXUIElement?
+    /// Whether the point is in a text field: clicking there only puts the cursor in it.
+    let isField: Bool
 
     var spot: Spot {
         Spot(label: label, app: app.localizedName ?? "that app", bundleID: app.bundleIdentifier ?? "")
@@ -1559,6 +1628,7 @@ private struct Target {
         else {
             label = nil
             menuItem = nil
+            isField = false
             return
         }
         if AX.string(element, kAXRoleAttribute) == "AXSecureTextField"
@@ -1566,12 +1636,14 @@ private struct Target {
         {
             throw HelperError("Groot doesn't control password fields.")
         }
+        let field = Elements.fields.contains(AX.string(element, kAXRoleAttribute) ?? "")
         let own = Self.text(of: element)
         for _ in 0..<4 {
             let role = AX.string(element, kAXRoleAttribute) ?? ""
             if Self.pressable.contains(role) {
                 label = Self.text(of: element) ?? own
                 menuItem = role == "AXMenuItem" && window.layer > 0 ? element : nil
+                isField = false
                 return
             }
             guard let parent = AX.element(element, kAXParentAttribute) else { break }
@@ -1579,6 +1651,7 @@ private struct Target {
         }
         label = own
         menuItem = nil
+        isField = field
     }
 
     private static func text(of element: AXUIElement) -> String? {

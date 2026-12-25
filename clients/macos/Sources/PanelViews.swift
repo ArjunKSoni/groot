@@ -255,6 +255,11 @@ private struct ReviewBody: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(proposal.title).font(Typeface.lead)
             Text(proposal.consequence).font(Typeface.detail).foregroundStyle(.secondary)
+            if proposal.tainted == true {
+                Text("Groot had read other people's text before this: check it is what you want.")
+                    .font(Typeface.detail)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         // Every argument, in full: what runs is exactly what is shown.
         FittedScroll {
@@ -302,7 +307,7 @@ private struct ConfirmBody: View {
         Text(what.prefix(1).uppercased() + what.dropFirst())
             .font(Typeface.lead)
             .fixedSize(horizontal: false, vertical: true)
-        Text("Say yes or no, or click.").font(Typeface.detail).foregroundStyle(.secondary)
+        Text("Say yes or no, say what to change, or click.").font(Typeface.detail).foregroundStyle(.secondary)
         Buttons {
             Button("Stop") { answer(false) }.buttonStyle(.secondary)
             // No keyboard shortcut: a stray Return must never say yes.

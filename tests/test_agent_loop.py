@@ -181,18 +181,18 @@ async def test_proposal_after_untrusted_content_is_marked_tainted(settings: Sett
     assert proposal.tainted
 
 
-async def test_physical_tool_denied_after_reading_untrusted_content(settings: Settings) -> None:
+async def test_a_physical_tool_waits_for_the_users_yes_whatever_was_read(
+    settings: Settings,
+) -> None:
     # Arrange
-    turns = [tool_turn(("mail__latest", {})), tool_turn(("home__unlock", {})), text_turn("No.")]
+    turns = [tool_turn(("mail__latest", {})), tool_turn(("home__unlock", {})), text_turn("Sure?")]
 
     # Act
-    provider, _ = await run(settings, turns)
+    provider, result = await run(settings, turns)
 
     # Assert
-    mail, unlock = provider.outcomes
-    assert not mail.is_error
-    assert unlock.is_error
-    assert unlock.content.startswith("Denied")
+    assert [(p.tool, p.tainted) for p in result.proposals] == [("home__unlock", True)]
+    assert "has NOT run" in provider.outcomes[1].content
 
 
 async def test_unknown_tool_is_reported_to_the_model(settings: Settings) -> None:

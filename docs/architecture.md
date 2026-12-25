@@ -177,9 +177,20 @@ The model calls `rules__create_hold`. The registry says `reversible_write`, so
 the loop stores a `PendingAction` with the exact arguments and tells the model
 it has not run. You see it in full (`groot actions`) and run `groot confirm
 <id>`. `core/actions.py` re-checks that the tool and its permission level are
-unchanged, that a run tainted by mail isn't asking for a `clean_run_only` or
-physical tool, and then runs exactly what was stored. Proposals expire after 30
+unchanged, and then runs exactly what was stored. A proposal made after reading
+other people's text says so wherever it is shown. Proposals expire after 30
 minutes.
+
+Changes to memory and to-dos run without asking, as long as they are the user's.
+Until a conversation has read other people's text, everything in it is. After
+that, `agent/loop.py` checks each one: a change that only repeats the user's
+words passes in code (`in_own_words`), and for any other `agent/asked.py` puts
+two questions to the model, apart from the conversation: did the user ask for
+this, and does everything it writes come from them? It sees only the user's
+words, the profile and the change, so nothing a stranger wrote can answer.
+Two yeses run it. Anything else becomes a proposal, never a refusal. If the
+check can't be made, a fact to remember is left for the learning job and
+anything else is proposed.
 
 A write that runs without asking (`private_write`, `local_input`) goes into the
 write log (`storage/writes.py`) as its tool, time and the id of what it changed,
@@ -197,7 +208,7 @@ module = "groot.servers.notes"     # or command = "...", or url = "https://..."
 permission = "read"
 tool_permissions = { add_note = "reversible_write" }
 untrusted_content = false          # true if results carry text others wrote
-clean_run_only = false             # true to refuse it after untrusted content
+asked_only = false                 # true to run it after untrusted content only if the user asked
 internal_tools = []                # tools for Groot's jobs, hidden from the model
 ```
 
@@ -233,8 +244,10 @@ Never edit one that has shipped.
 | A change to an event runs only on the event the proposal showed | `servers/rules/shown.py` |
 | An earlier answer that may repeat other people's text taints the conversation it comes back into | `core/recap.py`, `core/handler.py` (`_look_back`) |
 | Learning is given only the user's words, and has no tools | `core/jobs/learn.py` |
-| Memory, to-dos and physical tools refused after untrusted content | `RunState.read_untrusted`, `clean_run_only` in the registry |
-| The one exception: a fact the user said word for word is still remembered | `in_own_words` in `domain/intent.py`, `RunState.said`, `agent/loop.py` |
+| After untrusted content, memory and to-dos change only if the user asked, else they are proposed | `RunState.read_untrusted`, `asked_only` in the registry, `agent/asked.py` |
+| A change in the user's own words needs no such check | `in_own_words` in `domain/intent.py`, `RunState.said`, `agent/loop.py` |
+| Only a plain yes does a step on the Mac; other replies come back as the user's words | `SpokenAnswer` in `clients/macos/Sources/Confirm.swift`, `HelperReply.said`, `agent/loop.py` |
+| A yes covers one step of its kind, in its app, while nothing has changed | `clients/macos/Sources/Consent.swift` |
 | A run carrying the screen starts tainted; screen text cannot close its block | `agent/loop.py`, `agent/prompt.py` (`build_user_turn`) |
 | Fills offered only to clients that can type, one per answer, never submitted | `local_input` in `domain/permissions.py`, `agent/loop.py`, `clients/macos/Sources/Fill.swift` |
 | Steps on the Mac only from the helper, only while it answers, stopped by Esc, instant commands included | `local_control`, `can_control` in `agent/loop.py` (`_execute`, `run_instant`); `Controller` in `clients/macos/Sources/Control.swift` |

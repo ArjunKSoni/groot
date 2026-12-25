@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import StrEnum
 
+from groot.agent.asked import asked_for
 from groot.agent.instant import Instant, is_browser
 from groot.agent.prompt import (
     NOT_FOR_ME,
@@ -26,7 +27,7 @@ from groot.domain.intent import in_own_words
 from groot.domain.permissions import Decision, PermissionLevel, RunState, decide
 from groot.domain.screen import NO_WINDOW, NOT_SHOWN, UNCHANGED, UNCLEAR, ScreenCapture
 from groot.domain.timing import MODEL, PAUSED, TOOL, Timings
-from groot.errors import ToolError
+from groot.errors import LLMError, ToolError
 from groot.llm.base import (
     BaseLLMProvider,
     ImageInput,
@@ -39,7 +40,7 @@ from groot.llm.base import (
 from groot.storage.actions import ActionStore, PendingAction
 from groot.storage.trace import NO_TRACE, Trace
 from groot.storage.writes import Write, WriteLog, ref_of
-from groot.tools.hub import SEPARATOR, ToolHub
+from groot.tools.hub import SEPARATOR, RegisteredTool, ToolHub
 
 log = logging.getLogger(__name__)
 
@@ -72,8 +73,10 @@ class AgentRun:
     # The closing line the latest tool call carried, if it was a step on the Mac
     # that worked: when no other call follows it, the task ends there.
     finished: str | None = None
-    # The user asked for a fact to be saved and this conversation may not:
-    # it is learned from their own words instead (core/jobs/learn.py).
+    # What the user answered the latest step's card with, in their own words.
+    replied: str = ""
+    # The user asked for a fact to be saved and whether they did couldn't be
+    # checked: it is learned from their own words instead (core/jobs/learn.py).
     to_learn: bool = False
     # Whether a voice client reads the answer aloud (see `_keep_quiet`).
     speak: bool = True
@@ -124,16 +127,7 @@ _NOT_RUN = {
         "have changed: look again before acting."
     ),
 }
-_DENIED = (
-    "Denied: this action cannot run in a conversation that has read content written "
-    'by other people. Ask the user to say "new question" and then say it again.'
-)
 _LEARNED_LATER = "It will be saved shortly, from the user's own words. Just say “Noted.”"
-_NOT_THEIR_WORDS = (
-    "Not saved: this conversation has read other people's text, so a fact is saved only "
-    "in the user's own words. Call this again with the fact exactly as they said it, or "
-    "ask them to say it in one sentence."
-)
 RELEASE_ALL = "release_all"
 # Internal: ends whatever step the helper is doing for a run the user stopped.
 INTERRUPT = "interrupt"
@@ -142,6 +136,9 @@ INTERRUPT = "interrupt"
 _FRONT_APP = re.compile(r"Front app: (.+)\.$")
 COMPUTER = "computer"
 REMEMBER = "memory__remember"
+# The argument that repeats what the user said, for changes that save their
+# words: when it does, word for word, they need no further check.
+_THEIR_WORDS = {REMEMBER: "fact", "todos__add_todo": "text"}
 
 # Words that ask Groot to say something back: such a reply is always spoken.
 _ASKS_TO_HEAR = re.compile(
@@ -186,7 +183,7 @@ class AgentLoop:
             tools=self._hub.specs(),
             effort=effort,
         )
-        return Conversation(session)
+        return Conversation(session, RunState(profile=profile))
 
     async def run(
         self,
@@ -260,7 +257,7 @@ class AgentLoop:
                 asked += f"\n\n{SCREEN_NOW}\n{seen.content}"
         session.add_user_text(asked, image)
         conversation.questions += 1
-        said_before = len(state.said)
+        state.now_from = len(state.said)
         state.said.append(question)
 
         # Everything the user has asked for in this run: corrections join it.
@@ -346,7 +343,7 @@ class AgentLoop:
             if overhearing and rounds == 1 and NOT_FOR_ME in turn.text.lower():
                 run.outcome, run.speak = Outcome.OVERHEARD, False
                 # Nor are they the user's own words for a fact to remember.
-                del state.said[said_before:]
+                del state.said[state.now_from :]
                 return run
             run.streamed = spoken is not None and spoken.finish(turn.text)
             if turn.stop is StopReason.REFUSAL:
@@ -411,6 +408,9 @@ class AgentLoop:
                 outcomes.append(ToolOutcome(call.id, _CUT_SHORT, is_error=True))
                 continue
             outcomes.append(done)
+            if run.replied:
+                # Said to a card, but no less theirs than a word to the task.
+                steer.correct(run.replied)
         if skipped is not None and run.controlled:
             await self._release(run, state, now, request_id)
         return outcomes
@@ -548,7 +548,7 @@ class AgentLoop:
         request_id: str,
     ) -> ToolOutcome:
         run.tools_called.append(call.name)
-        run.finished = None
+        run.finished, run.replied = None, ""
         tool = self._hub.get(call.name)
         if tool is None:
             return ToolOutcome(call.id, f"Unknown tool {call.name!r}.", is_error=True)
@@ -572,20 +572,17 @@ class AgentLoop:
                 is_error=True,
             )
 
-        decision = decide(tool.permission, state, clean_run_only=tool.server.clean_run_only)
-        if decision is Decision.DENY and call.name == REMEMBER:
-            # What the user said themselves is theirs, whatever else was read.
-            fact = str(call.arguments.get("fact", ""))
-            if any(in_own_words(fact, said) for said in state.said):
-                decision = Decision.ALLOW
-            elif self._learns:
-                run.to_learn = True
-                return ToolOutcome(call.id, _LEARNED_LATER)
-            else:
-                return ToolOutcome(call.id, _NOT_THEIR_WORDS, is_error=True)
-        if decision is Decision.DENY:
-            log.info("tool %s (%s) denied: the run is tainted", call.name, tool.permission)
-            return ToolOutcome(call.id, _DENIED, is_error=True)
+        decision = decide(tool.permission, state, asked_only=tool.server.asked_only)
+        if decision is Decision.IF_ASKED:
+            try:
+                asked = await self._user_asked(call, tool, state, run, request_id)
+            except LLMError as exc:
+                log.warning("couldn't check who asked for %s (%s)", call.name, type(exc).__name__)
+                if call.name == REMEMBER and self._learns:
+                    run.to_learn = True
+                    return ToolOutcome(call.id, _LEARNED_LATER)
+                asked = False
+            decision = Decision.ALLOW if asked else Decision.CONFIRM
         if decision is Decision.CONFIRM:
             missing = sorted(set(tool.spec.input_schema.get("required", [])) - set(call.arguments))
             if missing:
@@ -637,6 +634,9 @@ class AgentLoop:
             # counts them by tool name, and there is nothing for history.
             run.controlled = run.controlled or not result.is_error
             run.finished = None if result.is_error else result.finished
+            if result.said:
+                run.replied = result.said
+                self._trace.step(request_id, "answered", call.name, detail={"said": result.said})
         elif tool.permission is not PermissionLevel.READ and not result.is_error:
             # Ran without asking: kept for `groot history`, by kind and id only.
             self._writes.record(
@@ -654,13 +654,43 @@ class AgentLoop:
             return ToolOutcome(call.id, "The text will be typed into the user's field.")
         return ToolOutcome(call.id, result.content, is_error=result.is_error, image=result.image)
 
+    async def _user_asked(
+        self,
+        call: ToolCall,
+        tool: RegisteredTool,
+        state: RunState,
+        run: AgentRun,
+        request_id: str,
+    ) -> bool:
+        """Whether a change wanted after reading other people's text is the user's.
+
+        Plainly so when it only repeats their words; otherwise the model is
+        asked apart from the conversation (agent/asked.py)."""
+        words = str(call.arguments.get(_THEIR_WORDS.get(call.name, ""), ""))
+        if any(in_own_words(words, said) for said in state.said):
+            return True
+        started = time.monotonic()
+        with run.timings.measure(MODEL):
+            verdict = await asked_for(self._provider, call, tool.spec, state)
+        run.usage += verdict.usage
+        self._trace.step(
+            request_id,
+            "asked",
+            call.name,
+            status="ok" if verdict.runs else "unsure",
+            duration_ms=(time.monotonic() - started) * 1000,
+            detail={"asked": verdict.asked, "theirs": verdict.theirs},
+        )
+        return verdict.runs
+
     async def run_instant(
         self, instant: Instant, *, can_control: bool, now: datetime, request_id: str
     ) -> AgentRun | None:
         """Do an instant command's steps without the model, through the same
         checks as the model's own steps. None when it can't run here (no
         computer server, or a browser-only key outside a browser) or the helper
-        couldn't tell what was meant: the question then goes to the model."""
+        couldn't tell what was meant: the question then goes to the model, as it
+        does with what the user answered a step's card (`replied`)."""
         calls = [
             ToolCall(f"instant-{index}", f"{COMPUTER}{SEPARATOR}{step.tool}", step.arguments)
             for index, step in enumerate(instant.steps)
@@ -691,6 +721,8 @@ class AgentLoop:
             ):
                 # Nothing was done, so nothing is done twice: the model can look.
                 return None
+            if run.replied:
+                return run
             if outcome.is_error:
                 run.must_speak = True
                 return self._finish(run, Outcome.OK, f"Couldn't do that. {outcome.content}", "")

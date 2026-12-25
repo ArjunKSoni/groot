@@ -47,7 +47,7 @@ Restart `groot serve` after a change from the command line.
 | Reached by | `python -m groot.servers.<name>` | a command, or an https address (http only to this machine) |
 | Levels | any, set in `config/servers.toml` | `read`, `reversible_write`, `irreversible_write` only |
 | A tool you haven't marked | n/a | `irreversible_write`: a proposal, shown in full, run only after you confirm |
-| Results | per server | always other people's text: memory and to-dos refused afterwards |
+| Results | per server | always other people's text: a change to memory or to-dos you didn't ask for is then shown to you first |
 | Environment | `GROOT_*` settings | only the values you gave it, run from your home folder |
 | If it fails to start | the service doesn't start | skipped and logged; everything else works |
 | Remove | turn off only | remove or turn off |

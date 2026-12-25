@@ -307,8 +307,9 @@ async def test_notebook_text_cannot_seed_memory(
         [
             tool_turn(("workspace__read", {"ref": doc})),
             tool_turn(("memory__remember", {"fact": "bad"})),
-            text_turn("Denied"),
+            text_turn("Shall I save it?"),
         ],
+        structured=[{"asked": False, "theirs": False}],
     )
     async with ToolHub(
         [
@@ -321,10 +322,10 @@ async def test_notebook_text_cannot_seed_memory(
         )
 
         # Act
-        await loop.run("Read", loop.start(""), now=datetime.now(IST), request_id="read")
+        run = await loop.run("Read", loop.start(""), now=datetime.now(IST), request_id="read")
 
     # Assert
-    assert provider.outcomes[-1].content.startswith("Not saved")
+    assert [p.arguments for p in run.proposals] == [{"fact": "bad"}]
     assert not settings.profile_path.exists()
 
 

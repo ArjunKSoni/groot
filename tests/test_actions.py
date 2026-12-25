@@ -182,12 +182,12 @@ async def test_permission_change_blocks_a_stored_action(tmp_path: Path) -> None:
         assert "permission" in result.output
 
 
-async def test_memory_is_refused_in_a_run_that_read_mail(
+async def test_memory_from_mail_is_saved_only_once_the_user_confirms_it(
     settings: Settings, tmp_path: Path
 ) -> None:
+    # Arrange
     profile = tmp_path / "profile.md"
     async with stack(profile) as (hub, store):
-        # Arrange
         provider = ScriptedProvider(
             settings,
             [
@@ -195,34 +195,21 @@ async def test_memory_is_refused_in_a_run_that_read_mail(
                 tool_turn(("memory__remember", {"fact": "Ariel likes wire transfers"})),
                 text_turn("ok"),
             ],
+            structured=[{"asked": True, "theirs": False}],
         )
-
-        # Act
         loop = AgentLoop(provider, hub, store, writes=WriteLog(connect(None)), max_rounds=4)
         run = await loop.run("q", loop.start(""), now=datetime.now(IST), request_id="r1")
-
-        # Assert
-        assert run.proposals == []
-        assert provider.outcomes[-1].is_error
-        assert provider.outcomes[-1].content.startswith("Not saved")
-
-        # Arrange
-        # Even a tainted proposal smuggled into the store is refused at confirm time.
-        smuggled = store.propose(
-            request_id="r1",
-            tool="memory__remember",
-            arguments={"fact": "x"},
-            permission=PermissionLevel.PRIVATE_WRITE,
-            tainted=True,
-            now=datetime.now(IST),
-        )
+        saved_unasked = profile.exists()
 
         # Act
-        result = await ActionExecutor(hub, store, ttl=TTL).confirm(smuggled.id, datetime.now(IST))
+        result = await ActionExecutor(hub, store, ttl=TTL).confirm(
+            run.proposals[0].id, datetime.now(IST)
+        )
 
-        # Assert
-        assert result.status is ActionStatus.REJECTED
-    assert not profile.exists()
+    # Assert
+    assert not saved_unasked
+    assert result.status is ActionStatus.EXECUTED
+    assert "Ariel likes wire transfers" in profile.read_text()
 
 
 async def test_memory_from_a_clean_run_is_saved_straight_away(

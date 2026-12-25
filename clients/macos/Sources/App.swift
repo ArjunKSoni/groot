@@ -260,14 +260,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             if armed { focus = FocusTarget.current() }
             voiceQuestion = event.text ?? ""
-            control.begin()
+            control.begin(saying: voiceQuestion, deliberate: event.overhearing == false)
             voice.send("proceed", ["turn": turn, "can_fill": focus != nil])
         case "reply":
             guard voiceAnswering, let reply = event.reply else { return }
             control.end()
             if let text = reply.fill, let target = focus {
                 Task {
-                    let result = await Filler.perform(text, into: target)
+                    let result = await fill(text, into: target)
                     if result != "Filled." { tell(result) }
                 }
             }
@@ -312,7 +312,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if target != nil { args.append("--fill") }
         if let screen { args += ["--screen", screen.path] }
         hotkeys?.setEscape(true)
-        control.begin()
+        control.begin(saying: question, deliberate: true)
         let output = await Groot.run(
             args + ["--", question], started: { [weak self] process in
                 guard let self, self.typedBusy, !self.stopped else {
@@ -330,7 +330,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             tell("Stopped.")
         } else if output.status == 0, let reply = try? JSONDecoder().decode(Reply.self, from: Data(output.stdout.utf8)) {
             var filled: String?
-            if let text = reply.fill, let target { filled = await Filler.perform(text, into: target) }
+            if let text = reply.fill, let target { filled = await fill(text, into: target) }
             setStatus(.idle)
             panel.model.draft = ""
             let note = filled.map { $0 == "Filled." ? "Typed into the field you were in." : $0 }
@@ -345,6 +345,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             problem("Groot couldn't answer. \(output.error)")
         }
         await refreshProposals()
+    }
+
+    /// Types the answer's text into the field the user was in.
+    private func fill(_ text: String, into target: FocusTarget) async -> String {
+        let result = await Filler.perform(text, into: target)
+        if result == "Filled." { control.filled(in: target.pid) }
+        return result
     }
 
     private static func discard(_ file: URL?) {
@@ -659,6 +666,7 @@ enum Main {
             let fill = FillRules.selfTest()
             let control = ControlRules.selfTest()
             let confirm = SpokenAnswer.selfTest()
+            let consent = Consent.selfTest()
             let input = ControlInputTests.run()
             let held = ControlHeldTests.run()
             let names = SpokenName.selfTest()
@@ -668,7 +676,7 @@ enum Main {
             let geometry = MainActor.assumeIsolated { GeometryTests.run() }
             let buddy = MainActor.assumeIsolated { BuddyTests.run() }
             let logs = LogParserTests.run()
-            exit(fill && control && confirm && input && held && names && menus && annotate && review && geometry && logs && buddy ? 0 : 1)
+            exit(fill && control && confirm && consent && input && held && names && menus && annotate && review && geometry && logs && buddy ? 0 : 1)
         }
         if arguments.count >= 3, arguments[1] == "--listen" {
             Task {

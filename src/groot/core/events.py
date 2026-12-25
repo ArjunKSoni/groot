@@ -62,6 +62,8 @@ class Proposal(BaseModel):
     tool: str
     permission: str
     arguments: dict[str, object]
+    # Proposed after reading other people's text: worth a closer look.
+    tainted: bool = False
 
     @classmethod
     def of(cls, action: PendingAction) -> "Proposal":
@@ -70,6 +72,7 @@ class Proposal(BaseModel):
             tool=action.tool,
             permission=action.permission.value,
             arguments=action.arguments,
+            tainted=action.tainted,
         )
 
 

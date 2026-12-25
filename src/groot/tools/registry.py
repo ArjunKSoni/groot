@@ -73,8 +73,9 @@ class ServerSpec(BaseModel):
     tool_permissions: dict[str, PermissionLevel] = Field(default_factory=dict)
     # True when results can carry text written by other people (mail, invites).
     untrusted_content: bool = False
-    # Tools refused outright once a run has read untrusted content.
-    clean_run_only: bool = False
+    # Once a run has read untrusted content, changes need the user's own words
+    # or their yes.
+    asked_only: bool = False
     # Tools Groot's own jobs may call but the model is never offered.
     internal_tools: tuple[str, ...] = ()
     # Tools that ask the user for a yes: a reply after one is always spoken.
@@ -128,7 +129,7 @@ class ServerSpec(BaseModel):
             raise ValueError(f"server {self.name!r}: a server you add is always untrusted")
         if (
             self.internal_tools
-            or self.clean_run_only
+            or self.asked_only
             or self.approval_tools
             or self.behind
             or self.auth

@@ -2,8 +2,9 @@
 
 The model adds a to-do when the user says they will do something ("I'll send
 Ariel the deck Friday"). Changes touch only Groot's own list, so they run
-without a confirmation step, but the registry marks the server clean_run_only:
-nothing read from mail, invites or the screen can add one. `due_todos` and
+without a confirmation step, but the registry marks the server asked_only: once
+a run has read mail, invites or the screen, one the user didn't ask for waits
+for their yes. `due_todos` and
 `mark_nudged` are internal: Groot's reminders job nudges with them. So is
 `dated_todos`, for the briefing and the heads-ups.
 """

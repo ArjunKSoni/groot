@@ -850,17 +850,50 @@ def test_stop_suppresses_a_late_reply(device: Device) -> None:
     assert not device.speaker.speech
 
 
-def test_confirmation_returns_only_to_the_requesting_card(device: Device) -> None:
+@pytest.mark.parametrize(
+    ("said", "addressed"),
+    [
+        ("yes", True),
+        ("change Friday to Monday", True),
+        ("Ariel is away", True),
+        ("Groot, that is the wrong person", True),
+        ("the game was great last night", False),
+    ],
+)
+def test_a_reply_goes_only_to_the_requesting_card_and_says_if_it_answers_it(
+    device: Device, said: str, addressed: bool
+) -> None:
     # Arrange
-    device.mic.say("yes")
+    device.command("say", id="card", text="Should I send 'See you Friday' to Ariel?")
+    device.wait("said")
+    device.mic.say(said)
 
     # Act
     device.command("hear_one", id="card")
     event = device.wait("heard_one")
 
     # Assert
-    assert event == {"event": "heard_one", "text": "yes", "id": "card"}
+    assert event == {"event": "heard_one", "text": said, "id": "card", "addressed": addressed}
     assert not device.requests
+
+
+def test_the_helper_is_told_when_words_may_not_be_for_groot(settings: Settings) -> None:
+    # Arrange
+    device = Device(settings)
+    device.reply = {"answer": "Done"}
+    device.mic.say("Groot, what is on tomorrow?")
+    device.mic.after_answer("send it")
+
+    # Act
+    device.command("arm")
+    heard = [device.wait("heard") for _ in range(2)]
+    device.runtime.close()
+
+    # Assert
+    assert [(e["text"], e["overhearing"]) for e in heard] == [
+        ("what is on tomorrow?", False),
+        ("send it", True),
+    ]
 
 
 def test_auto_arm_waits_for_runtime_readiness(settings: Settings) -> None:

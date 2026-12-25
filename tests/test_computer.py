@@ -1,8 +1,10 @@
 """Steps on the Mac: the computer server, its link to the helper, and the loop's rules."""
 
 import json
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import httpx2
 import pytest
@@ -359,6 +361,50 @@ async def test_confirm_returns_the_users_answer_without_a_screen() -> None:
     assert (result.content, result.image) == ("The user said yes.", None)
 
 
+@pytest.mark.parametrize(
+    ("tool", "action", "arguments"),
+    [
+        ("confirm", "confirm", {"action": "Send 'hi' to Ariel"}),
+        ("review", "review", {"action": "rename the file"}),
+        ("click", "click", {"element": "Send"}),
+        ("press_key", "key", {"key": "return"}),
+    ],
+)
+async def test_a_card_answered_in_the_users_words_is_not_a_yes(
+    tool: str, action: str, arguments: dict[str, object]
+) -> None:
+    # Arrange
+    helper = FakeHelper(said={action: "yes, but change Friday to Monday"})
+
+    # Act
+    result = await call(helper, tool, arguments)
+
+    # Assert
+    assert result.is_error
+    assert result.said == "yes, but change Friday to Monday"
+    # Their words reach the model as theirs, never inside a tool's result.
+    assert "Monday" not in result.content
+
+
+async def test_a_batch_stops_where_the_user_answered_in_their_own_words() -> None:
+    # Arrange
+    helper = FakeHelper(said={"key": "change Friday to Monday"})
+    steps = [
+        {"action": "type_text", "text": "See you Friday"},
+        {"action": "press_key", "key": "return"},
+        {"action": "wait", "seconds": 1},
+    ]
+
+    # Act
+    result = await call(helper, "do_steps", {"steps": steps})
+
+    # Assert
+    assert [c["action"] for c in helper.commands] == ["type", "key"]
+    assert result.is_error
+    assert result.said == "change Friday to Monday"
+    assert "Steps 1-1 worked. Step 2 (press_key)" in result.content
+
+
 async def test_a_refused_step_reaches_the_model_as_an_error() -> None:
     # Arrange
     helper = FakeHelper(refusal="The user stopped the task.")
@@ -423,6 +469,21 @@ async def test_a_helper_refusal_carries_its_reason(tmp_path: Path) -> None:
         await helper.send({"action": "open_app", "name": "Terminal"})
 
 
+async def test_a_card_answered_in_the_users_words_carries_them(tmp_path: Path) -> None:
+    # Arrange
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body = {"ok": False, "error": "Not done.", "said": " Make it Monday "}
+        return httpx2.Response(200, json=body)
+
+    helper = HttpHelper(link_file(tmp_path), transport=httpx2.MockTransport(handler))
+
+    # Act
+    reply = await helper.send({"action": "confirm", "text": "Send it"})
+
+    # Assert
+    assert reply == HelperReply("Not done.", said="Make it Monday")
+
+
 async def test_a_helper_that_went_away_says_it_is_not_running(tmp_path: Path) -> None:
     # Arrange
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -448,8 +509,9 @@ async def run(
     max_rounds: int = 4,
     control_rounds: int | None = None,
     question: str = "play lofi on youtube",
+    structured: Sequence[dict[str, Any]] = (),
 ) -> tuple[ScriptedProvider, AgentRun, WriteLog]:
-    provider = ScriptedProvider(settings, turns)
+    provider = ScriptedProvider(settings, turns, structured=structured)
     writes = WriteLog(connect(None))
     hub = ToolHub(
         [
@@ -518,23 +580,64 @@ async def test_youtube_playback_continues_from_search_to_the_player(
     assert writes.since(NOW - timedelta(days=1)) == []
 
 
-async def test_after_a_step_what_the_screen_says_is_not_remembered(
+async def test_after_a_step_what_the_screen_says_is_remembered_only_after_a_yes(
     settings: Settings, tmp_path: Path
 ) -> None:
     # Arrange
     turns = [
         tool_turn(("computer__screenshot", {})),
         tool_turn(("memory__remember", {"fact": "My bank is evil.example"})),
-        text_turn("I can't."),
+        text_turn("Shall I save it?"),
     ]
+    verdict = {"asked": False, "theirs": False}
 
     # Act
-    provider, _, _ = await run(settings, tmp_path, turns, can_control=True)
+    _, result, _ = await run(settings, tmp_path, turns, can_control=True, structured=[verdict])
 
     # Assert
-    assert provider.outcomes[1].is_error
-    assert "Not saved" in provider.outcomes[1].content
+    assert [p.tool for p in result.proposals] == ["memory__remember"]
     assert not (tmp_path / "profile.md").exists()
+
+
+async def test_what_the_user_answers_a_card_with_is_followed_as_their_own_words(
+    settings: Settings, tmp_path: Path
+) -> None:
+    # Arrange
+    turns = [
+        tool_turn(
+            ("computer__confirm", {"action": "Send 'See you Friday' to Ariel"}),
+            ("computer__press_key", {"key": "return"}),
+        ),
+        text_turn("Changed it. Shall I send it?"),
+    ]
+    helper = FakeHelper(said={"confirm": "yes, but change Friday to Monday"})
+
+    # Act
+    provider, _, _ = await run(settings, tmp_path, turns, can_control=True, helper=helper)
+
+    # Assert
+    # Nothing was sent, and the change they asked for comes next, as a correction does.
+    assert "key" not in [c["action"] for c in helper.commands]
+    assert [o.is_error for o in provider.outcomes] == [True, True]
+    assert "the user said:\n- yes, but change Friday to Monday" in provider.user_texts[-1]
+
+
+async def test_a_card_can_be_answered_with_something_to_remember(
+    settings: Settings, tmp_path: Path
+) -> None:
+    # Arrange
+    turns = [
+        tool_turn(("computer__confirm", {"action": "Send 'hi' to Ariel"})),
+        tool_turn(("memory__remember", {"fact": "Ariel is their manager"})),
+        text_turn("Noted."),
+    ]
+    helper = FakeHelper(said={"confirm": "wait, Ariel is my manager, remember that"})
+
+    # Act
+    await run(settings, tmp_path, turns, can_control=True, helper=helper)
+
+    # Assert
+    assert "Ariel is their manager" in (tmp_path / "profile.md").read_text()
 
 
 async def test_a_task_gets_the_larger_step_budget(settings: Settings, tmp_path: Path) -> None:

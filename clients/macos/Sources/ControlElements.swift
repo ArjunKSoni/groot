@@ -20,7 +20,7 @@ enum Elements {
         "AXTab", "AXDisclosureTriangle", "AXCell", "AXRow", "AXStaticText", "AXImage",
     ]).union(fields)
     /// Places to type into.
-    static let fields: Set<String> = ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"]
+    nonisolated static let fields: Set<String> = ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"]
     /// Never read further into a window than this many elements.
     private static let searchLimit = 4000
     /// Apps already asked to expose their web content (Chrome, Electron apps),

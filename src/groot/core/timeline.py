@@ -81,6 +81,11 @@ def _step_title(step: dict[str, Any]) -> str:
         case "action":
             verb = {"executed": "done", "failed": "failed", "rejected": "rejected by you"}
             return f"Your decision on {tool_words(name)}: {verb.get(status, status)}"
+        case "asked":
+            words = f"that you asked for {tool_words(name)}"
+            return f"Checked {words}" if status == "ok" else f"Couldn't tell {words}: shown to you"
+        case "answered":
+            return f"You answered the card with “{detail.get('said', '')}”"
         case "steer":
             return f"You said “{detail.get('said', name)}” while it worked ({name})"
         case "queued":
