@@ -37,6 +37,7 @@ from groot.llm.base import (
     ModelTurn,
     StopReason,
     StructuredResult,
+    TextSink,
     ToolCall,
     ToolOutcome,
     ToolSpec,
@@ -227,7 +228,7 @@ class OpenAICompatibleSession(LLMSession):
         if size > limit:
             raise LLMError(TOO_LONG)
 
-    async def complete(self) -> ModelTurn:
+    async def complete(self, on_text: TextSink | None = None) -> ModelTurn:
         self._fit()
         completion = await self._provider.create(
             messages=self._messages, tools=self._tools, effort=self._effort

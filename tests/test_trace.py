@@ -56,7 +56,12 @@ def notes() -> list[tuple[ServerSpec, MCPServer]]:
 
 
 async def ask(
-    settings: Settings, trace: TraceLog, text: str, *turns: Any, confirm: bool = False
+    settings: Settings,
+    trace: TraceLog,
+    text: str,
+    *turns: Any,
+    confirm: bool = False,
+    overhearing: bool = False,
 ) -> str:
     provider = ScriptedProvider(settings, list(turns))
     async with ToolHub(notes()) as hub:
@@ -64,7 +69,9 @@ async def ask(
         store = ActionStore(conn)
         loop = AgentLoop(provider, hub, store, writes=WriteLog(conn), max_rounds=4, trace=trace)
         handler = EventHandler(settings, loop, RequestLog(conn), {}, trace=trace)
-        result = await handler.handle(UserMessage(text=text, client="typed"))
+        result = await handler.handle(
+            UserMessage(text=text, client="typed", overhearing=overhearing)
+        )
         if confirm:
             executor = ActionExecutor(hub, store, ttl=timedelta(minutes=10), trace=trace)
             await executor.confirm(result.proposals[0].id, datetime.now(IST))
@@ -161,6 +168,21 @@ async def test_secrets_are_redacted_before_they_are_stored(settings: Settings) -
     assert b"hunter2" not in stored
     assert b"abcdefghijklmnop" not in stored
     assert b"4111 1111" not in stored
+
+
+@pytest.mark.anyio
+async def test_words_not_meant_for_groot_are_not_kept(settings: Settings) -> None:
+    # Arrange
+    trace = TraceLog(settings.trace_db_path)
+    turn = text_turn("[not for me] They are talking about kal.")
+
+    # Act
+    await ask(settings, trace, "kal milte hain bhai", turn, overhearing=True)
+
+    # Assert
+    (entry,) = entries(settings)
+    assert (entry["text"], entry["outcome"]) == ("", "overheard")
+    assert "kal" not in str(entry)
 
 
 def test_recording_never_waits_for_the_disk(

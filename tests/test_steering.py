@@ -17,7 +17,7 @@ from groot.config import Effort, Settings
 from groot.core.events import UserMessage
 from groot.core.handler import EventHandler
 from groot.core.tasks import TaskBoard
-from groot.llm.base import LLMSession, ModelTurn, ToolOutcome, ToolSpec
+from groot.llm.base import LLMSession, ModelTurn, TextSink, ToolOutcome, ToolSpec
 from groot.servers.computer.helper import HelperReply
 from groot.servers.computer.server import build_server as build_computer_server
 from groot.servers.tasks.server import build_server as build_tasks_server
@@ -50,12 +50,12 @@ class SlowSession(LLMSession):
     def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None:
         self._provider.outcomes.extend(outcomes)
 
-    async def complete(self) -> ModelTurn:
+    async def complete(self, on_text: TextSink | None = None) -> ModelTurn:
         self._provider.started += 1
         step = self._provider.steps.pop(0)
-        if isinstance(step, ModelTurn):
-            return step
-        turn: ModelTurn = await step()
+        turn: ModelTurn = step if isinstance(step, ModelTurn) else await step()
+        if on_text is not None and not turn.tool_calls:
+            on_text(turn.text)
         return turn
 
 
@@ -342,6 +342,28 @@ async def test_something_for_afterwards_runs_once_the_task_is_done(settings: Set
     assert titles == {"open notes": "done", "open my calendar": "done"}
 
 
+async def test_replies_wait_for_each_other_when_something_is_queued(settings: Settings) -> None:
+    """Speaking the first would close the microphone the second is steered with."""
+    # Arrange
+    gate = asyncio.Event()
+    said: list[str] = []
+    steps: list[Step] = [after(gate, text_turn("Opened Notes.")), text_turn("Calendar open.")]
+    async with rig(settings, steps) as r:
+        event = UserMessage(text="open notes", client="voice", can_control=True)
+        task = asyncio.ensure_future(r.handler.handle(event, say=said.append))
+        await thinking(r)
+
+        # Act
+        await r.say("then open my calendar", steer=True)
+        gate.set()
+        result = await task
+
+    # Assert
+    assert said == []
+    assert not result.streamed
+    assert result.answer == "Opened Notes.\nCalendar open."
+
+
 async def test_a_second_task_on_the_mac_waits_its_turn(settings: Settings) -> None:
     # Arrange
     gate = asyncio.Event()
@@ -544,3 +566,22 @@ async def test_a_correction_during_the_last_step_keeps_the_task_going(settings: 
     # Assert
     assert result.answer == "Playing that."
     assert "no, the other one" in provider.user_texts[-1]
+
+
+async def test_words_not_meant_for_groot_leave_no_task(settings: Settings) -> None:
+    # Arrange
+    async with rig(settings, [text_turn("[not for me]")]) as r:
+        event = UserMessage(
+            text="kal milte hain bhai",
+            client="voice",
+            can_control=True,
+            in_session=True,
+            overhearing=True,
+        )
+
+        # Act
+        result = await r.handler.handle(event)
+
+        # Assert
+        assert result.outcome == "overheard"
+        assert r.store.recent(finished=10) == []

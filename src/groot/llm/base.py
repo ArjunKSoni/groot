@@ -6,7 +6,7 @@ LLMSession so the loop never sees vendor message shapes.
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, ClassVar, Literal
@@ -96,6 +96,10 @@ class ModelTurn:
     tool_calls: Sequence[ToolCall] = field(default_factory=tuple)
 
 
+# Receives the reply's text piece by piece as the model writes it.
+TextSink = Callable[[str], None]
+
+
 class LLMSession(ABC):
     """One conversation with the model. Holds the transcript in vendor format."""
 
@@ -106,8 +110,12 @@ class LLMSession(ABC):
     def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None: ...
 
     @abstractmethod
-    async def complete(self) -> ModelTurn:
-        """Send the transcript, append the model's reply to it, and return the reply."""
+    async def complete(self, on_text: TextSink | None = None) -> ModelTurn:
+        """Send the transcript, append the model's reply to it, and return the reply.
+
+        `on_text` receives the answer's text as it is written, from adapters that
+        stream; the others never call it. Text written ahead of a tool call is
+        not part of the answer: an adapter that can't tell leaves it out."""
 
     def prepare(self) -> bool:
         """Start getting ready for the next turn, without waiting. True if the

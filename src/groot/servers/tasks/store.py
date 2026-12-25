@@ -98,6 +98,12 @@ class TaskStore:
             )
         return task
 
+    def remove(self, task_id: str) -> bool:
+        """Drops a task and its notes, as if it had never been opened."""
+        with self._conn:
+            cursor = self._conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+        return cursor.rowcount == 1
+
     def set_status(self, task_id: str, status: Status, now: datetime) -> bool:
         return self._update(task_id, "status", status.value, now)
 

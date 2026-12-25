@@ -440,3 +440,45 @@ async def test_restart_marks_stale_worker_interrupted(book: Notebook, space: str
     # Assert
     assert workers.list(None, None, 10, 0)["runs"][0]["state"] == "interrupted"
     assert not workers.tasks
+
+
+async def test_backlog_is_readable_and_deduplicated(
+    settings: Settings, book: Notebook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    from groot.core.backlog import publish
+    from groot.domain import backlog
+    from groot.storage.trace import open_trace_db
+
+    target = settings.data_dir / "reports" / "performance.md"
+    monkeypatch.setattr(backlog, "BACKLOG", target)
+    settings.trace_enabled = True
+    with connect(settings.db_path) as db:
+        db.execute(
+            """INSERT INTO request_log
+            (id,created_at,client,event_type,provider,model,outcome,tools_called,
+             input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,latency_ms)
+            VALUES ('secret',?,'cli','question','test','test','error','[]',0,0,0,0,20000)""",
+            (datetime.now(IST).isoformat(),),
+        )
+        db.executemany(
+            "INSERT INTO request_timing(request_id,stage,ms,count) VALUES ('secret',?,?,?)",
+            [("paused", 18000, 1), ("model", 1000, 5), ("tool:secret", 500, 3)],
+        )
+    with open_trace_db(settings.trace_db_path) as trace:
+        trace.execute("""INSERT INTO steps(request_id,at,kind,name,status,detail)
+            VALUES ('secret',unixepoch(),'tool','secret','error','secret')""")
+    publish(settings, target)
+
+    # Act
+    publish(settings, target)
+    async with hub_for(book) as hub:
+        result = await hub.read_json("workspace__performance_backlog", {})
+
+    # Assert
+    text = result["snapshot"]
+    assert text.count("Model rounds") == 1
+    assert "repeated" in text and "failed" in text
+    assert "Question time" not in text
+    assert "secret" not in text
+    assert target.stat().st_mode & 0o077 == 0

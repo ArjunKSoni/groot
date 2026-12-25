@@ -20,6 +20,7 @@ from groot.llm.base import (
     ModelTurn,
     StopReason,
     StructuredResult,
+    TextSink,
     ToolCall,
     ToolOutcome,
     ToolSpec,
@@ -128,6 +129,10 @@ def tool_turn(*calls: tuple[str, dict[str, object]]) -> ModelTurn:
     )
 
 
+# Characters per piece when a scripted turn streams its text.
+STREAM_PIECE = 7
+
+
 class ScriptedSession(LLMSession):
     def __init__(self, provider: "ScriptedProvider") -> None:
         self._provider = provider
@@ -139,8 +144,13 @@ class ScriptedSession(LLMSession):
     def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None:
         self._provider.outcomes.extend(outcomes)
 
-    async def complete(self) -> ModelTurn:
-        return self._provider.turns.pop(0)
+    async def complete(self, on_text: TextSink | None = None) -> ModelTurn:
+        turn = self._provider.turns.pop(0)
+        if self._provider.streams and on_text is not None:
+            # As a streaming model would: a few characters at a time.
+            for start in range(0, len(turn.text), STREAM_PIECE):
+                on_text(turn.text[start : start + STREAM_PIECE])
+        return turn
 
     def prepare(self) -> bool:
         self._provider.prepared.append(self)
@@ -161,6 +171,8 @@ class ScriptedProvider(BaseLLMProvider):
         super().__init__(settings)
         self.turns = turns
         self.structured = structured or []
+        # Whether turns stream their text to the loop, as the ChatGPT adapter does.
+        self.streams = False
         self.prompts: list[str] = []
         self.systems: list[str] = []
         self.tools: list[ToolSpec] = []

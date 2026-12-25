@@ -1,10 +1,11 @@
 """The tasks server: what the user asked Groot to do, and how far it got.
 
 Groot's own bookkeeping opens a task for each request, queues one said while
-another runs, records the user's corrections and closes it with its outcome
-(the internal tools `track_task`, `update_task` and `add_correction`). The
-model sees the list and keeps it useful: a better title, progress notes on a
-long task so it can be resumed, and context notes later tasks can reuse.
+another runs, records the user's corrections, closes it with its outcome and
+drops it when the words were not meant for Groot (the internal tools
+`track_task`, `update_task`, `add_correction` and `drop_task`). The model sees
+the list and keeps it useful: a better title, progress notes on a long task so
+it can be resumed, and context notes later tasks can reuse.
 
 All of it is Groot's own local data, so changes run without a confirmation
 step. Notes may repeat what was on the screen, so the registry marks the
@@ -109,6 +110,13 @@ def build_server(store: TaskStore, *, tz: ZoneInfo, retention: timedelta) -> MCP
         if not store.set_status(task_id, status, datetime.now(tz)):
             raise ToolError(f"no task {task_id!r}")
         return {"task_id": task_id, "status": status.value}
+
+    @server.tool()
+    def drop_task(task_id: TaskId) -> dict[str, Any]:
+        """Internal: the words were not meant for Groot, so there is no task."""
+        if not store.remove(task_id):
+            raise ToolError(f"no task {task_id!r}")
+        return {"dropped": task_id}
 
     @server.tool()
     def add_correction(task_id: TaskId, text: str) -> dict[str, Any]:

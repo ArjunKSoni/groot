@@ -1,3 +1,4 @@
+import json
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
@@ -21,7 +22,7 @@ from groot.core.tasks import TaskBoard
 from groot.core.todos import TodoList
 from groot.domain.permissions import PermissionLevel
 from groot.errors import LLMError
-from groot.llm.base import LLMSession, ModelTurn
+from groot.llm.base import LLMSession, ModelTurn, TextSink
 from groot.servers.desk.server import build_server as build_desk_server
 from groot.servers.memory.server import build_server as build_memory_server
 from groot.servers.todos.server import build_server as build_todos_server
@@ -43,7 +44,7 @@ from tests.conftest import (
 
 
 class FailingSession(ScriptedSession):
-    async def complete(self) -> ModelTurn:
+    async def complete(self, on_text: TextSink | None = None) -> ModelTurn:
         raise LLMError("Could not reach the Anthropic API.")
 
 
@@ -384,3 +385,30 @@ def test_a_fill_comes_back_and_the_log_keeps_only_a_screen_flag(settings: Settin
     assert row["screen"] == 1
     stored = [str(v) for v in tuple(row)]
     assert not any("Thursday" in v or "Thu 10-12" in v for v in stored)
+
+
+def test_a_streamed_event_sends_each_sentence_then_the_result(settings: Settings) -> None:
+    # Arrange
+    provider = ScriptedProvider(settings, [text_turn("Pong. All well!")])
+    provider.streams = True
+
+    # Act
+    with build_client(settings, provider) as test_client:
+        response = test_client.post(
+            "/events/stream", json={"text": "ping?"}, headers=auth(settings)
+        )
+
+    # Assert
+    lines = [json.loads(line) for line in response.text.splitlines()]
+    assert response.headers["content-type"].startswith("application/x-ndjson")
+    assert lines[:2] == [{"say": "Pong."}, {"say": "All well!"}]
+    assert lines[2]["result"]["answer"] == "Pong. All well!"
+    assert lines[2]["result"]["streamed"] is True
+
+
+def test_a_streamed_event_needs_the_token(client: TestClient) -> None:
+    # Act
+    response = client.post("/events/stream", json={"text": "hi"})
+
+    # Assert
+    assert response.status_code == 401

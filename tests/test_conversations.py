@@ -21,7 +21,7 @@ from groot.core.events import EventResult, UserMessage
 from groot.core.handler import EventHandler
 from groot.domain.permissions import PermissionLevel
 from groot.domain.screen import ScreenCapture
-from groot.llm.base import ModelTurn
+from groot.llm.base import ModelTurn, TextSink
 from groot.servers.computer.server import build_server as build_computer_server
 from groot.servers.memory.server import build_server as build_memory_server
 from groot.storage.actions import ActionStore
@@ -327,10 +327,10 @@ async def test_a_late_reply_cannot_restore_a_disarmed_conversation(
     finish = asyncio.Event()
     complete = ScriptedSession.complete
 
-    async def delayed(session: ScriptedSession) -> ModelTurn:
+    async def delayed(session: ScriptedSession, on_text: TextSink | None = None) -> ModelTurn:
         started.set()
         await finish.wait()
-        return await complete(session)
+        return await complete(session, on_text)
 
     monkeypatch.setattr(ScriptedSession, "complete", delayed)
     async with ToolHub(servers()) as hub:

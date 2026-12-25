@@ -20,11 +20,17 @@ from dataclasses import dataclass
 
 import openai
 from openai.resources.responses.responses import AsyncResponsesConnection
-from openai.types.responses import Response, ResponseInputItemParam
+from openai.types.responses import (
+    Response,
+    ResponseInputItemParam,
+    ResponsesServerEvent,
+    ResponseStreamEvent,
+)
 from openai.types.responses.responses_client_event_param import ResponseCreate
 from websockets.exceptions import WebSocketException
 
 from groot.errors import GrootError, LLMError
+from groot.llm.base import TextSink
 
 type Connect = Callable[[], Awaitable[AsyncResponsesConnection]]
 
@@ -79,10 +85,12 @@ class KeptConnection:
         transcript: Sequence[ResponseInputItemParam],
         *,
         generate: bool = True,
+        on_text: TextSink | None = None,
     ) -> Response:
         """The model's reply to `transcript`, sending what the service doesn't
         have yet. The caller adds the reply's output to the transcript. With
-        `generate` off, the service only takes it in, ready for what follows."""
+        `generate` off, the service only takes it in, ready for what follows.
+        `on_text` gets the answer's text as it arrives."""
         live, finished = self._live(), False
         self._cancel_idle()
         try:
@@ -96,7 +104,7 @@ class KeptConnection:
             if not generate:
                 event["generate"] = False
             await live.socket.send(event)
-            response = await _reply(live.socket)
+            response = await _reply(live.socket, on_text)
             finished = True
         except (OSError, WebSocketException, openai.OpenAIError, GrootError) as exc:
             raise ConnectionLost(f"The connection to ChatGPT was lost: {exc}") from exc
@@ -139,12 +147,35 @@ class KeptConnection:
             self._idle = None
 
 
-async def _reply(socket: AsyncResponsesConnection) -> Response:
-    patience = FIRST_EVENT_SECONDS
+class AnswerText:
+    """Passes on the text of the model's answer as it is written.
+
+    What it writes ahead of a tool call ("I'll open Safari.") comes first and
+    looks the same, so only a message the service marks as the final answer is
+    passed on. Without a mark nothing is: the caller has the whole reply at the end.
+    """
+
+    def __init__(self, on_text: TextSink | None) -> None:
+        self._on_text = on_text
+        self._answers: set[str] = set()
+
+    def feed(self, event: ResponseStreamEvent | ResponsesServerEvent) -> None:
+        if self._on_text is None:
+            return
+        if event.type == "response.output_item.added":
+            if event.item.type == "message" and event.item.phase == "final_answer":
+                self._answers.add(event.item.id)
+        elif event.type == "response.output_text.delta" and event.item_id in self._answers:
+            self._on_text(event.delta)
+
+
+async def _reply(socket: AsyncResponsesConnection, on_text: TextSink | None) -> Response:
+    patience, answer = FIRST_EVENT_SECONDS, AnswerText(on_text)
     while True:
         async with asyncio.timeout(patience):
             event = await socket.recv()
         patience = NEXT_EVENT_SECONDS
+        answer.feed(event)
         if event.type in ("response.completed", "response.incomplete"):
             return event.response
         if event.type == "response.failed":

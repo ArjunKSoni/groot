@@ -16,6 +16,7 @@ import pytest
 from websockets.asyncio.server import ServerConnection, serve
 from websockets.http11 import Request, Response
 
+from groot.agent.speech import SpokenReply
 from groot.config import Settings
 from groot.llm import chatgpt, chatgpt_connection
 from groot.llm.base import (
@@ -44,6 +45,27 @@ CLICK = {
 OVER_HTTP = "Over HTTP."
 # What the service can do instead of answering.
 CLOSES, REFUSES, SAYS_NOTHING = "closes", "refuses", "says nothing"
+CLOSES_HALF_WAY = "closes half way"
+
+
+def message_added(phase: str | None) -> str:
+    item = {**openai_message(""), "phase": phase, "content": []}
+    event = {"type": "response.output_item.added", "item": item, "output_index": 0}
+    return json.dumps(event | {"sequence_number": 0})
+
+
+def text_delta(text: str) -> str:
+    return json.dumps(
+        {
+            "type": "response.output_text.delta",
+            "delta": text,
+            "item_id": "msg_1",
+            "output_index": 0,
+            "content_index": 0,
+            "sequence_number": 0,
+            "logprobs": [],
+        }
+    )
 
 
 class Plan:
@@ -61,6 +83,8 @@ class Plan:
         self.accepts = True
         # The body of every request that came over HTTP instead.
         self.requests: list[dict[str, Any]] = []
+        # What it has written when it closes half way.
+        self.half = "Half a "
         # How long it takes to renew the hourly access token.
         self.renewal_seconds = 0.0
 
@@ -78,10 +102,18 @@ class Plan:
             answer = [] if event.get("generate") is False else self.script.pop(0)
             if answer == CLOSES:
                 break
+            if answer == CLOSES_HALF_WAY:
+                await socket.send(message_added("final_answer"))
+                await socket.send(text_delta(self.half))
+                break
             if answer == REFUSES:
                 error = {"type": "invalid_request_error", "message": "no", "code": None}
                 await socket.send(json.dumps({"type": "error", "status": 400, "error": error}))
             elif isinstance(answer, list):
+                for item in answer:
+                    if item["type"] == "message":
+                        await socket.send(message_added(item.get("phase")))
+                        await socket.send(text_delta(item["content"][0]["text"]))
                 response = openai_response(answer, rid=f"r{len(self.events)}")
                 await socket.send(json.dumps({"type": "response.completed", "response": response}))
         self.closed.set()
@@ -174,6 +206,67 @@ async def test_a_later_round_sends_only_what_is_new(tmp_path: Path) -> None:
     assert (one["store"], one["instructions"]) == (False, "be brief")
     assert (len(plan.handshakes), plan.requests) == (1, [])
     assert plan.handshakes[0]["authorization"] == "Bearer plan-token"
+
+
+async def test_the_reply_is_passed_on_as_it_is_written(tmp_path: Path) -> None:
+    # Arrange
+    plan = Plan([openai_message("Clicked.") | {"phase": "final_answer"}])
+    heard: list[str] = []
+
+    async with signed_in(plan, tmp_path) as provider:
+        # Act
+        turn = await conversation(provider).complete(heard.append)
+
+    # Assert
+    assert (turn.text, heard, plan.requests) == ("Clicked.", ["Clicked."], [])
+
+
+@pytest.mark.parametrize("phase", ["commentary", None])
+async def test_what_comes_ahead_of_a_step_is_not_passed_on(
+    tmp_path: Path, phase: str | None
+) -> None:
+    # Arrange
+    plan = Plan([openai_message("I'll click it. ") | {"phase": phase}, CLICK])
+    heard: list[str] = []
+
+    async with signed_in(plan, tmp_path) as provider:
+        # Act
+        turn = await conversation(provider).complete(heard.append)
+
+    # Assert
+    assert len(turn.tool_calls) == 1
+    assert heard == []
+
+
+async def test_a_reply_cut_off_half_way_is_not_passed_on_twice(tmp_path: Path) -> None:
+    # Arrange
+    plan = Plan(CLOSES_HALF_WAY)
+    heard: list[str] = []
+
+    async with signed_in(plan, tmp_path) as provider:
+        # Act
+        turn = await conversation(provider).complete(heard.append)
+
+    # Assert
+    assert (turn.text, heard, len(plan.requests)) == (OVER_HTTP, ["Half a "], 1)
+
+
+async def test_a_sentence_said_before_the_cut_is_not_said_again(tmp_path: Path) -> None:
+    # Arrange
+    plan = Plan(CLOSES_HALF_WAY)
+    plan.half = f"{OVER_HTTP} And th"
+    said: list[str] = []
+    reply = SpokenReply(said.append, may_stay_quiet=False)
+
+    async with signed_in(plan, tmp_path) as provider:
+        # Act
+        turn = await conversation(provider).complete(reply.feed)
+        whole = reply.finish(turn.text)
+
+    # Assert
+    assert (turn.text, len(plan.requests)) == (OVER_HTTP, 1)
+    assert whole
+    assert said == [OVER_HTTP]
 
 
 async def test_getting_ready_sends_the_instructions_before_the_question(tmp_path: Path) -> None:

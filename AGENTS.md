@@ -126,7 +126,8 @@ patches. Never execute agent output or let the model select a shell command.
   exchange as two short lines for `journal_days` (0: not at all), so a new
   conversation knows what came before (`core/recap.py`). An answer from a tainted
   run is marked so, and bringing it back taints the new conversation. Words the
-  model judged not meant for Groot are never put in it.
+  model judged not meant for Groot are never put in it, and are removed from the
+  trace and the task list as soon as it says so.
 - The conversation trace (`storage/trace.py`, `trace.db`, off with
   `GROOT_TRACE_ENABLED=false`) keeps them with step details, for the Logs window. Everything is redacted
   (`domain/redact.py`) before it is stored; fills are kept as a length and

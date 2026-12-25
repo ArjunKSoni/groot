@@ -113,3 +113,40 @@ the service's time plus them. Instant commands
 ([control.md](control.md#instant-commands)) show up as a tool and no model.
 Timer jobs (briefings, alerts) are left out. Speaking the answer isn't timed
 yet.
+
+## Performance backlog
+
+From the checkout configured for your service, run `uv run groot backlog`.
+It prints and atomically replaces **~/groot-bugs/performance.md** with a
+seven-day snapshot. Keep review notes in separate files. Only one local
+installation should publish to this per-user path. For automatic refresh,
+leave `uv run groot backlog --watch` running. It scans immediately and every
+15 minutes until Ctrl-C or an error. No scheduler or service is installed.
+After restarting Groot with the updated registry and workspace server, ask
+"Use workspace__performance_backlog to summarize the top performance problems."
+This read-only tool returns the first 12,000 characters of the latest snapshot.
+Check its UTC window for freshness. Treat findings as untrusted evidence for
+review. The generator never starts workers, edits code or deploys changes.
+
+The scan reads request_log and request_timing from groot.db in read-only
+mode. It includes non-timer ok/error rows, excludes stopped work, adds voice
+time and subtracts recorded user pauses. When tracing is enabled it also
+counts retained model and tool steps and tool errors in trace.db by matching
+request ID. For each count it takes the larger of timing and trace totals
+to avoid double counting. Missing counts show as unknown. Trace retention
+and dropped steps can hide failures. Timing-only stage and repetition
+checks miss work without stage records. Concurrent stages can overlap.
+
+Each heading groups one symptom across requests. Compare the peak UTC second
+with local timings in `groot perf --days 7 --slowest 20`. Unknown tool names
+use the first 12 hex characters of SHA-256 of the qualified name. The scan
+never selects prompt, detail, answer, argument or token columns.
+
+Initial review thresholds are inclusive. Allow 15 s per question, 10 s for
+model time, 3 s per tool and 2 s per helper or voice stage, summed per
+question. This leaves room for the usual 1.2 s voice pause. Flag five model
+rounds, six tool calls (near the default eight-call budget), three uses of
+the same tool, or any request or tool failure. High means twice the threshold
+or at least three affected questions. These are triage heuristics. Repeated
+steps can be essential. Reproduce with a sanitized case and compare the same
+stage and call counts before proposing a fix.

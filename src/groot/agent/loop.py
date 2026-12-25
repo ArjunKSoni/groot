@@ -19,6 +19,7 @@ from groot.agent.prompt import (
     build_system_prompt,
     build_user_turn,
 )
+from groot.agent.speech import QUIET, Say, SpokenReply
 from groot.agent.steering import Steering
 from groot.config import Effort
 from groot.domain.permissions import Decision, PermissionLevel, RunState, decide
@@ -75,6 +76,9 @@ class AgentRun:
     to_learn: bool = False
     # Whether a voice client reads the answer aloud (see `_keep_quiet`).
     speak: bool = True
+    # Whether the answer already went to the voice client sentence by sentence
+    # as the model wrote it (`say`), so it must not be said again.
+    streamed: bool = False
     # Time spent waiting for the model and in each tool, for `groot perf`.
     timings: Timings = field(default_factory=Timings)
 
@@ -133,7 +137,6 @@ _FRONT_APP = re.compile(r"Front app: (.+)\.$")
 COMPUTER = "computer"
 REMEMBER = "memory__remember"
 
-_QUIET = re.compile(re.escape(QUIET_MARK) + r"\s*", re.IGNORECASE)
 # Words that ask Groot to say something back: such a reply is always spoken.
 _ASKS_TO_HEAR = re.compile(
     r"\b(tell|say|speak|read|aloud|out loud|let me know|announce|confirm)\b", re.IGNORECASE
@@ -192,6 +195,7 @@ class AgentLoop:
         steering: Steering | None = None,
         task_id: str | None = None,
         look_first: bool = False,
+        say: Say | None = None,
         overhearing: bool = False,
     ) -> AgentRun:
         """Answer one question, the first in `conversation` or a follow-up.
@@ -204,8 +208,10 @@ class AgentLoop:
         corrections); `task_id` names the task for the model's progress notes.
         `look_first` takes a screenshot of the Mac before the model's first
         turn, for a task on the screen: it saves the model a round spent
-        asking for one. `overhearing` says the words were heard without Groot's
-        name: when they weren't meant for it, the run ends as OVERHEARD.
+        asking for one. `say`, for a voice client, gets the reply a sentence at
+        a time while the model writes it, so speaking starts with the first.
+        `overhearing` says the words were heard without Groot's name: when they
+        weren't meant for it, the run ends as OVERHEARD.
         """
         image = None
         if screen is not None and screen.image_base64:
@@ -263,8 +269,18 @@ class AgentLoop:
                 session.add_user_text(build_correction_turn(corrections, now))
                 wanted = "\n".join([wanted, *corrections])
             started = time.monotonic()
+            spoken = (
+                SpokenReply(
+                    say,
+                    may_stay_quiet=_may_stay_quiet(run, wanted),
+                    held=lambda: steer.followed,
+                    overhearing=overhearing and rounds == 1,
+                )
+                if say is not None
+                else None
+            )
             with run.timings.measure(MODEL):
-                turn = await steer.race(session.complete())
+                turn = await steer.race(session.complete(spoken.feed if spoken else None))
             elapsed = (time.monotonic() - started) * 1000
             if turn == "stopped":
                 self._trace_model(request_id, rounds, elapsed, status="stopped")
@@ -321,6 +337,7 @@ class AgentLoop:
             if overhearing and rounds == 1 and NOT_FOR_ME in turn.text.lower():
                 run.outcome, run.speak = Outcome.OVERHEARD, False
                 return run
+            run.streamed = spoken is not None and spoken.finish(turn.text)
             if turn.stop is StopReason.REFUSAL:
                 return self._finish(run, Outcome.REFUSED, turn.text, wanted)
             if turn.stop is StopReason.MAX_TOKENS:
@@ -669,11 +686,23 @@ class AgentLoop:
 
     @staticmethod
     def _finish(run: AgentRun, outcome: Outcome, text: str, question: str) -> AgentRun:
-        marked = _QUIET.match(text.lstrip()) is not None
+        marked = QUIET.match(text.lstrip()) is not None
         run.outcome = outcome
-        run.answer = _QUIET.sub("", text).strip() or _FALLBACK_ANSWERS.get(outcome, "")
+        run.answer = QUIET.sub("", text).strip() or _FALLBACK_ANSWERS.get(outcome, "")
         run.speak = not (marked and _keep_quiet(run, question))
         return run
+
+
+def _may_stay_quiet(run: AgentRun, question: str) -> bool:
+    """Whether a reply the model marks quiet might stay unspoken: what
+    `_keep_quiet` can tell before the reply is written."""
+    return (
+        run.controlled
+        and not run.must_speak
+        and not run.proposals
+        and not run.fills
+        and _ASKS_TO_HEAR.search(question) is None
+    )
 
 
 def _ends_here(run: AgentRun, steer: Steering, wanted: str) -> bool:

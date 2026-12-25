@@ -52,7 +52,12 @@ async def test_the_model_sees_tasks_but_cannot_open_or_close_them() -> None:
 
     # Assert
     assert {"tasks__list_tasks", "tasks__note_progress", "tasks__save_context"} <= offered
-    assert not offered & {"tasks__track_task", "tasks__update_task", "tasks__add_correction"}
+    assert not offered & {
+        "tasks__track_task",
+        "tasks__update_task",
+        "tasks__add_correction",
+        "tasks__drop_task",
+    }
 
 
 async def test_progress_notes_and_context_are_kept_for_later() -> None:

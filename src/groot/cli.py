@@ -644,6 +644,23 @@ def cmd_stats(settings: Settings, args: argparse.Namespace) -> None:
         )
 
 
+def cmd_backlog(settings: Settings, args: argparse.Namespace) -> None:
+    import time
+
+    from groot.core.backlog import publish
+    from groot.domain.backlog import BACKLOG
+
+    while True:
+        print(publish(settings), flush=True)
+        print(f"Saved {BACKLOG}", flush=True)
+        if not args.watch:
+            return
+        try:
+            time.sleep(900)
+        except KeyboardInterrupt:
+            return
+
+
 def cmd_perf(settings: Settings, args: argparse.Namespace) -> None:
     from groot.core.performance import report
     from groot.storage.database import connect
@@ -888,6 +905,8 @@ def _parser() -> argparse.ArgumentParser:
 
     stats = sub.add_parser("stats", help="weekly usage: questions, voice, tokens, speed")
     stats.add_argument("--weeks", type=int, default=4, help="how many weeks to show")
+    backlog = sub.add_parser("backlog", help="refresh the external performance backlog")
+    backlog.add_argument("--watch", action="store_true", help="refresh every 15 minutes")
     perf = sub.add_parser("perf", help="where Groot's time goes, stage by stage, and what helps")
     perf.add_argument("--days", type=int, default=7, help="how far back")
     perf.add_argument("--slowest", type=int, default=5, help="how many slow questions to list")
@@ -929,6 +948,7 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "mcp": cmd_mcp,
     "stats": cmd_stats,
     "perf": cmd_perf,
+    "backlog": cmd_backlog,
     "label-mail": cmd_label_mail,
     "eval-mail": cmd_eval_mail,
     "bakeoff": cmd_bakeoff,

@@ -28,6 +28,7 @@ from groot.llm.base import (
     ModelTurn,
     StopReason,
     StructuredResult,
+    TextSink,
     ToolCall,
     ToolOutcome,
     ToolSpec,
@@ -181,7 +182,7 @@ class OpenAISession(LLMSession):
                 {"type": "function_call_output", "call_id": outcome.call_id, "output": output}
             )
 
-    async def complete(self) -> ModelTurn:
+    async def complete(self, on_text: TextSink | None = None) -> ModelTurn:
         response = await self._provider.create(
             instructions=self._system,
             input=self._pending,
