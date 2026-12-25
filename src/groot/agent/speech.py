@@ -4,7 +4,9 @@ The voice client starts speaking the first sentence instead of waiting for the
 whole reply. The quiet mark is never sent. A reply the model marks quiet after
 a step on the Mac may stay unspoken, so it is held back and the client decides
 with the whole reply in hand, as before; anywhere else the mark can't keep a
-reply quiet, so it streams like any other.
+reply quiet, so it streams like any other. A reply with another request queued
+behind it is held back too: the client stops listening for corrections once it
+speaks, and the next task still needs them.
 """
 
 import re
@@ -26,13 +28,19 @@ _BOUNDARY = re.compile(r"(?<=[.!?])\s+|\n+")
 class SpokenReply:
     """Collects one model turn's text as it streams and sends each sentence
     once it is complete. `may_stay_quiet` says whether a quiet mark could keep
-    this reply unspoken (see `_keep_quiet` in the loop)."""
+    this reply unspoken (see `_keep_quiet` in the loop), and `held()`, asked
+    before the first sentence goes, whether it must wait for the whole result."""
 
-    def __init__(self, say: Say, *, may_stay_quiet: bool) -> None:
+    def __init__(
+        self, say: Say, *, may_stay_quiet: bool, held: Callable[[], bool] = lambda: False
+    ) -> None:
         self._say = say
         self._may_stay_quiet = may_stay_quiet
+        self._held = held
+        self._started = False
         self._text = ""
         self._sent = 0
+        # Whether it is held back; None until enough has come to tell.
         self._quiet: bool | None = None
 
     def feed(self, delta: str) -> None:
@@ -46,15 +54,16 @@ class SpokenReply:
     def finish(self, text: str) -> bool:
         """The turn's whole text: sends what is left. True when the reply went
         out in full, so the client must not say it again."""
-        if not self._text.strip() or self._text.strip() != text.strip():
-            # Not streamed (an adapter that doesn't), or not this reply.
+        if not self._text.strip() or not text.strip().endswith(self._text.strip()):
+            # Not streamed (an adapter that doesn't), or not this reply. What
+            # comes before the answer in `text` was never meant to be said.
             return False
         if self._quiet is None:
             self._settle_mark(final=True)
         if self._quiet:
             return False
         self._send(final=True)
-        return True
+        return self._started
 
     def _settle_mark(self, *, final: bool) -> None:
         """Decides, once enough has come, whether the reply is held back, and
@@ -83,7 +92,11 @@ class SpokenReply:
             if not boundaries:
                 return
             end = boundaries[-1].end()
+        if not self._started and self._held():
+            self._quiet = True
+            return
         for sentence in _BOUNDARY.split(pending[:end]):
             if sentence.strip():
+                self._started = True
                 self._say(sentence.strip())
         self._sent += end

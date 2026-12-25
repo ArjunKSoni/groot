@@ -291,7 +291,11 @@ class AgentLoop:
                 wanted = "\n".join([wanted, *corrections])
             started = time.monotonic()
             spoken = (
-                SpokenReply(say, may_stay_quiet=_may_stay_quiet(run, wanted))
+                SpokenReply(
+                    say,
+                    may_stay_quiet=_may_stay_quiet(run, wanted),
+                    held=lambda: steer.followed,
+                )
                 if say is not None
                 else None
             )

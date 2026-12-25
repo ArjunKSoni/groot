@@ -9,6 +9,7 @@ from typing import Annotated, Any
 from mcp.server.mcpserver import MCPServer
 from pydantic import Field
 
+from groot.domain import backlog
 from groot.domain.workspace import WorkspaceRef
 from groot.servers.workspace.agents import Agent, Runs
 from groot.servers.workspace.store import Kind, Label, Notebook, View
@@ -32,12 +33,10 @@ def build_server(book: Notebook, root: Path | None = None) -> MCPServer:
     @server.tool()
     def performance_backlog() -> dict[str, str]:
         """Read Groot's latest performance improvement candidates for human review."""
-        from groot.core.backlog import BACKLOG
-
-        if BACKLOG.parent.is_symlink() or BACKLOG.is_symlink() or not BACKLOG.is_file():
+        snapshot = backlog.read_snapshot(backlog.BACKLOG)
+        if snapshot is None:
             return {"status": "No snapshot. Run groot backlog first."}
-        with BACKLOG.open(encoding="utf-8") as snapshot:
-            return {"snapshot": snapshot.read(12000)}
+        return {"snapshot": snapshot}
 
     @server.tool()
     async def find(

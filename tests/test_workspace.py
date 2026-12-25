@@ -446,7 +446,8 @@ async def test_backlog_is_readable_and_deduplicated(
     settings: Settings, book: Notebook, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Arrange
-    from groot.core import backlog
+    from groot.core.backlog import publish
+    from groot.domain import backlog
     from groot.storage.trace import open_trace_db
 
     target = settings.data_dir / "reports" / "performance.md"
@@ -467,10 +468,10 @@ async def test_backlog_is_readable_and_deduplicated(
     with open_trace_db(settings.trace_db_path) as trace:
         trace.execute("""INSERT INTO steps(request_id,at,kind,name,status,detail)
             VALUES ('secret',unixepoch(),'tool','secret','error','secret')""")
-    backlog.publish(settings, target)
+    publish(settings, target)
 
     # Act
-    backlog.publish(settings, target)
+    publish(settings, target)
     async with hub_for(book) as hub:
         result = await hub.read_json("workspace__performance_backlog", {})
 

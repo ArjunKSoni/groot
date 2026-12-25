@@ -53,9 +53,9 @@ class SlowSession(LLMSession):
     async def complete(self, on_text: TextSink | None = None) -> ModelTurn:
         self._provider.started += 1
         step = self._provider.steps.pop(0)
-        if isinstance(step, ModelTurn):
-            return step
-        turn: ModelTurn = await step()
+        turn: ModelTurn = step if isinstance(step, ModelTurn) else await step()
+        if on_text is not None and not turn.tool_calls:
+            on_text(turn.text)
         return turn
 
 
@@ -340,6 +340,28 @@ async def test_something_for_afterwards_runs_once_the_task_is_done(settings: Set
     assert "open my calendar" in r.provider.user_texts[-1]
     titles = {t.title: t.status.value for t in r.store.recent(finished=5)}
     assert titles == {"open notes": "done", "open my calendar": "done"}
+
+
+async def test_replies_wait_for_each_other_when_something_is_queued(settings: Settings) -> None:
+    """Speaking the first would close the microphone the second is steered with."""
+    # Arrange
+    gate = asyncio.Event()
+    said: list[str] = []
+    steps: list[Step] = [after(gate, text_turn("Opened Notes.")), text_turn("Calendar open.")]
+    async with rig(settings, steps) as r:
+        event = UserMessage(text="open notes", client="voice", can_control=True)
+        task = asyncio.ensure_future(r.handler.handle(event, say=said.append))
+        await thinking(r)
+
+        # Act
+        await r.say("then open my calendar", steer=True)
+        gate.set()
+        result = await task
+
+    # Assert
+    assert said == []
+    assert not result.streamed
+    assert result.answer == "Opened Notes.\nCalendar open."
 
 
 async def test_a_second_task_on_the_mac_waits_its_turn(settings: Settings) -> None:

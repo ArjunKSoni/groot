@@ -654,7 +654,8 @@ def cmd_stats(settings: Settings, args: argparse.Namespace) -> None:
 def cmd_backlog(settings: Settings, args: argparse.Namespace) -> None:
     import time
 
-    from groot.core.backlog import BACKLOG, publish
+    from groot.core.backlog import publish
+    from groot.domain.backlog import BACKLOG
 
     while True:
         print(publish(settings), flush=True)

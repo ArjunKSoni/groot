@@ -113,8 +113,9 @@ class LLMSession(ABC):
     async def complete(self, on_text: TextSink | None = None) -> ModelTurn:
         """Send the transcript, append the model's reply to it, and return the reply.
 
-        `on_text` receives the reply's text as it is written, from adapters that
-        stream; the others never call it."""
+        `on_text` receives the answer's text as it is written, from adapters that
+        stream; the others never call it. Text written ahead of a tool call is
+        not part of the answer: an adapter that can't tell leaves it out."""
 
     def prepare(self) -> bool:
         """Start getting ready for the next turn, without waiting. True if the

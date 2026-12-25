@@ -242,7 +242,9 @@ is no pause between sentences.
 
 Only an answer that will be heard streams. One the model starts with the quiet
 mark (a task on the Mac that plainly worked) is held back, and voice decides
-with the whole result, as before. The microphone that listens for corrections
+with the whole result, as before. So is one with another request queued behind
+it ("then open my calendar"), and what the model writes ahead of a step ("I'll
+open Safari") is never said. The microphone that listens for corrections
 closes once the answer begins, and Groot's own words are never taken as a stop
 while it speaks.
 

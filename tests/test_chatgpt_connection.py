@@ -47,12 +47,18 @@ CLOSES, REFUSES, SAYS_NOTHING = "closes", "refuses", "says nothing"
 CLOSES_HALF_WAY = "closes half way"
 
 
+def message_added(phase: str | None) -> str:
+    item = {**openai_message(""), "phase": phase, "content": []}
+    event = {"type": "response.output_item.added", "item": item, "output_index": 0}
+    return json.dumps(event | {"sequence_number": 0})
+
+
 def text_delta(text: str) -> str:
     return json.dumps(
         {
             "type": "response.output_text.delta",
             "delta": text,
-            "item_id": "m",
+            "item_id": "msg_1",
             "output_index": 0,
             "content_index": 0,
             "sequence_number": 0,
@@ -94,6 +100,7 @@ class Plan:
             if answer == CLOSES:
                 break
             if answer == CLOSES_HALF_WAY:
+                await socket.send(message_added("final_answer"))
                 await socket.send(text_delta("Half a "))
                 break
             if answer == REFUSES:
@@ -102,6 +109,7 @@ class Plan:
             elif isinstance(answer, list):
                 for item in answer:
                     if item["type"] == "message":
+                        await socket.send(message_added(item.get("phase")))
                         await socket.send(text_delta(item["content"][0]["text"]))
                 response = openai_response(answer, rid=f"r{len(self.events)}")
                 await socket.send(json.dumps({"type": "response.completed", "response": response}))
@@ -199,7 +207,7 @@ async def test_a_later_round_sends_only_what_is_new(tmp_path: Path) -> None:
 
 async def test_the_reply_is_passed_on_as_it_is_written(tmp_path: Path) -> None:
     # Arrange
-    plan = Plan([openai_message("Clicked.")])
+    plan = Plan([openai_message("Clicked.") | {"phase": "final_answer"}])
     heard: list[str] = []
 
     async with signed_in(plan, tmp_path) as provider:
@@ -208,6 +216,23 @@ async def test_the_reply_is_passed_on_as_it_is_written(tmp_path: Path) -> None:
 
     # Assert
     assert (turn.text, heard, plan.requests) == ("Clicked.", ["Clicked."], [])
+
+
+@pytest.mark.parametrize("phase", ["commentary", None])
+async def test_what_comes_ahead_of_a_step_is_not_passed_on(
+    tmp_path: Path, phase: str | None
+) -> None:
+    # Arrange
+    plan = Plan([openai_message("I'll click it. ") | {"phase": phase}, CLICK])
+    heard: list[str] = []
+
+    async with signed_in(plan, tmp_path) as provider:
+        # Act
+        turn = await conversation(provider).complete(heard.append)
+
+    # Assert
+    assert len(turn.tool_calls) == 1
+    assert heard == []
 
 
 async def test_a_reply_cut_off_half_way_is_not_passed_on_twice(tmp_path: Path) -> None:

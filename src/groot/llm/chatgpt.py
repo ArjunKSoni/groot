@@ -52,7 +52,12 @@ from groot.llm.base import (
     ToolSpec,
 )
 from groot.llm.chatgpt_auth import LOGIN_HINT, RESOURCE, ChatGPTTokens
-from groot.llm.chatgpt_connection import OPEN_SECONDS, ConnectionLost, KeptConnection
+from groot.llm.chatgpt_connection import (
+    OPEN_SECONDS,
+    AnswerText,
+    ConnectionLost,
+    KeptConnection,
+)
 from groot.llm.openai import mapped_errors, response_usage, to_model_turn, to_tool_param
 
 log = logging.getLogger(__name__)
@@ -178,7 +183,7 @@ class ChatGPTProvider(BaseLLMProvider):
         on_text: TextSink | None = None,
     ) -> Response:
         """Stream one request and return the finished response; `on_text`
-        gets the reply's text as it arrives.
+        gets the answer's text as it arrives.
 
         A response that stopped early (`response.incomplete`) is returned for
         the caller to map; a failed or broken stream is an LLMError.
@@ -200,9 +205,9 @@ class ChatGPTProvider(BaseLLMProvider):
                 # The plan's backend reuses its cache only within a session.
                 extra_headers={"session_id": key},
             )
+            answer = AnswerText(on_text)
             async for event in stream:
-                if event.type == "response.output_text.delta" and on_text is not None:
-                    on_text(event.delta)
+                answer.feed(event)
                 if event.type in ("response.completed", "response.incomplete"):
                     return event.response
                 if event.type == "response.failed":

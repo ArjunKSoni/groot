@@ -93,3 +93,51 @@ def test_a_mark_that_cannot_keep_it_quiet_is_dropped_and_the_reply_streams(text:
     # Assert
     assert whole
     assert said == ["The sky is blue.", "Air scatters it."]
+
+
+def test_a_reply_with_a_request_queued_behind_it_is_held_back() -> None:
+    # Arrange
+    said: list[str] = []
+    queued = False
+    reply = SpokenReply(said.append, may_stay_quiet=False, held=lambda: queued)
+    reply.feed("Opened")
+    queued = True
+
+    # Act
+    stream(reply, " Notes. It is empty.")
+    whole = reply.finish("Opened Notes. It is empty.")
+
+    # Assert
+    assert not whole
+    assert said == []
+
+
+def test_a_reply_already_being_said_goes_on_when_a_request_is_queued() -> None:
+    # Arrange
+    said: list[str] = []
+    queued = False
+    reply = SpokenReply(said.append, may_stay_quiet=False, held=lambda: queued)
+    reply.feed("Opened Notes. ")
+    queued = True
+
+    # Act
+    reply.feed("It is empty.")
+    whole = reply.finish("Opened Notes. It is empty.")
+
+    # Assert
+    assert whole
+    assert said == ["Opened Notes.", "It is empty."]
+
+
+def test_only_the_answer_is_said_when_something_was_written_before_it() -> None:
+    # Arrange
+    said: list[str] = []
+    reply = SpokenReply(said.append, may_stay_quiet=False)
+    stream(reply, "It is sunny.")
+
+    # Act
+    whole = reply.finish("Let me see.It is sunny.")
+
+    # Assert
+    assert whole
+    assert said == ["It is sunny."]

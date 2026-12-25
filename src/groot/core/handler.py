@@ -300,6 +300,7 @@ class EventHandler:
                 entry = _Queued(request)
                 # Queued now, so a run finishing meanwhile still sees it.
                 active.queued.append(entry)
+                steering.followed = True
                 self._background(self._track_queued(entry))
                 return EventResult(
                     request_id=trace.id, answer=answer, outcome="queued", speak=False
@@ -348,9 +349,8 @@ class EventHandler:
                 active.steering = Steering()
                 active.task_id = task_id
                 await self._set_task(task_id, "active")
-                run = await self._ask(
-                    trace, event, asked, conversation, active, queued=True, say=say
-                )
+                # Not streamed: the replies are said together, once all is done.
+                run = await self._ask(trace, event, asked, conversation, active, queued=True)
                 total = _combined(total, run)
         finally:
             self._active.remove(active)

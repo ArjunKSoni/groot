@@ -10,10 +10,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from groot.config import Settings
+from groot.domain.backlog import BACKLOG
 from groot.domain.timing import MODEL, PAUSED, TOOL, VOICE
 from groot.errors import GrootError
 
-BACKLOG = Path.home() / "groot-bugs" / "performance.md"
 _PHASES = {
     "helper:act",
     "helper:settle",
