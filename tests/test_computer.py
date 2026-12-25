@@ -492,19 +492,29 @@ async def test_steps_are_refused_when_the_client_cannot_act(
     assert "Groot helper" in provider.outcomes[0].content
 
 
-async def test_a_step_runs_unasked_and_its_screen_reaches_the_model(
+async def test_youtube_playback_continues_from_search_to_the_player(
     settings: Settings, tmp_path: Path
 ) -> None:
     # Arrange
+    helper = FakeHelper(app="Zen")
     url = "https://www.youtube.com/results?search_query=lofi"
-    turns = [tool_turn(("computer__open_url", {"url": url})), text_turn("Playing.")]
+    turns = [
+        tool_turn(("computer__open_url", {"url": url, "app": "Zen"})),
+        tool_turn(("computer__click", {"x": 350, "y": 240, "element": "Lofi"})),
+        text_turn("[quiet] Playing."),
+    ]
 
     # Act
-    provider, result, writes = await run(settings, tmp_path, turns, can_control=True)
+    provider, result, writes = await run(settings, tmp_path, turns, can_control=True, helper=helper)
 
     # Assert
+    assert "use the site's own player" in provider.systems[0]
+    assert "click the best matching result" in provider.systems[0]
+    assert "Never fetch or download the media" in provider.systems[0]
+    assert [command["action"] for command in helper.commands] == ["open_url", "click"]
+    assert [step.image for step in provider.outcomes] == [ImageInput("image/jpeg", "AAAA")] * 2
     assert (result.outcome, result.proposals) == (Outcome.OK, [])
-    assert provider.outcomes[0].image == ImageInput("image/jpeg", "AAAA")
+    assert (result.answer, result.speak) == ("Playing.", False)
     assert writes.since(NOW - timedelta(days=1)) == []
 
 

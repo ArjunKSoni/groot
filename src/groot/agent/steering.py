@@ -28,6 +28,8 @@ class Steering:
     """What the user said to a run in progress. One per run; safe to share
     between the request doing the run and the ones steering it."""
 
+    # Whether the user has asked for something to be done after this run.
+    followed: bool = False
     _stopped: bool = False
     _paused: bool = False
     _corrections: list[str] = field(default_factory=list)

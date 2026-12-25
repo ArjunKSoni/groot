@@ -237,6 +237,26 @@ request at a time), so the full recognition after it can wait up to one
 recognition longer. Apple and Vosk recognize as you speak and gain nothing.
 Turn it off with `groot settings set voice_early_transcription false`.
 
+## Speaking while the answer is written
+
+Groot starts speaking with the first sentence of an answer, not after the
+whole answer has come. Voice asks through `POST /events/stream`: the service
+sends each sentence as soon as the model has written it (one JSON line,
+`{"say": ...}`), then the result. Voice says what has come while the rest
+arrives, and speaks everything that came in the meantime in one go, so there
+is no pause between sentences.
+
+Only an answer that will be heard streams. One the model starts with the quiet
+mark (a task on the Mac that plainly worked) is held back, and voice decides
+with the whole result, as before. So is one with another request queued behind
+it ("then open my calendar"), and what the model writes ahead of a step ("I'll
+open Safari") is never said. The microphone that listens for corrections
+closes once the answer begins, and Groot's own words are never taken as a stop
+while it speaks.
+
+Only the ChatGPT plan provider streams today. With the others the whole answer
+comes at once and is spoken as before.
+
 ## Indian English recognition
 
 In **Settings → Voice → Listening**, choose **Whisper Large V3 Turbo (MLX)**

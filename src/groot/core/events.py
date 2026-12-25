@@ -87,5 +87,8 @@ class EventResult(BaseModel):
     # the Mac plainly worked and the screen already shows it; the answer is
     # still returned for the client to show.
     speak: bool = True
+    # Whether the answer was already sent to the voice client a sentence at a
+    # time (POST /events/stream), so it must not be said again.
+    streamed: bool = False
     # Where the time went, in milliseconds per stage (see domain/timing.py).
     timings: dict[str, int] = {}

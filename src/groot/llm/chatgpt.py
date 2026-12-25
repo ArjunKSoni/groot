@@ -47,11 +47,17 @@ from groot.llm.base import (
     LLMSession,
     ModelTurn,
     StructuredResult,
+    TextSink,
     ToolOutcome,
     ToolSpec,
 )
 from groot.llm.chatgpt_auth import LOGIN_HINT, RESOURCE, ChatGPTTokens
-from groot.llm.chatgpt_connection import OPEN_SECONDS, ConnectionLost, KeptConnection
+from groot.llm.chatgpt_connection import (
+    OPEN_SECONDS,
+    AnswerText,
+    ConnectionLost,
+    KeptConnection,
+)
 from groot.llm.openai import mapped_errors, response_usage, to_model_turn, to_tool_param
 
 log = logging.getLogger(__name__)
@@ -174,8 +180,10 @@ class ChatGPTProvider(BaseLLMProvider):
         tools: list[FunctionToolParam],
         text: ResponseTextConfigParam | None = None,
         effort: Effort | None = None,
+        on_text: TextSink | None = None,
     ) -> Response:
-        """Stream one request and return the finished response.
+        """Stream one request and return the finished response; `on_text`
+        gets the answer's text as it arrives.
 
         A response that stopped early (`response.incomplete`) is returned for
         the caller to map; a failed or broken stream is an LLMError.
@@ -197,7 +205,9 @@ class ChatGPTProvider(BaseLLMProvider):
                 # The plan's backend reuses its cache only within a session.
                 extra_headers={"session_id": key},
             )
+            answer = AnswerText(on_text)
             async for event in stream:
+                answer.feed(event)
                 if event.type in ("response.completed", "response.incomplete"):
                     return event.response
                 if event.type == "response.failed":
@@ -343,20 +353,35 @@ class ChatGPTSession(LLMSession):
                 preparing.cancel()
                 await asyncio.wait({preparing})
 
-    async def _over_connection(self) -> Response | None:
+    async def _over_connection(self, on_text: TextSink) -> Response | None:
         """The reply over the open connection, or None when it can't give one."""
         if self._connection is None:
             return None
         await self._prepared()
         try:
-            return await self._connection.respond(self._request, self._input)
+            return await self._connection.respond(self._request, self._input, on_text=on_text)
         except ConnectionLost as exc:
             _log_lost("no reply over the open connection", exc)
             return None
 
-    async def complete(self) -> ModelTurn:
-        response = await self._over_connection() or await self._provider.create(
-            instructions=self._system, input=self._input, tools=self._tools, effort=self._effort
+    async def complete(self, on_text: TextSink | None = None) -> ModelTurn:
+        written = False
+
+        def write(delta: str) -> None:
+            nonlocal written
+            written = True
+            if on_text is not None:
+                on_text(delta)
+
+        # A reply cut off half way is written again from the start: only as a
+        # whole, so its text never follows on from the half already passed on.
+        # What was said of that half is left out by `SpokenReply.finish`.
+        response = await self._over_connection(write) or await self._provider.create(
+            instructions=self._system,
+            input=self._input,
+            tools=self._tools,
+            effort=self._effort,
+            on_text=None if written else on_text,
         )
         # Replayed unchanged next turn: messages, tool calls and reasoning.
         self._input.extend(

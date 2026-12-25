@@ -21,6 +21,11 @@ when the answer holds anything not on screen, when a step failed, was refused
 or needed your yes, when the result is partial or unsure, when it asks you
 something, and when a write waits for your OK.
 
+"Search YouTube for lo-fi" stops at the results. "Play lo-fi on YouTube"
+asks Groot to click a matching result and check the player in your browser.
+If the player is paused, Groot clicks Play. If the site requires sign-in or
+a subscription, Groot stops and tells you. Groot doesn't download the media.
+
 ## Working alongside Groot
 
 A green arrow labelled **Groot** marks each click, scroll or drag. Your pointer
@@ -132,7 +137,7 @@ few times as it can:
   a window, the rest must name their controls: positions read off the old
   screen are refused before anything runs.
 - **No round just to say "done".** The model can give the last step its
-  closing line (`done`, such as "Playing it."). If the step worked, the task
+  closing line (`done`, such as "Opened Notes."). If the step worked, the task
   ends there with that line. If it failed, nothing changed on screen, the
   field doesn't show the typed text, you said something meanwhile or you asked
   to be told something, the model gets the screen back and carries on.

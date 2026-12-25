@@ -23,7 +23,7 @@ from groot.core.jobs.learn import LearnJob
 from groot.core.memories import Memories
 from groot.domain.permissions import PermissionLevel
 from groot.domain.screen import ScreenCapture
-from groot.llm.base import ModelTurn, ToolOutcome
+from groot.llm.base import ModelTurn, TextSink, ToolOutcome
 from groot.servers.computer.server import build_server as build_computer_server
 from groot.servers.memory.server import build_server as build_memory_server
 from groot.servers.memory.server import learned_facts
@@ -390,10 +390,10 @@ async def test_a_late_reply_cannot_restore_a_disarmed_conversation(
     finish = asyncio.Event()
     complete = ScriptedSession.complete
 
-    async def delayed(session: ScriptedSession) -> ModelTurn:
+    async def delayed(session: ScriptedSession, on_text: TextSink | None = None) -> ModelTurn:
         started.set()
         await finish.wait()
-        return await complete(session)
+        return await complete(session, on_text)
 
     monkeypatch.setattr(ScriptedSession, "complete", delayed)
     async with ToolHub(servers()) as hub:
@@ -869,6 +869,29 @@ async def test_talk_not_meant_for_groot_is_not_kept(settings: Settings) -> None:
     # Assert
     assert (result.outcome, result.answer, result.speak) == ("overheard", "", False)
     assert day.kept() == []
+
+
+@pytest.mark.anyio
+async def test_talk_not_meant_for_groot_does_not_count_as_the_users_words(
+    settings: Settings,
+) -> None:
+    # Arrange
+    turns = (
+        text_turn("[not for me]"),
+        tool_turn(("mail__latest", {})),
+        tool_turn(("memory__remember", {"fact": "Ariel is my manager"})),
+        text_turn("Okay."),
+    )
+    nothing: dict[str, Any] = {"add": [], "replace": [], "drop": []}
+    async with ToolHub(day_servers(settings)) as hub:
+        day = Day(settings, hub, *turns, learned=[nothing])
+        await day.ask("Ariel is my manager", in_session=True, overhearing=True)
+
+        # Act
+        await day.ask("any new mail?", in_session=True)
+
+    # Assert
+    assert not settings.profile_path.exists()
 
 
 @pytest.mark.anyio
