@@ -67,6 +67,7 @@ def has(module: str, name: str) -> bool:
 
 STEERING = has("groot.agent.steering", "Steering")
 BATCHING = has("groot.servers.computer.server", "batch_command")
+ONE_ROUND = has("groot.servers.computer.server", "WaitForStep")
 ADAPTIVE_PAUSE = has("groot.domain.intent", "pause_scale")
 
 
@@ -199,13 +200,22 @@ async def service_overhead(settings: Settings, steps: int) -> dict[str, float]:
 
 async def search_task(settings: Settings, model_s: float, helper_s: float) -> dict[str, Any]:
     """Open a site's search, click its field, type, press return, answer.
-    Without do_steps each step is its own model round."""
+    Without do_steps each step is its own model round; with steps that can open
+    a page and end the task, all of it is one."""
     helper = SimHelper(helper_s)
     open_url = ("computer__open_url", {"url": "https://example.com"})
     click = {"action": "click", "x": 400, "y": 80, "element": "Search"}
     typed = {"action": "type_text", "text": "lo-fi beats"}
     enter = {"action": "press_key", "key": "return"}
-    if BATCHING:
+    if ONE_ROUND:
+        steps = [
+            {"action": "open_url", "url": "https://example.com"},
+            {"action": "wait_for", "element": "Search"},
+            typed | {"field": "Search"},
+            enter,
+        ]
+        turns = [turn(("computer__do_steps", {"steps": steps, "done": "Searching."}))]
+    elif BATCHING:
         turns = [turn(open_url), turn(("computer__do_steps", {"steps": [click, typed, enter]}))]
     else:
         turns = [
@@ -214,7 +224,8 @@ async def search_task(settings: Settings, model_s: float, helper_s: float) -> di
             turn(("computer__type_text", {"text": "lo-fi beats"})),
             turn(("computer__press_key", {"key": "return"})),
         ]
-    turns.append(turn(text="Searching."))
+    if not ONE_ROUND:
+        turns.append(turn(text="Searching."))
     async with ToolHub([(computer_spec(), build_computer(helper))]) as hub:
         r = rig(settings, hub, turns, model_s)
         started = time.perf_counter()
@@ -313,7 +324,12 @@ def voice_turn_ends(pause: float) -> dict[str, Any]:
 async def measure(settings: Settings, args: argparse.Namespace) -> dict[str, Any]:
     return {
         "groot_source": str(Path(groot.__file__).parent),
-        "features": {"steering": STEERING, "do_steps": BATCHING, "adaptive_pause": ADAPTIVE_PAUSE},
+        "features": {
+            "steering": STEERING,
+            "do_steps": BATCHING,
+            "one_round": ONE_ROUND,
+            "adaptive_pause": ADAPTIVE_PAUSE,
+        },
         "service_overhead": await service_overhead(settings, args.steps),
         "search_task": await search_task(settings, args.model_seconds, args.helper_seconds),
         "parallel_reads": await parallel_reads(settings, 0.3),

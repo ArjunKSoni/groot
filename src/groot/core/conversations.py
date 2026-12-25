@@ -62,7 +62,13 @@ class Conversations:
         Taking it empties the slot, so a second question asked before the first
         is answered starts its own conversation instead of sharing a transcript.
         """
-        kept, self._kept = self._kept, None
+        conversation = self.current(now, in_session=in_session)
+        self._kept = None
+        return conversation
+
+    def current(self, now: datetime, *, in_session: bool = False) -> Conversation | None:
+        """The conversation a question asked now would continue, left in its slot."""
+        kept = self._kept
         if kept is None:
             return None
         if not in_session and (

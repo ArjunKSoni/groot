@@ -65,6 +65,13 @@ enum ControlRules {
 
     static func click(_ spot: Spot) -> ControlDecision { press(spot, doing: "Click") }
 
+    /// A click by name alone, with no position anyone chose: asks when either
+    /// what is under it or the name itself says it commits to something.
+    static func click(_ spot: Spot, byName name: String) -> ControlDecision {
+        let seen = click(spot)
+        return seen == .allow ? click(Spot(label: name, app: spot.app, bundleID: spot.bundleID)) : seen
+    }
+
     /// A drag can press a button where it starts and drop onto one where it
     /// ends (a file onto Trash), so both ends are checked like a click.
     static func drag(from start: Spot, to end: Spot) -> ControlDecision {
@@ -124,6 +131,12 @@ enum ControlRules {
                                         app: "Chrome", bundleID: "com.google.Chrome")), .allow),
             ("play button", click(Spot(label: "Play", app: "Chrome", bundleID: "com.google.Chrome")), .allow),
             ("resend is not send", click(Spot(label: "Sender", app: "Mail", bundleID: "com.apple.mail")), .allow),
+            ("Send by name, unlabelled", click(Spot(label: nil, app: "Mail", bundleID: "com.apple.mail"), byName: "send"),
+             .confirm("Click “send” in Mail")),
+            ("Delete under another name", click(Spot(label: "Delete", app: "Mail", bundleID: "com.apple.mail"),
+                                                byName: "bin"), .confirm("Click “Delete” in Mail")),
+            ("Reply by name", click(Spot(label: "Reply", app: "Mail", bundleID: "com.apple.mail"), byName: "reply"),
+             .allow),
             ("password field", type(role: "AXTextField", subrole: "AXSecureTextField", bundleID: "com.apple.Safari"),
              .refuse("Groot doesn't type into password fields.")),
             ("search field", type(role: "AXTextField", subrole: nil, bundleID: "com.google.Chrome"), .allow),

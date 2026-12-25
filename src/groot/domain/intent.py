@@ -412,14 +412,27 @@ _OWN_RECORDS = frozenset(
 )
 
 
+# A request that names a site and starts by going there begins on another screen
+# than the one in front now.
+_GOES_TO = frozenset({"open", "play", "search", "find", "watch", "listen", "put", "start", "show"})
+_SITES = frozenset(
+    {"youtube", "spotify", "netflix", "google", "wikipedia", "reddit", "github", "amazon"}
+)
+
+
 def looks_at_screen(text: str) -> bool:
     """Whether a request to act on the Mac starts from what is on the screen
     ("close the other tabs", "click play"), so the model is better off seeing
-    it at once than asking for a screenshot first."""
+    it at once than asking for a screenshot first. "Play lo-fi on YouTube"
+    starts somewhere else: the screen now is no help."""
     words = normal(text).split()
     if not words or _OWN_RECORDS.intersection(words) or "to do" in " ".join(words):
         return False
-    return words[0] in _COMMAND_VERBS or bool(_ON_SCREEN.intersection(words))
+    if _ON_SCREEN.intersection(words):
+        return True
+    if words[0] in _GOES_TO and _SITES.intersection(words):
+        return False
+    return words[0] in _COMMAND_VERBS
 
 
 def steers(intent: Intent) -> bool:

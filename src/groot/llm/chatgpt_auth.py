@@ -10,6 +10,7 @@ The tokens live in one owner-only file read by the ChatGPT adapter alone. They
 are never put in the environment, so no MCP server ever receives them.
 """
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -24,7 +25,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 
-import anyio
 import httpx2
 import jwt
 
@@ -203,16 +203,24 @@ class ChatGPTTokens:
     def __init__(self, path: Path, *, transport: httpx2.AsyncBaseTransport | None = None) -> None:
         self._path = path
         self._transport = transport
-        # Refreshes rotate the refresh token, so two at once would spend it twice.
-        self._lock = anyio.Lock()
+        # The renewal under way, shared by everyone who needs the token meanwhile.
+        self._renewal: asyncio.Task[str] | None = None
 
     async def access_token(self) -> str:
-        async with self._lock:
+        if self._renewal is None:
             data = _read(self._path)
             if "refresh_token" not in data or "client_id" not in data:
                 raise AuthError(f"not signed in with ChatGPT; {LOGIN_HINT}")
             if data.get("expires_at", 0) - EXPIRY_MARGIN_SECONDS > time.time():
                 return str(data["access_token"])
+            self._renewal = asyncio.create_task(self._renew(data))
+            self._renewal.add_done_callback(self._renewed)
+        # A renewal spends the refresh token and brings the next one: it is always
+        # seen through, also when the question that needed it was stopped.
+        return await asyncio.shield(self._renewal)
+
+    async def _renew(self, data: dict[str, Any]) -> str:
+        try:
             async with httpx2.AsyncClient(transport=self._transport) as http:
                 response = await http.post(
                     TOKEN_URL,
@@ -223,12 +231,17 @@ class ChatGPTTokens:
                         "resource": RESOURCE,
                     },
                 )
-            if response.status_code != 200 and _error_code(response) in SIGNED_OUT_ERRORS:
-                _write(self._path, _without_tokens(data))
-                raise AuthError(f"the ChatGPT sign-in has ended; {LOGIN_HINT}")
-            payload = _token_payload(response)
-            _write(self._path, _with_tokens(data, payload))
-            return str(payload["access_token"])
+        except httpx2.HTTPError as exc:
+            raise AuthError("could not reach ChatGPT to renew the sign-in") from exc
+        if response.status_code != 200 and _error_code(response) in SIGNED_OUT_ERRORS:
+            _write(self._path, _without_tokens(data))
+            raise AuthError(f"the ChatGPT sign-in has ended; {LOGIN_HINT}")
+        payload = _token_payload(response)
+        _write(self._path, _with_tokens(data, payload))
+        return str(payload["access_token"])
+
+    def _renewed(self, renewal: asyncio.Task[str]) -> None:
+        self._renewal = None
 
 
 def _wait_for_callback(port: int) -> dict[str, str]:

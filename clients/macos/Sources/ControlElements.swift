@@ -5,6 +5,9 @@
 // helper looks for that control in the window it aimed at and acts on its exact
 // middle. The name only picks the control: the click still goes through the
 // same checks (ControlRules) as any other, and password fields are never chosen.
+//
+// A name without a position ("click Reply", which nobody looked at the screen
+// for) must mean exactly one control: `only` finds it or does nothing.
 
 import AppKit
 import ApplicationServices
@@ -37,40 +40,88 @@ enum Elements {
     static func named(_ name: String, roles: Set<String>, in window: ControlWindow, near point: CGPoint)
         async throws -> Found
     {
-        let wanted = normal(name)
-        guard !wanted.isEmpty else { throw HelperError("The name is empty.") }
+        let wanted = try wantedName(name)
         let app = AXUIElementCreateApplication(window.pid)
-        var candidates = search(app, for: wanted, roles: roles, in: window)
-        if candidates.isEmpty, !opened.contains(window.pid) {
-            // Chrome and Electron apps build their web content's tree only when asked.
-            opened.insert(window.pid)
-            let wasOn = (AX.value(app, "AXManualAccessibility") as? Bool) == true
-            if !wasOn,
-                AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success
-            {
-                switchedOn.insert(window.pid)
-            }
-            // The tree is built in the background: look again until it shows up.
-            for _ in 0..<8 where candidates.isEmpty {
-                try await Task.sleep(for: .milliseconds(50))
-                candidates = search(app, for: wanted, roles: roles, in: window)
-            }
+        let candidates = try await candidates(app, roles: roles, in: window, enough: .max) { label, isText in
+            // A control beats a bit of text or a picture with the same name.
+            match(label, wanted).map { $0 * 2 + (isText ? 1 : 0) }
         }
         let ranked = candidates.sorted {
             ($0.score, hypot($0.center.x - point.x, $0.center.y - point.y))
                 < ($1.score, hypot($1.center.x - point.x, $1.center.y - point.y))
         }
         let visible = ControlWindow.visible()
-        for candidate in ranked
-        where visible.first(where: { $0.frame.contains(candidate.center) }) == window
-            && hits(candidate.element, at: candidate.center, in: app)
-        {
-            return Found(element: candidate.element, center: candidate.center)
+        guard let found = ranked.first(where: { reachable($0, in: window, visible: visible, app: app) }) else {
+            throw missing(name, covered: !ranked.isEmpty)
         }
-        throw HelperError(
-            ranked.isEmpty
-                ? "There is no control named “\(name)” in that window. Click by its position alone."
-                : "The control named “\(name)” is covered or off screen. Take a new screenshot.")
+        return Found(element: found.element, center: found.center)
+    }
+
+    /// The one control in `window` that `name` can mean, for a click nobody
+    /// chose a position for: none when several could be meant.
+    static func only(_ name: String, in window: ControlWindow) async throws -> Found {
+        let wanted = try wantedName(name)
+        let app = AXUIElementCreateApplication(window.pid)
+        let candidates = try await candidates(app, roles: clickable, in: window, enough: SpokenName.exact) {
+            SpokenName.rank($0, wanted, isText: $1)
+        }
+        let visible = ControlWindow.visible()
+        let reached = candidates.filter { reachable($0, in: window, visible: visible, app: app) }
+        guard let best = reached.map(\.score).min() else { throw missing(name, covered: !candidates.isEmpty) }
+        let closest = reached.filter { $0.score == best }
+        guard let index = SpokenName.single(closest.map(\.frame)) else {
+            throw HelperError(
+                "Several controls are named “\(name)” in that window. Give the position of the one you mean.")
+        }
+        return Found(element: closest[index].element, center: closest[index].center)
+    }
+
+    private static func wantedName(_ name: String) throws -> String {
+        let wanted = normal(name)
+        guard !wanted.isEmpty else { throw HelperError("The name is empty.") }
+        return wanted
+    }
+
+    private static func missing(_ name: String, covered: Bool) -> HelperError {
+        HelperError(
+            covered
+                ? "The control named “\(name)” is covered or off screen. Take a new screenshot."
+                : "There is no control named “\(name)” in that window. Click by its position alone.")
+    }
+
+    /// Whether a click at the candidate's middle would reach it: nothing covers it.
+    private static func reachable(
+        _ candidate: Candidate, in window: ControlWindow, visible: [ControlWindow], app: AXUIElement
+    ) -> Bool {
+        visible.first(where: { $0.frame.contains(candidate.center) }) == window
+            && hits(candidate.element, at: candidate.center, in: app)
+    }
+
+    /// Every control in `window` that `rank` gives a score, lower being better.
+    /// Without one scoring `enough` or better, an app that shows its web
+    /// content only when asked is asked for it first.
+    private static func candidates(
+        _ app: AXUIElement, roles: Set<String>, in window: ControlWindow, enough: Int,
+        rank: (_ label: String, _ isText: Bool) -> Int?
+    ) async throws -> [Candidate] {
+        var candidates = search(app, roles: roles, in: window, rank: rank)
+        let lacking = { !candidates.contains { $0.score <= enough } }
+        if lacking(), !opened.contains(window.pid) {
+            // Chrome and Electron apps build their web content's tree only when asked.
+            opened.insert(window.pid)
+            let wasOn = (AX.value(app, "AXManualAccessibility") as? Bool) == true
+            let switched = !wasOn
+                && AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success
+            if switched { switchedOn.insert(window.pid) }
+            // The tree is built in the background: look again until it shows up.
+            // An app that says no usually has none, but some build it all the same.
+            let end = ContinuousClock.now + .milliseconds(switched ? 1500 : 400)
+            while lacking(), ContinuousClock.now < end {
+                try await Task.sleep(for: .milliseconds(50))
+                candidates = search(app, roles: roles, in: window, rank: rank)
+            }
+        }
+        return candidates
     }
 
     /// Switches web content's tree back off in the apps Groot switched it on in.
@@ -85,36 +136,43 @@ enum Elements {
 
     private struct Candidate {
         let element: AXUIElement
-        let center: CGPoint
-        /// Lower is better: an exact name first, then a control before text.
+        let frame: CGRect
+        /// Lower is better.
         let score: Int
+
+        /// The control's middle, in screen points.
+        var center: CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
     }
 
-    /// Every control in the window whose name matches, breadth first.
-    private static func search(_ app: AXUIElement, for wanted: String, roles: Set<String>, in window: ControlWindow)
-        -> [Candidate]
-    {
+    private static let shape = [
+        kAXRoleAttribute, kAXSubroleAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute,
+    ]
+    private static let texts: Set<String> = ["AXStaticText", "AXImage"]
+
+    /// Every control in the window that `rank` gives a score, breadth first.
+    private static func search(
+        _ app: AXUIElement, roles: Set<String>, in window: ControlWindow,
+        rank: (_ label: String, _ isText: Bool) -> Int?
+    ) -> [Candidate] {
         let windows = AX.value(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
         var queue = [windows.first(where: { AX.frame($0) == window.frame }) ?? app]
         var found: [Candidate] = []
         var seen = 0
-        while !queue.isEmpty, seen < searchLimit {
-            let element = queue.removeFirst()
+        while seen < queue.count, seen < searchLimit {
+            let element = queue[seen]
             seen += 1
-            let role = AX.string(element, kAXRoleAttribute) ?? ""
+            let about = AX.values(element, shape)
+            let role = about[0] as? String ?? ""
             // Never a password field, nor anything inside one.
-            if role == "AXSecureTextField" || AX.string(element, kAXSubroleAttribute) == kAXSecureTextFieldSubrole {
-                continue
-            }
-            if roles.contains(role), let frame = AX.frame(element), frame.width > 0, frame.height > 0,
+            if role == "AXSecureTextField" || about[1] as? String == kAXSecureTextFieldSubrole { continue }
+            if roles.contains(role), let frame = AX.rect(about[2], about[3]), frame.width > 0, frame.height > 0,
                 window.frame.contains(CGPoint(x: frame.midX, y: frame.midY)),
-                let closeness = names(of: element, role: role).compactMap({ match(normal($0), wanted) }).min()
+                let score = names(of: element, role: role)
+                    .compactMap({ rank(normal($0), texts.contains(role)) }).min()
             {
-                // A control beats a bit of text or a picture with the same name.
-                let score = closeness * 2 + (["AXStaticText", "AXImage"].contains(role) ? 1 : 0)
-                found.append(Candidate(element: element, center: CGPoint(x: frame.midX, y: frame.midY), score: score))
+                found.append(Candidate(element: element, frame: frame, score: score))
             }
-            queue += AX.children(element)
+            queue += about[4] as? [AXUIElement] ?? []
         }
         return found
     }
@@ -122,12 +180,15 @@ enum Elements {
     /// What people call a control: its title, description, placeholder or the
     /// label beside it. A field's contents are not its name; a static text's are.
     private static func names(of element: AXUIElement, role: String) -> [String] {
-        var names = [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute]
-            .compactMap { AX.string(element, $0) }
-        if let label = AX.element(element, kAXTitleUIElementAttribute) {
-            names += [kAXValueAttribute, kAXTitleAttribute].compactMap { AX.string(label, $0) }
+        let own = [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute]
+            + (fields.contains(role) ? [] : [kAXValueAttribute])
+        let found = AX.values(element, own + [kAXTitleUIElementAttribute])
+        var names = found.dropLast().compactMap { $0 as? String }
+        if let label = found.last ?? nil, CFGetTypeID(label) == AXUIElementGetTypeID() {
+            // The type was checked on the line above.
+            names += AX.values(label as! AXUIElement, [kAXValueAttribute, kAXTitleAttribute])
+                .compactMap { $0 as? String }
         }
-        if !fields.contains(role), let value = AX.string(element, kAXValueAttribute) { names.append(value) }
         return names
     }
 
@@ -155,5 +216,58 @@ enum Elements {
             current = parent
         }
         return false
+    }
+}
+
+/// Which control a spoken name means, when nobody has looked at the screen.
+enum SpokenName {
+    /// The rank of a control whose whole label is the name.
+    static let exact = 0
+
+    /// How well a label answers to the name, lower being better, or nil. Both
+    /// as `Elements.normal` leaves them. "play" is "Play (k)" but not "Playlists"
+    /// or "Auto play"; two words or more may sit anywhere in a longer label.
+    static func rank(_ label: String, _ wanted: String, isText: Bool) -> Int? {
+        if label == wanted { return isText ? 1 : exact }
+        guard !isText else { return nil }
+        let word = NSRegularExpression.escapedPattern(for: wanted) + #"(?![\p{L}\p{N}])"#
+        if label.range(of: "^" + word, options: .regularExpression) != nil { return 2 }
+        if wanted.contains(" "), label.range(of: #"(?<![\p{L}\p{N}])"# + word, options: .regularExpression) != nil {
+            return 3
+        }
+        return nil
+    }
+
+    /// The control these frames belong to, or nil when they are several. A
+    /// button's own label or picture lies on it, so frames over one another
+    /// count as one, and the smallest is the surest to click.
+    static func single(_ frames: [CGRect]) -> Int? {
+        guard let smallest = frames.indices.min(by: { area(frames[$0]) < area(frames[$1]) }) else { return nil }
+        let middle = CGPoint(x: frames[smallest].midX, y: frames[smallest].midY)
+        return frames.allSatisfy({ $0.contains(middle) }) ? smallest : nil
+    }
+
+    private static func area(_ frame: CGRect) -> CGFloat { frame.width * frame.height }
+
+    /// Part of `Groot --self-test`.
+    static func selfTest() -> Bool {
+        let button = CGRect(x: 100, y: 100, width: 80, height: 30)
+        let icon = CGRect(x: 130, y: 105, width: 20, height: 20)
+        let other = CGRect(x: 100, y: 400, width: 80, height: 30)
+        let checks = [
+            ("the whole label is best", rank("reply", "reply", isText: false) == 0),
+            ("text that says it comes after", rank("reply", "reply", isText: true) == 1),
+            ("a label may go on", rank("play (k)", "play", isText: false) == 2),
+            ("not in the middle of a word", rank("playlists", "play", isText: false) == nil),
+            ("one word only starts a label", rank("auto play", "play", isText: false) == nil),
+            ("several words may be anywhere", rank("kanye west - gold digger", "gold digger", isText: false) == 3),
+            ("longer text is not a label", rank("play the second one", "play", isText: true) == nil),
+            ("signs in a name are only signs", rank("c++ (new)", "c++", isText: false) == 2),
+            ("a button and its icon are one", single([button, icon]) == 1),
+            ("two buttons are not", single([button, other]) == nil),
+            ("nothing is not", single([]) == nil),
+        ]
+        for (name, ok) in checks { print("\(ok ? "ok  " : "FAIL") name: \(name)") }
+        return checks.allSatisfy { $0.1 }
     }
 }

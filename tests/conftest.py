@@ -142,6 +142,10 @@ class ScriptedSession(LLMSession):
     async def complete(self) -> ModelTurn:
         return self._provider.turns.pop(0)
 
+    def prepare(self) -> bool:
+        self._provider.prepared.append(self)
+        return True
+
 
 class ScriptedProvider(BaseLLMProvider):
     """Plays back a fixed list of model turns and records what the loop sent."""
@@ -164,6 +168,8 @@ class ScriptedProvider(BaseLLMProvider):
         self.user_images: list[ImageInput | None] = []
         self.outcomes: list[ToolOutcome] = []
         self.efforts: list[Effort | None] = []
+        # The sessions told that a question is on its way.
+        self.prepared: list[LLMSession] = []
 
     def open_session(
         self, *, system: str, tools: Sequence[ToolSpec], effort: Effort | None = None

@@ -109,6 +109,15 @@ class LLMSession(ABC):
     async def complete(self) -> ModelTurn:
         """Send the transcript, append the model's reply to it, and return the reply."""
 
+    def prepare(self) -> bool:
+        """Start getting ready for the next turn, without waiting. True if the
+        session is ready or getting there, False if it can do nothing ahead.
+
+        A question is on its way: an adapter that can shorten the wait for its
+        answer does so here, sending nothing the transcript doesn't already hold.
+        """
+        return False
+
 
 @dataclass(frozen=True)
 class StructuredResult:

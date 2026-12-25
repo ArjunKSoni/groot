@@ -55,6 +55,9 @@ class CallResult:
     # Where a first-party tool's own time went, in ms per stage (a Mac step's
     # `helper:act`, `helper:settle`...). Numbers only; never shown to the model.
     timings: dict[str, int] = field(default_factory=dict)
+    # A Mac step's closing line for the user, when the model said the step ends
+    # the task and it visibly worked. Only from Groot's own servers.
+    finished: str | None = None
 
 
 _RUNS_UNASKED = frozenset({PermissionLevel.READ, PermissionLevel.PRIVATE_WRITE})
@@ -233,8 +236,14 @@ class ToolHub:
         content = "\n".join(parts)
         if tool.server.added and len(content) > ADDED_RESULT_LIMIT:
             content = content[:ADDED_RESULT_LIMIT] + "\n[result cut short]"
-        timings = {} if tool.server.added else _timings(result.structured_content)
-        return CallResult(content=content, is_error=result.is_error, image=image, timings=timings)
+        structured = None if tool.server.added else result.structured_content
+        return CallResult(
+            content=content,
+            is_error=result.is_error,
+            image=image,
+            timings=_timings(structured),
+            finished=_finished(structured),
+        )
 
 
 def _timings(structured: object) -> dict[str, int]:
@@ -249,6 +258,12 @@ def _timings(structured: object) -> dict[str, int]:
         for name, ms in timings.items()
         if isinstance(ms, int | float) and not isinstance(ms, bool) and 0 <= ms < 600_000
     }
+
+
+def _finished(structured: object) -> str | None:
+    """The closing line a Mac step carried, if it ends the task."""
+    finished = structured.get("finished") if isinstance(structured, dict) else None
+    return finished if isinstance(finished, str) and finished else None
 
 
 def _reason(exc: BaseException) -> str:
