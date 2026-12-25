@@ -8,7 +8,7 @@ those.
 ```
  helper / CLI / phone ─HTTP + bearer──▶ api/app.py ──▶ core/handler.py  handle(event)
  core/scheduler.py ───────TimerEvent────────────────────▶      │      │
-                                                               │      └─▶ core/jobs/  briefing, alerts, reminders, purge
+                                                               │      └─▶ core/jobs/  briefing, alerts, heads-ups, reminders, learning, purge
                                                                ▼                  │         │
                                                         agent/loop.py             │         └─▶ notify/ (macOS, Telegram, Discord)
                                                          │        │               │
@@ -34,10 +34,10 @@ those.
 | `llm/` | The neutral model interface, the Anthropic, ChatGPT-plan, OpenAI and OpenAI-compatible (OCP) adapters, the ChatGPT sign-in, the registry | config, errors, domain |
 | `notify/` | Jobs deliver to each selected channel with one fixed destination per channel | config, errors, domain |
 | `tools/` | The server registry (Groot's own `config/servers.toml` and yours in `~/.groot/servers.toml`), managing it (`manage.py`, for `groot mcp` and Settings), the one MCP connection (`connect.py`) and the hub | config, domain, llm |
-| `storage/` | SQLite schema and repositories: request log with stage timings, pending actions, the write log, alerts, briefings, the journal of what was asked and answered (its own `journal.db`), the conversation trace (its own `trace.db`, written on a background thread) | domain, llm |
+| `storage/` | SQLite schema and repositories: request log with stage timings, pending actions, the write log, alerts, briefings, what heads-ups told, the journal of what was asked and answered (its own `journal.db`), the conversation trace (its own `trace.db`, written on a background thread) | domain, llm |
 | `memory/` | Reading `profile.md`, what you wrote apart from what was learned | config |
 | `agent/` | The loop, prompts, instant commands, mail triage | domain, llm, tools, storage |
-| `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, evals, the `groot perf` report, what a new conversation is told of earlier ones (`recap.py`), the conversation timeline's wording (`timeline.py`) | agent and everything below it |
+| `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, evals, the `groot perf` report, what is due (`deadlines.py`), what a new conversation is told of earlier ones (`recap.py`), the conversation timeline's wording (`timeline.py`) | agent and everything below it |
 | `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP | domain, errors, tools.connect |
 | `servers/` | First-party MCP servers (`rules`, `memory`, `recall`, `reminders`, `todos`, `tasks`, `workspace`, `computer`, `desk`), each runnable as `python -m` | domain, integrations, memory, storage.journal, tools.registry |
 | `voice/` | Shared microphone, wake detection, endpointing, transcription, speech engines, steering a running task, client commands | client, config, domain, errors |
@@ -230,6 +230,7 @@ Never edit one that has shipped.
 | Loopback only, bearer token | `config.py` (`_loopback_only`), `api/auth.py` |
 | Permission levels enforced before every call | `domain/permissions.py`, `agent/loop.py` |
 | Writes become proposals; confirmed actions run exactly as stored | `storage/actions.py`, `core/actions.py` |
+| A change to an event runs only on the event the proposal showed | `servers/rules/shown.py` |
 | An earlier answer that may repeat other people's text taints the conversation it comes back into | `core/recap.py`, `core/handler.py` (`_look_back`) |
 | Learning is given only the user's words, and has no tools | `core/jobs/learn.py` |
 | Memory, to-dos and physical tools refused after untrusted content | `RunState.read_untrusted`, `clean_run_only` in the registry |

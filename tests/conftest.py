@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import httpx2
 import pytest
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -111,6 +112,17 @@ def openai_message(text: str) -> dict[str, Any]:
         "status": "completed",
         "content": [{"type": "output_text", "text": text, "annotations": []}],
     }
+
+
+def sse(*events: dict[str, Any]) -> httpx2.Response:
+    """A Responses API stream of these events."""
+    body = "".join(
+        f"event: {event['type']}\ndata: {json.dumps(event | {'sequence_number': n})}\n\n"
+        for n, event in enumerate(events)
+    )
+    return httpx2.Response(
+        200, content=body.encode(), headers={"content-type": "text/event-stream"}
+    )
 
 
 def text_turn(text: str) -> ModelTurn:

@@ -54,11 +54,16 @@ from groot.llm.base import (
 from groot.llm.chatgpt_auth import LOGIN_HINT, RESOURCE, ChatGPTTokens
 from groot.llm.chatgpt_connection import (
     OPEN_SECONDS,
-    AnswerText,
     ConnectionLost,
     KeptConnection,
 )
-from groot.llm.openai import mapped_errors, response_usage, to_model_turn, to_tool_param
+from groot.llm.openai import (
+    mapped_errors,
+    read_stream,
+    response_usage,
+    to_model_turn,
+    to_tool_param,
+)
 
 log = logging.getLogger(__name__)
 
@@ -205,19 +210,9 @@ class ChatGPTProvider(BaseLLMProvider):
                 # The plan's backend reuses its cache only within a session.
                 extra_headers={"session_id": key},
             )
-            answer = AnswerText(on_text)
-            async for event in stream:
-                answer.feed(event)
-                if event.type in ("response.completed", "response.incomplete"):
-                    return event.response
-                if event.type == "response.failed":
-                    error = event.response.error
-                    raise LLMError(f"{SERVICE} failed: {error.message if error else 'unknown'}")
-                if event.type == "error":
-                    if event.code == PLAN_LIMIT_CODE:
-                        raise LLMError(PLAN_LIMIT)
-                    raise LLMError(f"{SERVICE} error: {event.message}")
-        raise LLMError(f"The {SERVICE} reply was cut off; try again.")
+            return await read_stream(
+                stream, SERVICE, on_text, explained={PLAN_LIMIT_CODE: PLAN_LIMIT}
+            )
 
 
 def cache_key(instructions: str, tools: Sequence[FunctionToolParam]) -> str:

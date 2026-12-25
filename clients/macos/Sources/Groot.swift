@@ -170,7 +170,7 @@ struct Proposal: Decodable {
             }
     }
 
-    private static let leading = ["title", "summary", "subject", "to", "text", "start", "end", "due"]
+    private static let leading = ["current_title", "current_start", "title", "summary", "subject", "to", "text", "start", "end", "due"]
 
     private static func rank(_ key: String) -> Int { leading.firstIndex(of: key) ?? leading.count }
 
@@ -186,6 +186,8 @@ struct HistoryEntry: Decodable, Identifiable {
     let what: String
     let detail: String
     let confirmed: Bool
+    /// Confirmed, but it did not work. Missing from a service that is not up to date.
+    let failed: Bool?
 
     var id: String { at + what + detail }
 
@@ -200,14 +202,22 @@ struct HistoryEntry: Decodable, Identifiable {
     }
 }
 
-/// The date-times the service sends (ISO 8601, with or without fractions of a second).
+/// The date-times the service sends (ISO 8601, with or without fractions of a second),
+/// and those in a proposal, which are local and carry no offset.
 enum ISODate {
     static func parse(_ text: String) -> Date? {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         if let date = formatter.date(from: text) { return date }
         formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: text)
+        if let date = formatter.date(from: text) { return date }
+        let local = DateFormatter()
+        local.locale = Locale(identifier: "en_US_POSIX")
+        for format in ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm"] {
+            local.dateFormat = format
+            if let date = local.date(from: text) { return date }
+        }
+        return nil
     }
 
     /// "Tue 22 Dec 2026, 14:00", in this Mac's time zone.

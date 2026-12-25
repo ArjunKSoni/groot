@@ -216,7 +216,7 @@ you set one up.
 | `groot todos` / `groot todo-done <id>` | Lists your open to-dos, or marks one done. |
 | `groot actions` | Lists writes waiting for your confirmation. |
 | `groot confirm <id>` / `groot reject <id>` | Runs exactly the proposed write, or drops it. |
-| `groot run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `reminders` or `purge` now. |
+| `groot run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `heads_up`, `reminders`, `learn` or `purge` now. |
 | `groot voice-ctl status` | Shows the local listening state. Also accepts `arm`, `disarm`, `toggle` and `stop`. |
 | `groot settings` | Lists and edits validated settings. |
 | `groot stats` | Weekly use: your questions, voice questions, tokens and typical speed. |

@@ -37,6 +37,7 @@ class PurgeJob:
     async def run(self, now: datetime) -> JobResult:
         cutoff = now - self._retention
         alerts = self._log.purge_mail_derived(cutoff)
+        self._log.purge_told(cutoff)
         # Proposed actions can carry text taken from mail (a hold's title).
         actions = self._actions.purge(cutoff)
         writes = self._writes.purge(cutoff)

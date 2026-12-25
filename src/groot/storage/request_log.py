@@ -39,6 +39,12 @@ OTHER = "other"
 
 
 @dataclass(frozen=True)
+class LastRun:
+    at: datetime
+    outcome: str
+
+
+@dataclass(frozen=True)
 class StageStats:
     stage: str
     requests: int  # questions it was part of
@@ -120,6 +126,15 @@ class RequestLog:
                     for name, stage in record.timings.stages.items()
                 ],
             )
+
+    def last_run(self, event_type: str) -> LastRun | None:
+        """When something last ran (a job is `timer:<name>`) and how that went."""
+        row = self._conn.execute(
+            "SELECT created_at, outcome FROM request_log WHERE event_type = ? "
+            "ORDER BY created_at DESC LIMIT 1",
+            (event_type,),
+        ).fetchone()
+        return LastRun(datetime.fromisoformat(row["created_at"]), row["outcome"]) if row else None
 
     def performance(self, *, since: datetime, slowest: int = 5) -> Performance:
         """Questions asked since `since` (timers aside) that were timed."""

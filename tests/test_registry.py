@@ -55,7 +55,7 @@ def test_shipped_registry_loads() -> None:
     assert rules.permission_for("update_event") is PermissionLevel.REVERSIBLE_WRITE
     assert rules.permission_for("delete_event") is PermissionLevel.IRREVERSIBLE_WRITE
     assert rules.permission_for("send_email") is PermissionLevel.IRREVERSIBLE_WRITE
-    assert set(rules.internal_tools) == {"mail_scan", "mail_lookup"}
+    assert set(rules.internal_tools) == {"mail_scan", "mail_lookup", "calendar_watch"}
     # Memory saves itself, but never after reading text other people wrote.
     assert memory.permission_for("remember") is PermissionLevel.PRIVATE_WRITE
     assert memory.permission_for("forget") is PermissionLevel.PRIVATE_WRITE
@@ -69,7 +69,7 @@ def test_shipped_registry_loads() -> None:
     todos = specs["todos"]
     assert todos.clean_run_only
     assert todos.permission_for("add_todo") is PermissionLevel.PRIVATE_WRITE
-    assert set(todos.internal_tools) == {"due_todos", "mark_nudged"}
+    assert set(todos.internal_tools) == {"due_todos", "mark_nudged", "dated_todos"}
     workspace = specs["workspace"]
     assert workspace.untrusted_content
     assert workspace.permission_for("edit") is PermissionLevel.PRIVATE_WRITE

@@ -130,7 +130,8 @@ The helper runs `groot` commands from this repo.
 For work across conversations, use the [notebook](workspace.md). Keep Markdown
 documents, searchable sections and dependent items in spaces. Ask Claude Code
 or Codex to research a question or draft a patch in the background. Confirm
-the brief and files before it starts. Find the finished report in its space.
+the brief and files before it starts. You are notified when it ends; find the
+report in its space. A run that was cut off can be picked up again.
 To-dos and reminders can link to notebook items by id.
 
 | Feature | Description |
@@ -179,10 +180,11 @@ To-dos and reminders can link to notebook items by id.
 | --- | --- |
 | **Your profile** | `~/.groot/profile.md`: who you are, your people and your preferences. You write it; it is read on every question, briefing and triage. |
 | **Remembers your day** | A new conversation starts knowing what you asked today and, when you refer back ("is the domain we bought live?"), what Groot answered. Picked in code in under a millisecond, about 350 tokens, once per conversation. For anything further back the model looks it up (`recall__search`). Kept for `GROOT_JOURNAL_DAYS` (30); 0 keeps nothing and deletes what was there. Say "new question" to start without it. |
-| **Learns as you talk** | Lasting facts you mention (your people, projects, routines, how you like things done) are saved under "Learned", dated, without you asking. It happens afterwards, on the timer: requests are set aside in code, and the rest are read together in one short model call, so it never slows an answer. A changed fact replaces the old one, and all learned facts together stay under 2,500 characters. Turn it off with `GROOT_LEARN_FROM_TALK=false`. Needs `GROOT_SCHEDULER_ENABLED=true`; without it, Groot saves facts while answering instead. |
+| **Learns as you talk** | Lasting facts you mention (your people, projects, routines, how you like things done) are saved under "Learned", with the day and that they were picked up from what you said, without you asking. It happens afterwards, on the timer: requests are set aside in code, and the rest are read together in one short model call, so it never slows an answer. A changed fact replaces the old one, and all learned facts together stay under 2,500 characters. Turn it off with `GROOT_LEARN_FROM_TALK=false`. Needs `GROOT_SCHEDULER_ENABLED=true`; without it, Groot saves facts while answering instead. |
 | **Remembers on request** | "Remember that Ariel is my manager" is saved at once ("Noted: …"), also when the conversation has seen your screen or mail: then only in the words you said yourself. If Groot can't match them, the same check that learns from your words reads them right after the answer. |
 | **Forget and list** | "Forget that Ariel is my manager" removes the closest learned fact; "what do you remember about me?" lists them. What you wrote yourself in `profile.md` is never changed. |
 | **Settings → Memory** | Lists what Groot has learned, adds a fact in your own words and forgets one (with a few seconds to undo), or opens `profile.md`. The same from a terminal: `groot memory`, `groot memory add "…"`, `groot memory forget <id>`. Forgetting here removes exactly that fact, never a similar one. |
+| **Why Groot knows something** | Each learned fact says since when, and whether you asked for it ("asked") or it was picked up from what you said ("learned"): in `profile.md`, in Settings → Memory and in `groot memory`. "Why do you think that?" gets the same answer, with your own words while the journal still has them. Facts saved by an older version show only the day. |
 | **Only from you** | It only remembers facts you state yourself, up to 300 characters, links removed, never the same fact twice, at most 200 learned facts. |
 | **Others' text can never become memory** | Once a conversation has read mail, calendar or your screen, a fact is saved only if you said it yourself, word for word, as a statement and not a question; every other use of memory is refused. Learning reads only your own words, never Groot's answers, and never keeps passwords, codes or card numbers. |
 
@@ -192,13 +194,14 @@ To-dos and reminders can link to notebook items by id.
 | --- | --- |
 | **Confirmed writes** | Anything that changes things other people can see (holds, and every tool of a server you added that you haven't marked read) becomes a proposal. Nothing runs until you say so. |
 | **Shown in full** | Every proposal lists the tool, its permission level and every argument, in a fixed order (what it is, then start and end, then the rest). A date-time is also written out in words, above the exact value that runs. |
+| **Says which event** | A proposal to change or cancel an event, or remove a hold, shows that event's title and start as they are now, not just an id. If the event no longer matches when you confirm, nothing is changed. A proposal that leaves out what it needs is not made at all. |
 | **Run exactly as shown** | Confirming runs the stored call exactly; the model is not asked again. |
 | **Where to confirm** | The helper's panel (**Run** / **Reject**, from the menu or the answer), or `groot actions`, `groot confirm <id>` (`--yes` skips the prompt), `groot reject <id>`. |
 | **Expiry** | Unconfirmed proposals expire after `GROOT_ACTION_TTL_MINUTES` (30). |
 | **Re-checked when you confirm** | It refuses if the tool has gone, its permission level has changed, or the proposal expired. Two confirmations at once can't both run. |
-| **History** | `groot history` (or **Changes in the Last Day** in the helper's menu) lists everything Groot changed, oldest first: reminders set or cancelled, to-dos added, ticked off or removed, facts remembered or forgotten, fields typed into, and holds you confirmed. `--days N` looks back up to `GROOT_RETENTION_DAYS`; the menu shows the last 24 hours. |
+| **History** | `groot history` (or **Changes in the Last Day** in the helper's menu) lists everything Groot changed, oldest first: reminders set or cancelled, to-dos added, ticked off or removed, facts remembered, picked up or forgotten, fields typed into, and the holds, events and email you confirmed. A write you confirmed that failed is listed too, marked as failed. `--days N` looks back up to `GROOT_RETENTION_DAYS`; the menu shows the last 24 hours. |
 | **Steps aren't history** | Clicks and keys during a task change nothing Groot keeps, so `groot history` doesn't list them; the usage log counts them by tool name. |
-| **History keeps no text** | For writes that ran without asking, Groot logs only the kind of change, when, and the id of what changed. The text is looked up live, so a reminder you cancelled, a to-do you finished or a fact you made Groot forget shows as "(no longer listed)": forgetting really forgets. Fills show only "Typed into a field". Confirmed holds show what ran, from the proposal you confirmed. Entries are deleted after `GROOT_RETENTION_DAYS`. |
+| **History keeps no text** | For writes that ran without asking, Groot logs only the kind of change, when, and the id of what changed. The text is looked up live, so a reminder you cancelled, a to-do you finished or a fact you made Groot forget shows as "(no longer listed)": forgetting really forgets. Fills show only "Typed into a field". Confirmed writes show what ran, from the proposal you confirmed. Entries are deleted after `GROOT_RETENTION_DAYS`. |
 | **Permission levels** | `read`, `private_write` (Groot's own local data: reminders, to-dos, memory), `local_input` (text the helper types into your focused field, never submitted) and `local_control` (steps on your Mac during a task you asked for, guarded by the helper) run straight away. `reversible_write` and `irreversible_write` need confirmation. `physical` (devices) needs confirmation and is refused after reading other people's text. Memory and to-dos are also refused after reading other people's text. |
 
 ## 8b. MCP servers (Jira, Slack, GitHub, anything)
@@ -220,19 +223,22 @@ All need `GROOT_SCHEDULER_ENABLED=true`. Any job can be run now with
 
 | Feature | Description |
 | --- | --- |
-| **Morning briefing** | Daily at `GROOT_BRIEFING_TIME` (07:30; empty turns it off): today's events in order, then the mail that matters. At most 15 lines, no links. |
+| **Morning briefing** | Daily at `GROOT_BRIEFING_TIME` (07:30; empty turns it off): today's events in order, to-dos and notebook items due today or overdue, then the mail that matters. At most 15 lines, no links. |
 | **Briefing is safe to write** | Groot gathers the data itself; the model that writes the text has no tools at all. |
 | **Briefing covers the gap** | Mail since the last briefing that was sent (or the last day). |
 | **Mail alerts** | Every `GROOT_ALERT_INTERVAL_MINUTES` (10; 0 turns it off): one notification per message an `alert` rule caught, sender and subject only, each message once. No model involved. |
-| **Reminders** | Reminders and to-do nudges, checked every minute ([section 5](#5-reminders-and-to-dos)). |
-| **Nightly clean-up** | At 03:00, deletes old alert records, old proposals and old history entries (after `GROOT_RETENTION_DAYS`). |
+| **Heads-ups** | Checked every 15 minutes: to-dos and notebook items due by tomorrow, notebook items that became overdue, two events at the same time in the next two days, a briefing that failed today, and a server you added that didn't start. One short message titled "Heads up", never read aloud, no model involved. |
+| **Without interrupting** | Each thing is said once, and not at all if the briefing covered it or you wrote it down today. At most `GROOT_HEADS_UPS_PER_DAY` messages (3; 0 turns them off), an hour apart, none in `GROOT_QUIET_HOURS` (22:00-08:00) and none while you are in an event. Reminders you set still arrive on time. |
+| **Reminders** | Reminders and to-do nudges, and how a background run ended, checked every minute ([section 5](#5-reminders-and-to-dos)). |
+| **Nightly clean-up** | At 03:00, deletes old alert and heads-up records, old proposals and old history entries (after `GROOT_RETENTION_DAYS`). |
 | **Sleep-friendly** | A run missed while the Mac slept fires once on wake, not once per missed run. A failing job never stops the others. |
 
 ## 10. Notification channels
 
 Select any combination in **Settings → Notifications** or set a comma-separated
 list such as `GROOT_NOTIFY_CHANNEL=macos,discord`. Each selected channel receives
-briefings, mail alerts, reminders and to-do nudges. The model cannot choose a
+briefings, mail alerts, heads-ups, reminders, to-do nudges and how background
+runs ended. The model cannot choose a
 destination. Groot strips links from every message. `groot notify-test` tests
 all selected channels. See [delivery and retries](always-on.md#1-choose-notification-channels).
 
@@ -296,7 +302,7 @@ all selected channels. See [delivery and retries](always-on.md#1-choose-notifica
 | `todos` | Lists your open to-dos (`--json` for the helper). |
 | `tasks` | Queued, running and recent tasks with their corrections and progress notes, and saved context (`--json`). |
 | `todo-done <id>` | Marks a to-do done. |
-| `run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `reminders`, `learn` or `purge` now. |
+| `run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `heads_up`, `reminders`, `learn` or `purge` now. |
 | `stats` | Weekly usage (`--weeks N`). |
 | `perf` | Where the time goes (`--days N`, `--slowest N`). |
 | `label-mail` / `eval-mail` | Label mail, then score triage. |
@@ -338,7 +344,7 @@ readable only by you.
 
 | File | What's in it |
 | --- | --- |
-| `groot.db` | Usage log, pending proposals, history (kinds and ids only), alert records, briefing records. |
+| `groot.db` | Usage log, pending proposals, history (kinds and ids only), alert, briefing and heads-up records (ids and dates only). |
 | `reminders.db` | Your reminders. |
 | `todos.db` | Your to-dos. |
 | `tasks.db` | Tasks you asked for: title, status, your corrections, progress and context notes. Finished ones go after `GROOT_TASK_RETENTION_DAYS` (7). |
@@ -422,6 +428,8 @@ All in `.env` (see `.env.example`).
 | `GROOT_ALERT_INTERVAL_MINUTES` | `10` | Mail alert checks; 0 turns them off. |
 | `GROOT_RETENTION_DAYS` | `30` | When old records are deleted. |
 | `GROOT_NOTIFY_CHANNEL` | `none` | Comma-separated `macos`, `telegram`, `discord`, or `none` alone. |
+| `GROOT_HEADS_UPS_PER_DAY` | `3` | Heads-ups a day about deadlines, clashes and problems; 0 turns them off. |
+| `GROOT_QUIET_HOURS` | `22:00-08:00` | No heads-ups between these local times; empty: any time. |
 | `GROOT_REMINDERS_ALOUD` | `true` | Chime and speak reminders on the Mac. |
 | `GROOT_TELEGRAM_BOT_TOKEN` / `_CHAT_ID` | empty | Telegram channel. |
 | `GROOT_DISCORD_WEBHOOK_URL` | empty | Discord channel. |
@@ -444,7 +452,8 @@ All in `.env` (see `.env.example`).
 ## 21. Not built (on purpose, or yet)
 
 - Signing in to an MCP server through the browser (OAuth). Servers you add take a token as an env value or header for now.
-- Drafting or sending mail (Groot never gets permission to send).
+- Drafting or changing mail. Sending is off unless you turn it on, and every message is a proposal.
+- Step-by-step progress from inside a background run: it shows how long it has run and its limit, then the report.
 - Devices (lights, locks): later, as a separate server marked `physical`.
 - Steps on a Mac other than the one running the helper, or in the menu bar or the Dock.
 - Looking at the screen on its own: always-on perception is out for good.

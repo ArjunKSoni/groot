@@ -65,6 +65,17 @@ def _on_mac(mac: str, other: str) -> Callable[[], str]:
     return lambda: mac if sys.platform == "darwin" else other
 
 
+def _clock_window(text: str) -> tuple[time, time]:
+    begin, _, end = text.partition("-")
+    try:
+        window = time.fromisoformat(begin.strip()), time.fromisoformat(end.strip())
+    except ValueError:
+        raise ValueError(f"use two local times, HH:MM-HH:MM, not {text!r}") from None
+    if window[0] == window[1]:
+        raise ValueError("HH:MM-HH:MM needs two different times")
+    return window
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="GROOT_",
@@ -254,6 +265,20 @@ class Settings(BaseSettings):
     # With the macos channel, a due reminder also chimes and is read aloud.
     reminders_aloud: bool = setting(
         True, group="Notifications", help="With the macos channel, read due reminders aloud."
+    )
+    # Deadlines coming up, meetings that clash and things that failed (core/jobs/heads_up.py).
+    heads_ups_per_day: int = setting(
+        3,
+        group="Notifications",
+        help="Heads-ups a day about deadlines, clashes and problems, each said once. 0: none.",
+        ge=0,
+        le=20,
+    )
+    quiet_hours: str = setting(
+        "22:00-08:00",
+        group="Notifications",
+        help="No heads-ups between these local times, HH:MM-HH:MM. Empty: any time. "
+        "Reminders you set still arrive.",
     )
 
     # Voice: the runtime (`groot voice`) every client uses: the Mac helper and
@@ -519,9 +544,20 @@ class Settings(BaseSettings):
             time.fromisoformat(value)
         return value
 
+    @field_validator("quiet_hours")
+    @classmethod
+    def _daily_window(cls, value: str) -> str:
+        if value.strip():
+            _clock_window(value)
+        return value.strip()
+
     @cached_property
     def tz(self) -> ZoneInfo:
         return ZoneInfo(self.timezone)
+
+    @property
+    def quiet_window(self) -> tuple[time, time] | None:
+        return _clock_window(self.quiet_hours) if self.quiet_hours else None
 
     @property
     def google_calendar_ids(self) -> list[str]:

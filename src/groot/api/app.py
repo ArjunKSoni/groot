@@ -49,10 +49,17 @@ class HistoryItem(BaseModel):
     what: str
     detail: str
     confirmed: bool
+    failed: bool
 
     @classmethod
     def of(cls, entry: HistoryEntry) -> "HistoryItem":
-        return cls(at=entry.at, what=entry.what, detail=entry.detail, confirmed=entry.confirmed)
+        return cls(
+            at=entry.at,
+            what=entry.what,
+            detail=entry.detail,
+            confirmed=entry.confirmed,
+            failed=entry.failed,
+        )
 
 
 def create_app(settings: Settings, services_factory: ServicesFactory = open_services) -> FastAPI:

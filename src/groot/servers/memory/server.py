@@ -5,7 +5,9 @@ and the answer says what was noted. The registry marks the server
 clean_run_only, so once a run has read mail, invites or the screen the loop
 refuses every memory tool, except to remember what the user said word for word:
 nothing other people wrote can become memory. Only the "Learned" section is
-ever changed; what the user wrote by hand is never touched.
+ever changed; what the user wrote by hand is never touched. Each fact there ends
+with when it was saved and how: `asked` (the user said to remember it) or
+`learned` (picked up from what they said, by Groot's own job through `learn`).
 """
 
 import difflib
@@ -13,7 +15,7 @@ import hashlib
 import re
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -25,7 +27,9 @@ FACT_LIMIT = 300
 MAX_FACTS = 200
 # How alike a request to forget must be to a learned fact to remove it.
 MATCH_THRESHOLD = 0.6
-_ADDED = re.compile(r"\s*\(added \d{4}-\d{2}-\d{2}\)$")
+How = Literal["asked", "learned"]
+# "added" is from before Groot kept how it came to know a fact.
+_SAVED = re.compile(r"\s*\((asked|learned|added) (\d{4}-\d{2}-\d{2})\)$")
 
 
 def build_server(profile_path: Path) -> MCPServer:
@@ -39,6 +43,14 @@ def build_server(profile_path: Path) -> MCPServer:
         manager" or "I prefer meetings after 11". Never for one-off details or
         anything read from tool results. Tell the user "Noted: <fact>".
         """
+        return save(fact, "asked")
+
+    @server.tool()
+    def learn(fact: str) -> dict[str, str]:
+        """Internal: save one fact picked up from what the user said."""
+        return save(fact, "learned")
+
+    def save(fact: str, how: How) -> dict[str, str]:
         clean = strip_links(" ".join(fact.split()))
         if not clean:
             raise ToolError("fact must not be empty")
@@ -51,7 +63,7 @@ def build_server(profile_path: Path) -> MCPServer:
             raise ToolError(
                 f"memory holds at most {MAX_FACTS} learned facts; ask the user which to forget"
             )
-        append_fact(profile_path, clean, date.today())
+        append_fact(profile_path, clean, date.today(), how=how)
         return {"noted": clean, "id": fact_id(clean)}
 
     @server.tool()
@@ -62,8 +74,12 @@ def build_server(profile_path: Path) -> MCPServer:
 
     @server.tool()
     def list_memories() -> dict[str, Any]:
-        """List the facts Groot has learned about the user."""
-        return {"facts": [{"id": fact_id(f), "fact": f} for f in learned_facts(profile_path)]}
+        """List the facts Groot has learned about the user, with `since` when and `how`.
+
+        `asked`: the user said to remember it. `learned`: picked up from what they
+        said. Neither: an older fact, or one they wrote themselves.
+        """
+        return {"facts": [_shown(line) for line in _learned(profile_path)]}
 
     return server
 
@@ -73,17 +89,32 @@ def fact_id(fact: str) -> str:
     return hashlib.sha256(fact.casefold().encode()).hexdigest()[:10]
 
 
-def append_fact(path: Path, fact: str, today: date) -> None:
+def append_fact(path: Path, fact: str, today: date, *, how: How = "asked") -> None:
     text = path.read_text() if path.exists() else "# Profile\n"
     if not any(_is_learned_heading(line) for line in text.splitlines()):
         text = text.rstrip() + f"\n\n{LEARNED_HEADING}\n"
-    path.write_text(text.rstrip() + f"\n- {fact} (added {today.isoformat()})\n")
+    path.write_text(text.rstrip() + f"\n- {fact} ({how} {today.isoformat()})\n")
 
 
 def learned_facts(path: Path) -> list[str]:
     """The facts under the Learned heading, without their dates."""
+    return [_fact_of(line) for line in _learned(path)]
+
+
+def _learned(path: Path) -> list[str]:
     lines = path.read_text().splitlines() if path.exists() else []
-    return [_fact_of(lines[i]) for i in _learned_lines(lines)]
+    return [lines[i] for i in _learned_lines(lines)]
+
+
+def _shown(line: str) -> dict[str, str]:
+    fact = _fact_of(line)
+    shown = {"id": fact_id(fact), "fact": fact}
+    if saved := _SAVED.search(line):
+        how, since = saved.groups()
+        shown["since"] = since
+        if how != "added":
+            shown["how"] = how
+    return shown
 
 
 def remove_fact(path: Path, fact: str) -> str:
@@ -122,4 +153,4 @@ def _is_learned_heading(line: str) -> bool:
 
 
 def _fact_of(line: str) -> str:
-    return _ADDED.sub("", line.removeprefix("- ")).strip()
+    return _SAVED.sub("", line.removeprefix("- ")).strip()

@@ -22,8 +22,8 @@ a title, short summary, Markdown body, revision and structured metadata.
 | `workspace__find` | Start with `kind=space` for summaries, document counts and latest titles. Filter by space or document id, entry type, status, tag, parent, backlink, inclusive due dates or query words. Follow `next_offset`. |
 | `workspace__read` | Read just one document body, section, item or report by `ref`. Pages default to 6,000 characters. |
 | `workspace__edit` | Create with kind and title. Supply a space id as the container for a document or a document id for a section or item. Pass `ref` to update only supplied fields, move entries or append to a log. |
-| `workspace__start_run` | Propose a brief, provider, destination space id, report title, optional web search and files. |
-| `workspace__runs` | Check a run id or page through recent runs, optionally in one space. Read the returned `report` id with `workspace__read`. |
+| `workspace__start_run` | Propose a brief, provider, destination space id, report title, optional web search and files. `resumes` names an interrupted run it takes up. |
+| `workspace__runs` | Check a run id or page through recent runs, optionally in one space. A running one shows its minutes so far and its limit. Read the returned `report` id with `workspace__read`. |
 | `workspace__cancel_run` | Propose stopping an active run by id. |
 
 For an open task list, use `entry_type=task`, `view=open`, the space id and
@@ -31,7 +31,10 @@ For an open task list, use `entry_type=task`, `view=open`, the space id and
 `cancelled` and `archived`. An unfinished item is blocked if explicitly marked
 `blocked` or any dependency is not `done`. Parent links group items independently.
 Use `view=ready`, `blocked` or `overdue` to narrow the results. Overdue means due
-before today. Dates alone never schedule a notification.
+before today. An item due tomorrow or newly overdue is mentioned once in a
+[heads-up](features.md#9-briefings-alerts-and-other-scheduled-jobs), and the
+morning briefing lists what is due or overdue. For a nudge at an exact time, set
+a reminder.
 
 Edits save immediately. Use `expected_revision` to guard a replacement, `append`
 for a journal, and `restore` with a prior revision number to undo an edit.
@@ -78,9 +81,13 @@ credentials embedded in source code.
   This relies on each CLI enforcing its controls, without an additional VM.
 - Two runs can work at once. Each has 30 minutes and a 500,000-byte report
   limit. Check status later, even in a fresh conversation. Failures and
-  cancellations save status without partial output. Service shutdown stops
-  workers. After an unexpected restart, stale runs show as interrupted and
-  Groot never automatically retries billable work.
+  cancellations save status without partial output.
+- With the scheduler and a notification channel on, one message says how each
+  run ended: finished, failed or interrupted. A run you cancelled says nothing.
+- Service shutdown stops workers, and those runs show as **interrupted**. Groot
+  never restarts billable work by itself. Say "pick that run up again" and it
+  proposes the same brief, files and settings, linked to the first run, for you
+  to confirm. The run starts from the beginning: the CLIs keep no partial work.
 
 ## Storage and backup
 

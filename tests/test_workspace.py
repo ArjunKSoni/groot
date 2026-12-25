@@ -1,6 +1,8 @@
 import asyncio
 import json
+import os
 import shutil
+import sqlite3
 import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -11,17 +13,19 @@ import pytest
 from groot.agent.loop import AgentLoop
 from groot.config import Settings
 from groot.core.actions import ActionError, ActionExecutor, ActionResult
+from groot.core.jobs.reminders import ReminderJob
 from groot.errors import ToolError
 from groot.servers.memory.server import build_server as memory_server
 from groot.servers.reminders.store import ReminderStore
 from groot.servers.workspace import agents
 from groot.servers.workspace.server import build_server
-from groot.servers.workspace.store import Notebook
+from groot.servers.workspace.store import SCHEMA, Notebook
 from groot.storage.actions import ActionStatus, ActionStore
 from groot.storage.database import connect
 from groot.storage.writes import WriteLog
 from groot.tools.hub import ToolHub
 from tests.conftest import IST, ScriptedProvider, shipped_spec, text_turn, tool_turn
+from tests.test_jobs import RecordingNotifier
 from tests.test_reminders import hub_over, local
 
 pytestmark = pytest.mark.anyio
@@ -422,17 +426,22 @@ async def test_server_shutdown_stops_running_agent(
 
     # Assert
     assert result.status == ActionStatus.EXECUTED
-    assert book.db.execute("SELECT state FROM runs").fetchone()[0] == "cancelled"
+    assert book.db.execute("SELECT state FROM runs").fetchone()[0] == "interrupted"
+
+
+def left_running(book: Notebook, space: str, *, owner: int | None, started: str) -> None:
+    """A run another copy of the server started and has not finished."""
+    with book.db:
+        book.db.execute(
+            "INSERT INTO runs (id,agent,title,space,state,started,owner)"
+            " VALUES ('abc','claude','Review',?,'running',?,?)",
+            (space, started, owner),
+        )
 
 
 async def test_restart_marks_stale_worker_interrupted(book: Notebook, space: str) -> None:
     # Arrange
-    with book.db:
-        book.db.execute(
-            "INSERT INTO runs (id,agent,title,space,state,started)"
-            " VALUES ('abc','claude','Review',?,'running',?)",
-            (space, book.now()),
-        )
+    left_running(book, space, owner=None, started=book.now())
 
     # Act
     workers = agents.Runs(book, None)
@@ -440,6 +449,172 @@ async def test_restart_marks_stale_worker_interrupted(book: Notebook, space: str
     # Assert
     assert workers.list(None, None, 10, 0)["runs"][0]["state"] == "interrupted"
     assert not workers.tasks
+
+
+async def test_a_second_copy_of_the_server_leaves_a_live_run_alone(
+    book: Notebook, space: str
+) -> None:
+    """`groot bakeoff` starts its own servers while the service works."""
+    # Arrange
+    left_running(book, space, owner=os.getppid(), started=book.now())
+
+    # Act
+    workers = agents.Runs(book, None)
+
+    # Assert
+    assert workers.list(None, None, 10, 0)["runs"][0]["state"] == "running"
+
+
+async def test_a_run_past_its_time_limit_is_over_whoever_has_its_process_id(
+    book: Notebook, space: str
+) -> None:
+    # Arrange
+    yesterday = (datetime.now(IST) - timedelta(days=1)).isoformat()
+    left_running(book, space, owner=os.getppid(), started=yesterday)
+
+    # Act
+    workers = agents.Runs(book, None)
+
+    # Assert
+    assert workers.list(None, None, 10, 0)["runs"][0]["state"] == "interrupted"
+
+
+# Hearing about runs and picking them up again
+
+
+async def deliver(book: Notebook) -> RecordingNotifier:
+    """Two checks of the reminders job, over the workspace server alone."""
+    notifier = RecordingNotifier()
+    async with hub_for(book) as hub:
+        job = ReminderJob(hub=hub, notifier=notifier)
+        await job.run(datetime.now(IST))
+        await job.run(datetime.now(IST))
+    return notifier
+
+
+async def finished_run(
+    book: Notebook, space: str, monkeypatch: pytest.MonkeyPatch, program: str
+) -> str:
+    fake_agent(monkeypatch, program)
+    workers = agents.Runs(book, None)
+    run = await workers.start("claude", "Consensus", space, "Compare", False, ".", [])
+    await workers.tasks[run["id"]]
+    return run["id"]
+
+
+@pytest.mark.parametrize(
+    ("program", "said"),
+    [
+        ("print('Raft wins')", "“Consensus” is ready in your notebook."),
+        (
+            "import sys; sys.exit(1)",
+            "“Consensus” didn't finish. Agent failed. Check CLI version, sign-in and usage limits",
+        ),
+    ],
+)
+async def test_a_run_that_ends_is_told_once(
+    book: Notebook, space: str, monkeypatch: pytest.MonkeyPatch, program: str, said: str
+) -> None:
+    # Arrange
+    await finished_run(book, space, monkeypatch, program)
+
+    # Act
+    notifier = await deliver(book)
+
+    # Assert
+    assert notifier.sent == [("Background run", said)]
+    assert notifier.spoken == []
+
+
+async def test_a_run_you_cancelled_is_not_announced(
+    book: Notebook, space: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    fake_agent(monkeypatch, "import time; time.sleep(60)")
+    workers = agents.Runs(book, None)
+    run = await workers.start("claude", "Consensus", space, "Compare", False, ".", [])
+    await workers.cancel(run["id"])
+
+    # Act
+    notifier = await deliver(book)
+
+    # Assert
+    assert notifier.sent == []
+
+
+async def test_a_running_agent_says_how_long_it_has_been_at_it(book: Notebook, space: str) -> None:
+    # Arrange
+    started = (datetime.now(IST) - timedelta(minutes=6, seconds=5)).isoformat()
+    left_running(book, space, owner=os.getppid(), started=started)
+
+    # Act
+    (run,) = agents.Runs(book, None).list(None, None, 10, 0)["runs"]
+
+    # Assert
+    assert (run["minutes"], run["limit_minutes"]) == (6, 30)
+
+
+async def test_a_run_cut_off_can_be_started_again_from_what_it_was_given(
+    book: Notebook, space: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    fake_agent(monkeypatch, "import time; time.sleep(60)")
+    before = agents.Runs(book, None)
+    cut = await before.start("claude", "Consensus", space, "Compare", True, ".", [])
+    await before.close()
+    fake_agent(monkeypatch, "print('Raft wins')")
+    after = agents.Runs(book, None)
+    (shown,) = after.list(cut["id"], None, 10, 0)["runs"]
+
+    # Act
+    again = await after.start("claude", "Consensus", space, **shown["inputs"], resumes=cut["id"])
+    await after.tasks[again["id"]]
+
+    # Assert
+    assert shown["state"] == "interrupted"
+    assert shown["inputs"] == {"brief": "Compare", "web": True, "directory": ".", "files": []}
+    newest, oldest = after.list(None, None, 10, 0)["runs"]
+    assert (newest["state"], newest["resumes"]) == ("completed", cut["id"])
+    assert oldest["resumed_by"] == again["id"]
+    assert "inputs" not in oldest  # long: only when one run is asked for
+
+
+async def test_a_completed_run_is_not_started_again(
+    book: Notebook, space: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    done = await finished_run(book, space, monkeypatch, "print('Raft wins')")
+    workers = agents.Runs(book, None)
+
+    # Act & Assert
+    with pytest.raises(ToolError, match="cut off"):
+        await workers.start("claude", "Again", space, "Compare", False, ".", [], resumes=done)
+
+
+async def test_runs_from_before_the_upgrade_are_kept_and_not_announced(
+    settings: Settings,
+) -> None:
+    # Arrange
+    old = sqlite3.connect(settings.workspace_path)
+    old.executescript(SCHEMA)
+    with old:
+        old.execute(
+            "INSERT INTO entries VALUES (1,'aaaaaaaaaaaa','space',NULL,'Lab','','','note','open',"
+            "'[]',NULL,'[]',NULL,'[]','2026-12-01','2026-12-01',1)"
+        )
+        old.execute(
+            "INSERT INTO runs (id,agent,title,space,state,started)"
+            " VALUES ('abc','claude','Review','aaaaaaaaaaaa','failed','2026-12-01T10:00:00+05:30')"
+        )
+    old.close()
+
+    # Act
+    book = Notebook(settings.workspace_path, IST)
+    notifier = await deliver(book)
+
+    # Assert
+    assert [r["id"] for r in agents.Runs(book, None).list(None, None, 10, 0)["runs"]] == ["abc"]
+    assert notifier.sent == []
 
 
 async def test_backlog_is_readable_and_deduplicated(

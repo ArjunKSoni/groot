@@ -587,6 +587,12 @@ class AgentLoop:
             log.info("tool %s (%s) denied: the run is tainted", call.name, tool.permission)
             return ToolOutcome(call.id, _DENIED, is_error=True)
         if decision is Decision.CONFIRM:
+            missing = sorted(set(tool.spec.input_schema.get("required", [])) - set(call.arguments))
+            if missing:
+                # It could not run, or would not say in full what it changes.
+                return ToolOutcome(
+                    call.id, f"Not proposed: it needs {', '.join(missing)}.", is_error=True
+                )
             # Never run: store the exact call for the user to confirm or reject.
             action = self._actions.propose(
                 request_id=request_id,
