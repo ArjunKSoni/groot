@@ -76,7 +76,7 @@ undoes (reminders, to-dos, memory in `profile.md`); memory and to-dos are also
 runs only if the user asked for it in their own words, and is otherwise a
 proposal. Never refuse a request, or ask the user to start over, because of what
 the conversation has read. Who asked is decided by `in_own_words`
-(`domain/intent.py`) when the change only repeats them, else by a request with no
+(`domain/intent.py`) for a fact that only repeats them, else by a request with no
 tools (`agent/asked.py`) that is given only what the user said, what was already
 known and the change: never add a tool's result, an answer or the screen to it. The
 learning job (`core/jobs/learn.py`) saves facts too: it is a model session with no tools that
@@ -92,7 +92,8 @@ question it sent, stops for good at Esc, refuses terminals, password managers
 and password fields, and asks the user before a Send/Buy/Delete/Shut Down-style
 click or a Return that sends a message, unless they have just said yes to that
 step (`Consent`): to the card right before it, or, for sending only, by ordering
-it ("submit it") when nothing has changed since. Only a plain yes is a yes
+it ("submit it") when nothing has changed since. It holds in one window, and
+anything else the user says ends it. Only a plain yes is a yes
 (`SpokenAnswer`): any other reply means the step isn't done, and goes to the model
 as the user's own words (`HelperReply.said`), never as a tool's result. Anything that reaches another system or
 other people is at least `reversible_write`. Such a tool becomes a `PendingAction`, shown in full, and

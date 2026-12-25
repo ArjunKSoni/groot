@@ -4,94 +4,155 @@
 // before the step, or their own words, when all they say is to send what is on
 // the screen ("submit it"). Words never stand in for a yes to deleting, paying
 // or anything else that isn't sending. An open microphone hears other people
-// too, so words it picked up count only over a message Groot has just typed.
+// too, so words it picked up count only while the cursor is in a message Groot
+// has just typed, still exactly as it typed it.
 //
-// It covers one step, of the kind they said yes to, in the app they said it
-// about, and only while nothing has changed what would go out.
+// It covers one step, of the kind they said yes to, in the window they said it
+// about, and only while nothing has changed what would go out. Any other
+// answer, or anything else they say to the task, ends it.
 
+import CoreGraphics
 import Foundation
 
+/// Where a step lands: an app, and which of its windows.
+struct Place: Equatable {
+    let app: pid_t
+    let window: CGWindowID
+}
+
+/// A message Groot typed: where, and all the field held once it had. Only ever
+/// kept in memory.
+struct Draft: Equatable {
+    let place: Place
+    let text: String
+}
+
 struct Consent {
-    private struct Given {
-        let commit: Commit
-        let app: pid_t
-    }
-
     /// How long a message Groot typed counts as the one "send it" means.
-    private static let draftLifetime = Duration.seconds(600)
+    private static let draftLifetime = Duration.seconds(180)
+    /// Steps that only look, move the view or draw on Groot's own overlay: what
+    /// a yes was given for is still what is on the screen after one. Asking is
+    /// here too: its answer decides by itself.
+    private static let harmless: Set<String> = [
+        "confirm", "review", "interrupt", "windows", "focus", "annotate", "release_all", "screenshot", "zoom", "wait",
+        "wait_for", "move", "scroll",
+    ]
 
-    private var given: Given?
-    private var draft: (app: pid_t, at: ContinuousClock.Instant)?
+    private var given: (commit: Commit, place: Place)?
+    private var draft: (typed: Draft, at: ContinuousClock.Instant)?
 
-    /// A new question: any earlier yes is over. `deliberate`: it was typed, held
-    /// to talk or said to Groot by name, not just heard by an open microphone.
-    mutating func begin(saying words: String, deliberate: Bool, in app: pid_t?, at now: ContinuousClock.Instant = .now) {
+    /// The user said something to Groot, a question or a word to the running
+    /// task: any earlier yes is over, and this may be a new one. `deliberate`:
+    /// it was typed, held to talk or said to Groot by name, not just heard by an
+    /// open microphone. `field` reads what the field with the cursor holds now.
+    mutating func begin(
+        saying words: String, deliberate: Bool, in place: Place?, field: () -> String?,
+        at now: ContinuousClock.Instant = .now
+    ) {
         given = nil
-        guard let app, SpokenAnswer.ordersSending(words) else { return }
-        let drafted = draft.map { $0.app == app && now - $0.at <= Self.draftLifetime } ?? false
-        if deliberate || drafted { given = Given(commit: .send, app: app) }
+        guard let place, SpokenAnswer.ordersSending(words) else { return }
+        if deliberate || isDraft(in: place, field: field, at: now) { given = (.send, place) }
     }
 
-    /// They said yes to a card about a step of this kind.
-    mutating func approve(_ commit: Commit?, in app: pid_t?) {
-        given = if let commit, let app { Given(commit: commit, app: app) } else { nil }
+    private func isDraft(in place: Place, field: () -> String?, at now: ContinuousClock.Instant) -> Bool {
+        guard let draft, draft.typed.place == place, now - draft.at <= Self.draftLifetime else { return false }
+        return field() == draft.typed.text
     }
 
-    /// Whether they have said yes to a step of this kind, here and now.
-    func covers(_ commit: Commit?, in app: pid_t?) -> Bool {
-        guard let given, let commit, let app else { return false }
-        return given.commit == commit && given.app == app
-    }
-
-    /// Groot typed something there: what would go out is no longer what they saw.
-    mutating func typed(in app: pid_t, at now: ContinuousClock.Instant = .now) {
+    /// They answered a card about a step of this kind. Only a yes stands.
+    mutating func answered(_ answer: CardAnswer, to commit: Commit?, in place: Place?) {
         given = nil
-        draft = (app, now)
+        if answer == .yes, let commit, let place { given = (commit, place) }
     }
 
-    /// A step that may have changed what is on the screen, or the one they said yes to.
+    /// Whether they have said yes to a step of this kind, right here.
+    func covers(_ commit: Commit?, in place: Place?) -> Bool {
+        guard let given, let commit, let place else { return false }
+        return given == (commit, place)
+    }
+
+    /// The step a yes was for is being done: it covers no other.
+    mutating func used(for commit: Commit, in place: Place?) {
+        given = nil
+        if commit == .send, draft?.typed.place.app == place?.app { draft = nil }
+    }
+
+    /// A step is over. `changed` is false when it surely changed nothing: a
+    /// click that found nothing to press, or one that only put the cursor in a
+    /// field. `typed` is the message a "type" step left.
+    mutating func after(_ action: String, changed: Bool, typed: Draft? = nil, at now: ContinuousClock.Instant = .now) {
+        if action == "type" { draft = typed.map { ($0, now) } }
+        if changed, !Self.harmless.contains(action) { given = nil }
+    }
+
+    /// The task is over or was stopped.
     mutating func end() { given = nil }
-
-    /// Something was sent from `app`: what Groot typed there is gone.
-    mutating func sent(from app: pid_t) {
-        given = nil
-        if draft?.app == app { draft = nil }
-    }
 
     /// Part of `Groot --self-test`.
     static func selfTest() -> Bool {
         let now = ContinuousClock.now
-        /// Whether sending in app 1 is covered after `steps`.
-        func sends(_ commit: Commit = .send, in app: pid_t = 1, _ steps: (inout Consent) -> Void) -> Bool {
+        let chat = Place(app: 1, window: 10), other = Place(app: 1, window: 11), mail = Place(app: 2, window: 20)
+        let typed = Draft(place: chat, text: "See you Friday")
+        /// Whether a step of this kind is covered after `steps`.
+        func covered(_ commit: Commit = .send, in place: Place = chat, _ steps: (inout Consent) -> Void) -> Bool {
             var consent = Consent()
             steps(&consent)
-            return consent.covers(commit, in: app)
+            return consent.covers(commit, in: place)
         }
-        func submit(_ consent: inout Consent, deliberate: Bool = true, later: Duration = .zero) {
-            consent.begin(saying: "okay, hit enter and submit it please", deliberate: deliberate, in: 1, at: now + later)
+        func say(
+            _ consent: inout Consent, _ words: String = "okay, hit enter and submit it please", named: Bool = true,
+            in place: Place = chat, field: String? = nil, later: Duration = .zero
+        ) {
+            consent.begin(saying: words, deliberate: named, in: place, field: { field }, at: now + later)
+        }
+        /// Typed by Groot, then "submit it" heard by the open microphone.
+        func overhear(field: String?, in place: Place = chat, later: Duration = .zero, _ between: (inout Consent) -> Void = { _ in })
+            -> Bool
+        {
+            covered(in: place) {
+                $0.after("type", changed: true, typed: typed, at: now)
+                between(&$0)
+                say(&$0, named: false, in: place, field: field, later: later)
+            }
         }
         let checks = [
-            ("told to submit it", sends { submit(&$0) }),
-            ("told to submit it, for another app", !sends(in: 2) { submit(&$0) }),
-            ("told to submit it, never for deleting", !sends(.remove) { submit(&$0) }),
-            ("told to submit it, never for paying", !sends(.pay) { submit(&$0) }),
-            ("heard “submit it” in the room", !sends { submit(&$0, deliberate: false) }),
-            ("heard “submit it” over Groot's own draft", sends { $0.typed(in: 1, at: now); submit(&$0, deliberate: false) }),
-            ("heard it over a draft in another app", !sends { $0.typed(in: 2, at: now); submit(&$0, deliberate: false) }),
-            ("heard it long after the draft", !sends {
-                $0.typed(in: 1, at: now); submit(&$0, deliberate: false, later: .seconds(601)) }),
-            ("heard it after the draft was sent", !sends {
-                $0.typed(in: 1, at: now); $0.sent(from: 1); submit(&$0, deliberate: false) }),
-            ("told to submit it, then Groot typed", !sends { submit(&$0); $0.typed(in: 1, at: now) }),
-            ("told to submit it, then another step", !sends { submit(&$0); $0.end() }),
-            ("a change to make isn't an order", !sends {
-                $0.begin(saying: "change Friday to Monday and send it", deliberate: true, in: 1, at: now) }),
-            ("the next question", !sends {
-                submit(&$0); $0.begin(saying: "what's the weather", deliberate: true, in: 1, at: now) }),
-            ("a yes to the card", sends(.remove) { $0.approve(.remove, in: 1) }),
-            ("a yes to a card about something else", !sends(.pay) { $0.approve(.send, in: 1) }),
-            ("a yes, used once", !sends { $0.approve(.send, in: 1); $0.sent(from: 1) }),
-            ("a yes to a card that commits to nothing", !sends { $0.approve(nil, in: 1) }),
+            ("told to submit it", covered { say(&$0) }),
+            ("told to submit it, for another app", !covered(in: mail) { say(&$0) }),
+            ("told to submit it, for another window", !covered(in: other) { say(&$0) }),
+            ("told to submit it, never for deleting", !covered(.remove) { say(&$0) }),
+            ("told to submit it, never for paying", !covered(.pay) { say(&$0) }),
+            ("a change to make isn't an order", !covered { say(&$0, "change Friday to Monday and send it") }),
+            ("the next question ends it", !covered { say(&$0); say(&$0, "what's the weather") }),
+            ("a correction to the task ends it", !covered { say(&$0); say(&$0, "no, make it Monday") }),
+            ("told again after a correction", covered { say(&$0, "no, make it Monday"); say(&$0) }),
+
+            ("heard “submit it” in the room", !covered { say(&$0, named: false, field: "See you Friday") }),
+            ("heard it over Groot's own message", overhear(field: "See you Friday", later: .seconds(180))),
+            ("heard it long after", !overhear(field: "See you Friday", later: .seconds(181))),
+            ("heard it over a message the user changed", !overhear(field: "See you Friday and bring")),
+            ("heard it once the field is empty", !overhear(field: "")),
+            ("heard it in a field that can't be read", !overhear(field: nil)),
+            ("heard it over another window", !overhear(field: "See you Friday", in: other)),
+            ("heard it after it was sent", !overhear(field: "See you Friday") { $0.used(for: .send, in: chat) }),
+            ("heard it after typing that can't be read", !overhear(field: "See you Friday") {
+                $0.after("type", changed: true, typed: nil, at: now) }),
+
+            ("a yes to the card", covered(.remove) { $0.answered(.yes, to: .remove, in: chat) }),
+            ("a yes to a card about something else", !covered(.pay) { $0.answered(.yes, to: .send, in: chat) }),
+            ("a yes to a card in another window", !covered(.send, in: other) { $0.answered(.yes, to: .send, in: chat) }),
+            ("a yes to a card that commits to nothing", !covered { say(&$0); $0.answered(.yes, to: nil, in: chat) }),
+            ("a yes, used once", !covered { $0.answered(.yes, to: .send, in: chat); $0.used(for: .send, in: chat) }),
+            ("a no to any card ends an order to send", !covered { say(&$0); $0.answered(.no, to: .remove, in: chat) }),
+            ("other words to any card end it", !covered { say(&$0); $0.answered(.said("to Sam"), to: nil, in: chat) }),
+
+            ("then Groot typed", !covered { say(&$0); $0.after("type", changed: true, typed: typed) }),
+            ("then a click", !covered { say(&$0); $0.after("click", changed: true) }),
+            ("then a click that only put the cursor in a field", covered { say(&$0); $0.after("click", changed: false) }),
+            ("then a key", !covered { say(&$0); $0.after("key", changed: true) }),
+            ("then a drag", !covered { say(&$0); $0.after("drag", changed: true) }),
+            ("then an app opened", !covered { say(&$0); $0.after("open", changed: true) }),
+            ("then a look and a scroll", covered { say(&$0); $0.after("screenshot", changed: true); $0.after("scroll", changed: true) }),
+            ("then a stop", !covered { say(&$0); $0.end() }),
         ]
         for (name, ok) in checks { print("\(ok ? "ok  " : "FAIL") consent: \(name)") }
         return checks.allSatisfy { $0.1 }

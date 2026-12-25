@@ -45,8 +45,9 @@ final class Controller {
     private var confirmation: Confirmation?
     /// The yes the user has already given, if it covers the next step.
     private var consent = Consent()
-    /// Whether this step only put the cursor in a text field.
-    private var intoField = false
+    /// Whether this step may have changed what is on the screen: not a click
+    /// that found nothing to press or only put the cursor in a text field.
+    private var changedScreen = true
     weak var voice: VoiceLink?
     private let pointer = ControlPointer()
     /// The app the task works in, kept in front while steps run.
@@ -73,9 +74,6 @@ final class Controller {
     /// Steps that answer with a note alone unless asked for the screen: they
     /// change nothing a screenshot would show (annotations are never in one).
     private static let observeless: Set<String> = ["windows", "focus", "review", "annotate", "release_all"]
-    /// Steps that only look or move the view: what a yes was given for is still
-    /// what is on the screen after one.
-    private static let harmless: Set<String> = observeless.union(["screenshot", "zoom", "wait", "wait_for", "move", "scroll"])
     /// Steps that need no Accessibility: they only look, wait or draw on Groot's own overlay.
     private static let withoutAccessibility: Set<String> = ["screenshot", "zoom", "wait", "review", "annotate", "windows"]
 
@@ -95,8 +93,20 @@ final class Controller {
         if ContinuousClock.now - geometryTaken > Self.geometryLifetime { geometry = nil }
         confirmation?.resolve(.no)
         targetApp = Self.appInUse()
-        consent.begin(saying: words, deliberate: deliberate, in: targetApp?.processIdentifier)
+        heard(words, deliberate: deliberate)
         overlay.change { $0.endQuestion() }
+    }
+
+    /// Something else was said to the running task ("no, make it Monday",
+    /// "submit it"): a yes from before no longer stands, unless this is one.
+    func steered(saying words: String, deliberate: Bool) {
+        if state == .active { heard(words, deliberate: deliberate) }
+    }
+
+    private func heard(_ words: String, deliberate: Bool) {
+        consent.begin(
+            saying: words, deliberate: deliberate, in: place(in: targetApp),
+            field: { [targetApp] in targetApp.flatMap(Self.message) })
     }
 
     /// The question was answered: nothing stays held, annotations not asked
@@ -127,12 +137,37 @@ final class Controller {
 
     /// The answer's text was typed into a field of `app`: a message there is
     /// one Groot wrote, as if a step had typed it.
-    func filled(in app: pid_t) { consent.typed(in: app) }
+    func filled(in app: pid_t) {
+        consent.after("type", changed: true, typed: NSRunningApplication(processIdentifier: app).flatMap(draft))
+    }
+
+    /// What Groot has just typed in `app`, with all the field holds.
+    private func draft(in app: NSRunningApplication) -> Draft? {
+        guard let place = place(in: app), let text = Self.message(in: app), !text.isEmpty else { return nil }
+        return Draft(place: place, text: text)
+    }
+
+    /// What the field with the cursor in `app` holds, if it could be a message:
+    /// not a password or a search.
+    private static func message(in app: NSRunningApplication) -> String? {
+        guard let focus = AX.element(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedUIElementAttribute),
+            !isSecure(focus), AX.string(focus, kAXSubroleAttribute) != kAXSearchFieldSubrole
+        else { return nil }
+        return AX.string(focus, kAXValueAttribute)
+    }
+
+    /// Where in `app` a step lands: `window`, or the app's front one when that
+    /// is not given or is only a menu or pop-up over it.
+    private func place(in app: NSRunningApplication?, _ window: ControlWindow? = nil) -> Place? {
+        guard let pid = app?.processIdentifier else { return nil }
+        let found = window?.layer == 0 ? window : ControlWindow.visible().first { $0.pid == pid && $0.layer == 0 }
+        return found.map { Place(app: pid, window: $0.id) }
+    }
 
     func handle(_ command: JSON) async -> JSON {
         settleTime = .zero
         captureTime = .zero
-        intoField = false
+        changedScreen = true
         let started = ContinuousClock.now
         let action = command["action"] as? String ?? "?"
         var reply: JSON
@@ -148,7 +183,8 @@ final class Controller {
             reply = ["ok": false, "error": (error as? HelperError)?.description ?? "That step failed: \(error)"]
         }
         let worked = (reply["ok"] as? Bool) == true
-        keepConsent(after: action, worked: worked)
+        consent.after(
+            action, changed: changedScreen, typed: worked && action == "type" ? targetApp.flatMap(draft) : nil)
         let total = ContinuousClock.now - started
         // The step's kind and outcome only: its reason may name what is on screen.
         let outcome = worked ? "ok" : reply["said"] == nil ? "refused or failed" : "answered in words"
@@ -158,18 +194,6 @@ final class Controller {
             "capture": Self.ms(captureTime),
         ]
         return reply
-    }
-
-    /// What a step leaves of the user's yes: nothing, unless what they said it
-    /// about is still as it was.
-    private func keepConsent(after action: String, worked: Bool) {
-        switch action {
-        case "confirm", "interrupt": break
-        case "type":
-            if worked, let app = targetApp { consent.typed(in: app.processIdentifier) } else { consent.end() }
-        case "click" where !worked || intoField: break
-        default: if !Self.harmless.contains(action) { consent.end() }
-        }
     }
 
     private func respond(_ command: JSON) async throws -> JSON {
@@ -301,10 +325,13 @@ final class Controller {
         let clicks = min(3, max(1, Int(try Self.number(command, "clicks"))))
         let original: Target
         do {
+            changedScreen = false
             original = try await aim(at: pixel, named: name)
+            changedScreen = true
         } catch {
             // Not in any window: perhaps a menu's name in the menu bar.
             guard button == .left, clicks == 1, let menu = try await menu(at: pixel, named: name) else { throw error }
+            changedScreen = true
             return try await open(menu)
         }
         let decision =
@@ -313,8 +340,8 @@ final class Controller {
             }
         // Only after a confirmation is the target found again: at once, a
         // second search of a busy page (a playing video) only finds it moved.
-        let asked = try await check(decision, in: original.app)
-        intoField = original.isField && decision == .allow
+        let asked = try await check(decision, in: original.app, original.window)
+        changedScreen = !original.isField || decision != .allow
         if asked, button == .left, clicks == 1, let item = original.menuItem {
             // Answering closed the menu, but its item can still be chosen.
             guard MenuBar.title(item) == original.label else {
@@ -420,7 +447,7 @@ final class Controller {
         let button = try MouseButton.named(command["button"])
         let pixel = try Self.pixel(command)
         let original = try await aim(at: pixel, named: nil)
-        let asked = try await check(ControlRules.click(original.spot), in: original.app)
+        let asked = try await check(ControlRules.click(original.spot), in: original.app, original.window)
         let target = asked ? try await verified(original, at: pixel) : original
         let flags = KeyCodes.flags(Set((command["modifiers"] as? [String]) ?? [])).union(held.flags)
         // The pointer stays shown while the button is held, so the user sees where.
@@ -447,7 +474,7 @@ final class Controller {
             let decision = ControlRules.drag(from: start, to: end.spot)
             if decision != .allow {
                 do {
-                    try await check(decision, in: end.app)
+                    try await check(decision, in: end.app, end.window)
                 } catch {
                     // Said no: let go where it was, never on the control it named.
                     releaseHeld()
@@ -471,7 +498,7 @@ final class Controller {
         let found = try await Elements.named(
             name, roles: Elements.fields, in: window, near: CGPoint(x: window.frame.midX, y: window.frame.midY))
         let target = try Target(at: found.center, window: window, app: app)
-        try await check(ControlRules.click(target.spot), in: app)
+        try await check(ControlRules.click(target.spot), in: app, window)
         try checkActive()
         pointer.show(at: found.center)
         defer { pointer.hide() }
@@ -503,7 +530,7 @@ final class Controller {
         let pixels = pairs.map { (x: $0[0].intValue, y: $0[1].intValue) }
         let first = pixels[0], last = pixels[pixels.count - 1]
         let start = try await target(at: first), end = try await target(at: last)
-        let asked = try await check(ControlRules.drag(from: start.spot, to: end.spot), in: end.app)
+        let asked = try await check(ControlRules.drag(from: start.spot, to: end.spot), in: end.app, end.window)
         let source = asked ? try await verified(start, at: first) : start
         if asked { _ = try await verified(end, at: last) }
         let window = source.window
@@ -922,6 +949,8 @@ final class Controller {
     private func review(_ what: String, seconds: Double) async throws -> String {
         let answer = await ask(what, for: Commit(card: what), review: seconds)
         try checkActive()
+        // No objection is no yes: it leaves what they said before as it was.
+        if answer != .yes { consent.end() }
         switch answer {
         case .yes: return "No objection: go ahead."
         case .no: return "The user stopped it: don't do it and say so."
@@ -933,17 +962,14 @@ final class Controller {
     /// that step, so its own check doesn't ask again; and when the user's own
     /// words already told Groot to do it, nothing is asked at all.
     private func confirm(_ what: String) async throws -> String {
-        let commit = Commit(card: what), app = targetApp?.processIdentifier
-        if consent.covers(commit, in: app) { return "The user already told you to: go ahead." }
+        let commit = Commit(card: what), place = place(in: targetApp)
+        if consent.covers(commit, in: place) { return "The user already told you to: go ahead." }
         let answer = await ask(what, for: commit)
         try checkActive()
+        consent.answered(answer, to: commit, in: place)
         switch answer {
-        case .yes:
-            consent.approve(commit, in: app)
-            return "The user said yes: go ahead."
-        case .no:
-            consent.end()
-            return "The user said no: stop and tell them."
+        case .yes: return "The user said yes: go ahead."
+        case .no: return "The user said no: stop and tell them."
         case .said(let words): throw CardReply(said: words)
         }
     }
@@ -1308,24 +1334,28 @@ final class Controller {
     }
 
     /// Goes ahead, or asks the user first unless they have just said yes to this
-    /// (Consent.swift). True when it asked: the screen may have changed while the
-    /// card was up, so the target is looked at again.
+    /// in that window (Consent.swift). True when it asked: the screen may have
+    /// changed while the card was up, so the target is looked at again.
     @discardableResult
-    private func check(_ decision: ControlDecision, in app: NSRunningApplication) async throws -> Bool {
+    private func check(
+        _ decision: ControlDecision, in app: NSRunningApplication, _ window: ControlWindow? = nil
+    ) async throws -> Bool {
         switch decision {
         case .allow: return false
         case .refuse(let reason): throw HelperError(reason)
         case .confirm(let what, let commit):
-            let pid = app.processIdentifier
-            let covered = consent.covers(commit, in: pid)
+            let place = place(in: app, window)
+            let covered = consent.covers(commit, in: place)
             if !covered {
-                switch await ask(what, for: commit) {
+                let answer = await ask(what, for: commit)
+                consent.answered(answer, to: commit, in: place)
+                switch answer {
                 case .yes: try checkActive()
                 case .no: throw HelperError("The user said no to: \(what). Stop and tell them.")
                 case .said(let words): throw CardReply(said: words)
                 }
             }
-            if commit == .send { consent.sent(from: pid) } else { consent.end() }
+            consent.used(for: commit, in: place)
             return !covered
         }
     }

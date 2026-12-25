@@ -116,20 +116,24 @@ class SteerListener:
             # The user paused mid-sentence: ask the whole sentence instead.
             whole = f"{self._asked.rstrip(' .')} {text}"
             self.last = intent
-            self._emit({"event": "steer", "text": whole, "intent": "continue"})
+            self._tell(whole, "continue", woken)
             self._switch(whole)
             return
         if self._switch is not None and intent is Intent.REQUEST and (woken or addressed(text)):
             # A new command: drop the task in hand and do this instead.
             self.last = intent
-            self._emit({"event": "steer", "text": text, "intent": "switch"})
+            self._tell(text, "switch", woken)
             self._switch(text)
             return
         if not (woken or steers(intent)):
             return
         self.last = intent
-        self._emit({"event": "steer", "text": text, "intent": intent.value})
+        self._tell(text, intent.value, woken)
         self._steer(text, intent)
+
+    def _tell(self, text: str, intent: str, named: bool) -> None:
+        """Lets the helper know at once: a yes it holds may no longer stand."""
+        self._emit({"event": "steer", "text": text, "intent": intent, "overhearing": not named})
 
     def close(self) -> None:
         if self._stream is not None:

@@ -262,6 +262,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             voiceQuestion = event.text ?? ""
             control.begin(saying: voiceQuestion, deliberate: event.overhearing == false)
             voice.send("proceed", ["turn": turn, "can_fill": focus != nil])
+        case "steer":
+            // "Okay", "go on" and "then open…" take nothing back.
+            guard voiceAnswering, !["filler", "resume", "queue"].contains(event.intent) else { return }
+            control.steered(saying: event.text ?? "", deliberate: event.overhearing == false)
         case "reply":
             guard voiceAnswering, let reply = event.reply else { return }
             control.end()

@@ -141,7 +141,7 @@ To-dos and reminders can link to notebook items by id.
 | **A window for intervals** | "Every 2 hours from 9 to 6" fires only inside that window each day; a window can run past midnight. Without one, an interval fires around the clock. |
 | **Until** | "…until Friday" ends a repeating reminder after that day. Cancelling one ends the whole series. |
 | **Missed while asleep** | A repeat missed while the Mac slept fires once on wake, then carries on at its next time. |
-| **To-dos from what you say** | "I'll send Ariel the deck Friday" goes on your to-do list, with a due time only if you gave one. Only from your own words: refused in a conversation that read mail, calendar or your screen. |
+| **To-dos from what you say** | "I'll send Ariel the deck Friday" goes on your to-do list, with a due time only if you gave one. Only from your own words: in a conversation that read mail, calendar or your screen, one you didn't ask for is shown to you first. |
 | **To-do nudges** | One nudge ("To-do: …", spoken on the Mac like reminders) when a to-do is due. Overdue ones stay at the top of the list. |
 | **Managing to-dos** | "What's on my list?", "I sent the deck" (done), "drop the deck one" (removed), or the ⌥⇧T panel, or `groot todos` and `groot todo-done <id>`. Done to-dos are deleted after `GROOT_RETENTION_DAYS`. |
 | **List and cancel** | "What reminders do I have?" and "Cancel that reminder" work the same way. |

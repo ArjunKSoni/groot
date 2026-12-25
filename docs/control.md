@@ -232,8 +232,11 @@ box: the steps go to the helper over loopback only.
   recognise.
 - **Answer in your own words.** Once Groot has finished asking, it listens. You
   don't need to hold ⌥/.
-  - A plain yes goes ahead: "yes", "yeah, do it", "press enter, send it", "yes,
-    send it to Ariel". "Send it" is a yes to sending, never to deleting or paying.
+  - A plain yes goes ahead: "yes", "yeah, do it", "press enter, send it", "can
+    you send it?". "Send it" is a yes to sending, never to deleting or paying.
+  - Saying the card back is a yes too ("yes, send it to Ariel"), but only what
+    the card itself says. A word that is only in the message it quotes, or one
+    name of several, is taken as a change.
   - A plain no stops it: "no", "stop", "don't send it".
   - A change, a condition or a question ("yes, but change Friday to Monday") is
     never taken as a yes. The step isn't done, Groot does what you said and asks
@@ -247,12 +250,14 @@ box: the steps go to the helper over loopback only.
 - **You're asked once.** A yes to Groot's question covers the step right after
   it, so the helper doesn't ask again. If you tell Groot to send what is already
   on the screen ("submit it", "press enter, send it"), that is your yes and there
-  is no card. This holds for one step, for sending only, in the app you were in,
-  and only while nothing has changed since: if Groot types, clicks something else
-  or switches app first, it asks. Paying, booking, deleting and shutting down
-  always ask. In a conversation, where the open microphone hears other people
-  too, your words count this way if you say Groot's name, or if Groot wrote the
-  message in that app in the last ten minutes.
+  is no card. This holds for one step, for sending only, in the window you were
+  in, and only while nothing has changed since: if Groot types, clicks something
+  else or switches window first, it asks. A no, a change or anything else you say
+  to the task ends it too. Paying, booking, deleting and shutting down always
+  ask. In a conversation, where the open microphone hears other people too, your
+  words count this way if you say Groot's name, or if the cursor is in a message
+  Groot wrote in the last three minutes and nobody has changed since. In an app
+  that doesn't show Groot what its fields hold, say Groot's name.
 - **Off limits.** Terminals, password managers (Passwords, Keychain Access,
   1Password, Bitwarden and others), System Settings, Activity Monitor and
   Groot itself are never controlled. They're also left out of screenshots, so

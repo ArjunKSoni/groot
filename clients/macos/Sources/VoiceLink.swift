@@ -11,8 +11,11 @@ struct VoiceEvent: Decodable {
     let reply: Reply?
     let turn: Int?
     let id: String?
-    // Of a question: the open microphone heard it, not said to Groot by name.
+    // Of a question or a word to the running task: the open microphone heard
+    // it, not said to Groot by name.
     let overhearing: Bool?
+    // Of a word to the running task: what it does to it ("stop", "correction").
+    let intent: String?
     // Of a reply to a card: it sounds like an answer to it, not other talk.
     let addressed: Bool?
     // A model download: how far along it is, and whether it is in place.
