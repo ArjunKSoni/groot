@@ -239,20 +239,21 @@ Turn it off with `groot settings set voice_early_transcription false`.
 
 ## Speaking while the answer is written
 
-Groot starts speaking with the first sentence of an answer, not after the
-whole answer has come. Voice asks through `POST /events/stream`: the service
-sends each sentence as soon as the model has written it (one JSON line,
-`{"say": ...}`), then the result. Voice says what has come while the rest
-arrives, and speaks everything that came in the meantime in one go, so there
-is no pause between sentences.
+Voice asks through `POST /events/stream`. The service sends each sentence
+of an answer as a JSON line (`{"say": ...}`), then the result. Groot starts
+speaking with the first sentence and batches any sentences that arrive during
+playback. It skips commentary written ahead of a tool call.
 
-Only an answer that will be heard streams. One the model starts with the quiet
-mark (a task on the Mac that plainly worked) is held back, and voice decides
-with the whole result, as before. So is one with another request queued behind
-it ("then open my calendar"), and what the model writes ahead of a step ("I'll
-open Safari") is never said. The microphone that listens for corrections
-closes once the answer begins, and Groot's own words are never taken as a stop
-while it speaks.
+When the microphone picks up a follow-up without Groot's name, playback waits
+for the first model turn to finish. If the words were meant for someone else,
+Groot stays silent and discards the question and step details before they
+reach the trace writer. A quiet response to a successful Mac action also
+waits for the final decision.
+
+Queuing a request before the answer starts keeps the microphone open for
+corrections. If the request arrives after playback begins, Groot speaks the
+new answer once and shows both answers together. Esc, disarming, or interrupting
+Groot while it speaks stops unfinished work for that specific voice turn.
 
 Only the ChatGPT plan provider streams today. With the others the whole answer
 comes at once and is spoken as before.

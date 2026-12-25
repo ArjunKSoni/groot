@@ -26,6 +26,7 @@ import contextlib
 import queue
 import threading
 import time
+import uuid
 from collections import deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -103,6 +104,8 @@ class Spoken:
     writes them, then whatever the whole result leaves to say."""
 
     def __init__(self) -> None:
+        self.turn = uuid.uuid4().hex
+        self.cancelled = threading.Event()
         self._lines: queue.Queue[str | None] = queue.Queue()
         self._said: list[str] = []
         # Something to say has come, or the reply has ended.
@@ -115,7 +118,7 @@ class Spoken:
         return " ".join(self._said)
 
     def add(self, text: str) -> None:
-        if text.strip():
+        if not self.cancelled.is_set() and text.strip():
             self._said.append(text)
             self._lines.put(text)
             self.ready.set()
@@ -190,6 +193,8 @@ class VoiceRuntime:
         self._stop_phrases = phrases(settings.voice_interrupt_phrases) + self._wake_phrases
         self._lock = threading.Lock()
         self._activity: threading.Thread | None = None
+        # Owned by the activity thread, including while the speaker is playing.
+        self._inflight: Spoken | None = None
         self._cancel = threading.Event()
         self._stop_answer = threading.Event()
         self._hold_end = threading.Event()
@@ -347,6 +352,7 @@ class VoiceRuntime:
             if not self._cancel.is_set():
                 self._fail(str(exc))
         finally:
+            self._abandon()
             _discard(self._hold_screen)
 
     def _background(self, work: Callable[..., None], *args: object) -> None:
@@ -400,6 +406,7 @@ class VoiceRuntime:
             if spoken is not None:
                 self._set("speaking")
                 self._speak_reply(spoken)
+        self._abandon()
         self._set("idle")
 
     def _armed(self) -> None:
@@ -536,9 +543,13 @@ class VoiceRuntime:
             if self._ended:
                 if spoken is not None:
                     self._speak_reply(spoken)
+                self._abandon()
                 return
             with self._microphone() as source:
                 over = self._speak_over(source, spoken) if spoken is not None else []
+                # Esc or talking over the answer can end playback before the
+                # service finishes. Stop that turn before hearing another.
+                self._abandon()
                 if over:
                     self._engines.chimes.play(Cue.LISTEN)
                 self._set("listening")
@@ -713,23 +724,26 @@ class VoiceRuntime:
             event["new_conversation"] = True
         if screen:
             event["screen"] = client.take_screen(Path(screen))
-        listener = (
-            self._steer_listener(question) if listen and self._abilities.can_control else None
-        )
         spoken = Spoken()
+        self._inflight = spoken
+        event["voice_turn"] = spoken.turn
+        listener = (
+            self._steer_listener(question, spoken.turn)
+            if listen and self._abilities.can_control
+            else None
+        )
         failure: list[GrootError] = []
-        turn = self._turn
 
         def ask() -> None:
             try:
                 reply = self._service.ask(event, spoken.add)
             except GrootError as exc:
                 failure.append(exc)
-                if spoken.text:
+                if spoken.text and not spoken.cancelled.is_set():
                     # Part of the reply is being said: say what went wrong too.
                     self._emit({"event": "error", "message": f"Groot could not answer. {exc}"})
             else:
-                if turn == self._turn and not self._stop_answer.is_set():
+                if self._inflight is spoken and not self._stop_answer.is_set():
                     self._needs_reset = False
                     self._overheard = reply.get("outcome") == "overheard"
                     self._emit({"event": "reply", "reply": reply})
@@ -739,17 +753,8 @@ class VoiceRuntime:
             finally:
                 spoken.end()
 
-        try:
-            began = self._until_ready(ask, spoken.ready, listener)
-        except _Stopped:
-            # Disarmed or replaced: the service's run must end too, or it keeps
-            # the Mac and takes the user's next words as said to it.
-            if not spoken.ended:
-                self._abandon()
-            raise
-        if not began:
-            if not spoken.ended:
-                self._abandon()
+        if not self._until_ready(ask, spoken.ready, listener):
+            self._abandon()
             self._set("stopped")
             return None
         if failure and not spoken.text:
@@ -760,8 +765,13 @@ class VoiceRuntime:
     def _abandon(self) -> None:
         """Tells the service to stop the run this device stopped waiting for
         (Esc, disarm). Nothing happens if it had already finished."""
+        spoken, self._inflight = self._inflight, None
+        if spoken is None or spoken.ended:
+            return
+        spoken.cancelled.set()
         event: dict[str, object] = {
             "text": "stop",
+            "voice_turn": spoken.turn,
             "client": self._abilities.name,
             "steer": True,
             "can_control": self._abilities.can_control,
@@ -773,10 +783,11 @@ class VoiceRuntime:
 
         self._background(send)
 
-    def _steer_listener(self, asked: str) -> SteerListener:
+    def _steer_listener(self, asked: str, turn: str) -> SteerListener:
         def event(text: str) -> dict[str, object]:
             return {
                 "text": text,
+                "voice_turn": turn,
                 "client": self._abilities.name,
                 "steer": True,
                 "can_control": self._abilities.can_control,

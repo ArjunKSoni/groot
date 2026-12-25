@@ -19,7 +19,13 @@ def talks_over(heard: str, spoken: str, stops: list[list[str]]) -> bool:
     than Groot's own answer says it, so its own voice can't stop it."""
     # The last word may still be forming ("wait" before "waiting").
     settled = words(heard)[:-1]
-    return any(occurrences(settled, stop) > occurrences(words(spoken), stop) for stop in stops)
+    # Most frames contain no stop phrase. Only scan the growing reply if
+    # there's something to distinguish from the speaker's own voice.
+    for stop in stops:
+        count = occurrences(settled, stop)
+        if count and count > occurrences(words(spoken), stop):
+            return True
+    return False
 
 
 def after_interrupt(

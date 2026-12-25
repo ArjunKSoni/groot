@@ -143,7 +143,14 @@ def test_only_the_answer_is_said_when_something_was_written_before_it() -> None:
     assert said == ["It is sunny."]
 
 
-@pytest.mark.parametrize("text", ["[not for me]", "[Not for me]\nThey are on a call. Really."])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[not for me]",
+        "[Not for me]\nThey are on a call. Really.",
+        "They are on a call. [not for me]",
+    ],
+)
 def test_nothing_is_said_to_words_meant_for_someone_else(text: str) -> None:
     # Arrange
     said: list[str] = []
@@ -158,7 +165,7 @@ def test_nothing_is_said_to_words_meant_for_someone_else(text: str) -> None:
     assert said == []
 
 
-def test_an_answer_to_words_said_without_the_name_still_streams() -> None:
+def test_an_unnamed_follow_up_waits_for_classification() -> None:
     # Arrange
     said: list[str] = []
     reply = SpokenReply(said.append, may_stay_quiet=False, overhearing=True)
@@ -167,7 +174,22 @@ def test_an_answer_to_words_said_without_the_name_still_streams() -> None:
     stream(reply, "It is sunny. Enjoy")
 
     # Assert
-    assert said == ["It is sunny."]
+    assert said == []
+
+
+def test_an_accepted_follow_up_is_spoken_in_full() -> None:
+    # Arrange
+    said: list[str] = []
+    reply = SpokenReply(said.append, may_stay_quiet=False, overhearing=True)
+    text = "It is sunny. Enjoy."
+    stream(reply, text)
+
+    # Act
+    whole = reply.finish(text)
+
+    # Assert
+    assert whole
+    assert said == ["It is sunny.", "Enjoy."]
 
 
 @pytest.mark.parametrize(

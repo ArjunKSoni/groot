@@ -298,3 +298,41 @@ def test_values_under_secret_names_are_dropped_whatever_they_hold() -> None:
         "headers": {"X-Auth-Token": REDACTED},
         "title": "Lunch",
     }
+
+
+@pytest.mark.anyio
+async def test_overheard_words_never_reach_the_trace_writer(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    writes: list[str] = []
+    apply = trace_module._apply
+
+    def record(conn: Any, op: str, args: tuple[Any, ...]) -> None:
+        writes.append(str(args))
+        apply(conn, op, args)
+
+    monkeypatch.setattr(trace_module, "_apply", record)
+    trace = TraceLog(settings.trace_db_path, max_pending=1)
+    turn = text_turn("A private reply. [not for me]")
+
+    # Act
+    await ask(settings, trace, "private question", turn, overhearing=True)
+
+    # Assert
+    assert writes
+    assert "private" not in str(writes)
+
+
+@pytest.mark.anyio
+async def test_an_accepted_follow_up_keeps_its_trace(settings: Settings) -> None:
+    # Arrange
+    trace = TraceLog(settings.trace_db_path)
+
+    # Act
+    await ask(settings, trace, "And Friday?", text_turn("Free."), overhearing=True)
+
+    # Assert
+    (entry,) = entries(settings)
+    assert (entry["text"], entry["answer"]) == ("And Friday?", "Free.")
+    assert entry["steps"][-1]["detail"]["text"] == "Free."

@@ -1089,6 +1089,9 @@ class Switching(Device):
             return {"answer": "", "outcome": "stopped"}
         asked = [r for r in self.requests if not r.get("steer")]
         if len(asked) == 1:
+            if say is not None:
+                for sentence in self.streamed:
+                    say(sentence)
             self.stopped.wait(3)
             return {"answer": "[quiet]Stopped."}
         self.sent.set()
@@ -1153,3 +1156,26 @@ def test_esc_stops_the_run_on_the_service_too(device: Device) -> None:
         ("what is on tomorrow?", False),
         ("stop", True),
     ]
+
+
+@pytest.mark.parametrize("armed", [True, False])
+def test_esc_during_streaming_stops_the_service(settings: Settings, armed: bool) -> None:
+    # Arrange
+    device = Switching(settings)
+    device.streamed = ["First sentence."]
+    device.mic.say("Groot, what is on tomorrow?")
+    device.command("arm" if armed else "hold_start")
+    if not armed:
+        device.wait("level")
+        device.command("hold_end")
+    device.wait("speaking")
+
+    # Act
+    device.command("stop")
+    stopped = device.stopped.wait(1)
+    device.runtime.close()
+
+    # Assert
+    assert stopped
+    assert [r["text"] for r in device.requests[1:]] == ["stop"]
+    assert device.requests[0]["voice_turn"] == device.requests[1]["voice_turn"]

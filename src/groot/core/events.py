@@ -33,6 +33,9 @@ class UserMessage(BaseModel):
     # Said while a task was running, to that task: a stop, a pause, a
     # correction or something to do next. Never starts a task of its own.
     steer: bool = False
+    # A voice turn and its steers share this id. A late stop must never
+    # interrupt a different turn, even on the same device.
+    voice_turn: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     # What the voice client spent before asking, in milliseconds: waiting for
     # the pause that ends a question, turning speech into text, and for the Mac
     # helper to take the question. Numbers only, for `groot perf`.

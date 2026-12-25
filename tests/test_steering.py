@@ -585,3 +585,57 @@ async def test_words_not_meant_for_groot_leave_no_task(settings: Settings) -> No
         # Assert
         assert result.outcome == "overheard"
         assert r.store.recent(finished=10) == []
+
+
+async def test_a_late_queue_only_speaks_the_remaining_answer(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    from groot.client import spoken_reply
+
+    began, resume = asyncio.Event(), asyncio.Event()
+    said: list[str] = []
+
+    async def complete(self: SlowSession, on_text: TextSink | None = None) -> ModelTurn:
+        if on_text is None:
+            return text_turn("Calendar open.")
+        on_text("Opened Notes. ")
+        began.set()
+        await resume.wait()
+        on_text("It is empty.")
+        return text_turn("Opened Notes. It is empty.")
+
+    monkeypatch.setattr(SlowSession, "complete", complete)
+    async with rig(settings, []) as r:
+        event = UserMessage(text="open notes", client="voice", can_control=True)
+        task = asyncio.create_task(r.handler.handle(event, say=said.append))
+        await asyncio.wait_for(began.wait(), 2)
+
+        # Act
+        await r.say("then open my calendar", steer=True)
+        resume.set()
+        result = await task
+        remaining = spoken_reply(result.model_dump())
+
+    # Assert
+    assert result.answer == "Opened Notes. It is empty.\nCalendar open."
+    assert " ".join([*said, remaining or ""]).strip() == "Opened Notes. It is empty. Calendar open."
+
+
+async def test_a_late_voice_stop_cannot_cancel_the_next_question(settings: Settings) -> None:
+    # Arrange
+    gate = asyncio.Event()
+    async with rig(settings, [after(gate, text_turn("New answer."))]) as r:
+        current = UserMessage(text="And Friday?", client="voice", voice_turn="a" * 32)
+        stale = UserMessage(text="stop", client="voice", steer=True, voice_turn="b" * 32)
+        task = asyncio.create_task(r.handler.handle(current))
+        await thinking(r)
+
+        # Act
+        stopped = await r.handler.handle(stale)
+        gate.set()
+        result = await task
+
+    # Assert
+    assert stopped.outcome == "ignored"
+    assert result.answer == "New answer."

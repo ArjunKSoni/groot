@@ -47,41 +47,49 @@ class SpokenReply:
         self._held = held
         self._overhearing = overhearing
         self._said: list[str] = []
-        self._text = ""
-        self._sent = 0
-        # Whether it is held back; None until enough has come to tell.
-        self._quiet: bool | None = None
+        self._parts: list[str] = []
+        self._pending: list[str] = []
+        self._quiet = False
 
     def feed(self, delta: str) -> None:
-        """A piece of the reply as the model writes it."""
-        self._text += delta
-        if self._overhearing and NOT_FOR_ME in self._text.lower():
-            self._quiet = True
-        if self._quiet is None:
-            self._settle_mark(final=False)
-        if self._quiet is False:
-            self._send(final=False)
+        """Only scan the new text and the character just before it. A sentence
+        boundary can straddle two deltas, as in "Hello." followed by " "."""
+        if not delta or self._quiet:
+            return
+        self._parts.append(delta)
+        if self._overhearing:
+            # The model can put the marker after a complete sentence.
+            return
+        previous = self._pending[-1][-1:] if self._pending else ""
+        end = 0
+        for match in _BOUNDARY.finditer(previous + delta, len(previous)):
+            end = match.end() - len(previous)
+        if not end:
+            self._pending.append(delta)
+            return
+        self._pending.append(delta[:end])
+        self._send("".join(self._pending))
+        self._pending = [delta[end:]] if end < len(delta) else []
 
     def finish(self, text: str) -> bool:
-        """The turn's whole text: sends what is left. True when the reply went
-        out in full, so the client must not say it again."""
-        if not self._text.strip() or not text.strip().endswith(self._text.strip()):
-            # Not streamed (an adapter that doesn't), or not this reply. What
-            # comes before the answer in `text` was never meant to be said.
-            return self._go_on(text)
-        if self._quiet is None:
-            self._settle_mark(final=True)
-        if self._quiet:
+        """Send what remains once the loop has accepted the final answer."""
+        if self._quiet or (self._overhearing and NOT_FOR_ME in text.lower()):
             return False
-        self._send(final=True)
+        written = "".join(self._parts).strip()
+        if not written or not text.strip().endswith(written):
+            # An adapter that didn't stream, or a retry after a lost connection.
+            return self._go_on(text)
+        self._send(written if self._overhearing else "".join(self._pending))
         return bool(self._said)
 
     def _go_on(self, text: str) -> bool:
         """The reply was cut off after some of it was said, and `text` is it
         written again: says what follows the part already said. False when
         nothing was said, or the words are others, so all of it must be."""
+        if not self._said:
+            return False
         sentences = _sentences(QUIET.sub("", text))
-        if not self._said or self._said[0] not in sentences:
+        if self._said[0] not in sentences:
             return False
         rest = sentences[sentences.index(self._said[0]) :]
         same = 0
@@ -93,40 +101,18 @@ class SpokenReply:
             self._say(sentence)
         return True
 
-    def _settle_mark(self, *, final: bool) -> None:
-        """Decides, once enough has come, whether the reply is held back, and
-        skips the mark when it is not."""
-        start = self._text.lstrip()
-        mark = QUIET_MARK.lower()
-        if len(start) < len(mark) and mark.startswith(start.lower()) and not final:
-            return  # Too little to tell yet.
-        found = QUIET.match(start)
-        if found is None:
-            self._quiet = False
-            return
-        if self._may_stay_quiet:
-            self._quiet = True
-            return
-        if found.end() == len(start) and not final:
-            return  # What follows the mark may still be part of it.
-        self._quiet = False
-        self._sent = len(self._text) - len(start) + found.end()
-
-    def _send(self, *, final: bool) -> None:
-        pending = self._text[self._sent :]
-        end = len(pending)
-        if not final:
-            boundaries = list(_BOUNDARY.finditer(pending))
-            if not boundaries:
+    def _send(self, text: str) -> None:
+        if not self._said:
+            text = text.lstrip()
+            mark = QUIET.match(text)
+            if self._held() or (mark and self._may_stay_quiet):
+                self._quiet = True
                 return
-            end = boundaries[-1].end()
-        if not self._said and self._held():
-            self._quiet = True
-            return
-        for sentence in _sentences(pending[:end]):
+            if mark:
+                text = text[mark.end() :]
+        for sentence in _sentences(text):
             self._said.append(sentence)
             self._say(sentence)
-        self._sent += end
 
 
 def _sentences(text: str) -> list[str]:

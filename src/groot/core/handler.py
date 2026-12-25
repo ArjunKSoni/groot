@@ -87,6 +87,7 @@ class _Active:
     can_control: bool
     # The request that started it: steers and queued requests are linked to it.
     request_id: str
+    voice_turn: str | None
     # Said while it ran, to do once it is done: (task id, request).
     queued: list[_Queued] = field(default_factory=list)
 
@@ -173,6 +174,7 @@ class EventHandler:
             client=event.client,
             kind="steer" if event.steer else "question",
             text=event.text,
+            defer_words=event.overhearing,
             details={
                 "screen": event.screen is not None,
                 "can_fill": event.can_fill,
@@ -185,10 +187,10 @@ class EventHandler:
         token = CURRENT.set(trace.id)
         try:
             result = await self._on_user_message(event, trace, say)
-        except Exception as exc:
+        except (Exception, asyncio.CancelledError) as exc:
             self._trace.end(
                 trace.id,
-                outcome="error",
+                outcome="cancelled" if isinstance(exc, asyncio.CancelledError) else "error",
                 latency_ms=(time.monotonic() - trace.started) * 1000,
                 error=f"{type(exc).__name__}: {exc}",
                 parent=trace.parent,
@@ -248,6 +250,11 @@ class EventHandler:
             trace.timings.add(VOICE + stage, ms)
         fresh, question = fresh_start(event.text)
         intent = classify(question)
+        if event.steer and event.voice_turn is not None:
+            for active in reversed(self._active):
+                if active.voice_turn == event.voice_turn:
+                    return self._steer(trace, active, question, intent)
+            return EventResult(request_id=trace.id, answer="", outcome="ignored", speak=False)
         if self._active and event.steer:
             # To the task on the Mac (the one the voice listener hears over),
             # never a typed question that happens to be running too.
@@ -346,7 +353,7 @@ class EventHandler:
             self._conversations.take_notes(trace.now, in_session=event.in_session)
         )
         self._trace.step(trace.id, "conversation", "follow-up" if trace.followup else "new")
-        active = _Active(Steering(), task_id, event.can_control, trace.id)
+        active = _Active(Steering(), task_id, event.can_control, trace.id, event.voice_turn)
         self._active.append(active)
         await self._set_task(task_id, "active")
         total = AgentRun()
@@ -362,8 +369,13 @@ class EventHandler:
                 active.steering = Steering()
                 active.task_id = task_id
                 await self._set_task(task_id, "active")
-                # Not streamed: the replies are said together, once all is done.
+                # Normally the replies wait for each other. If the queue arrived
+                # after speech began, send only the new answer over that stream.
                 run = await self._ask(trace, event, asked, conversation, active, queued=True)
+                if total.streamed and say is not None:
+                    if run.speak and run.answer:
+                        say(run.answer)
+                    run.streamed = True
                 self._keep_exchange(trace, asked, run, tainted=conversation.state.read_untrusted)
                 total = _combined(total, run)
         finally:
@@ -431,14 +443,12 @@ class EventHandler:
             self._record(trace, run, "error")
             raise
         if run.outcome is Outcome.OVERHEARD:
-            await self._forget_words(trace, active.task_id)
+            await self._drop_overheard_task(active.task_id)
         else:
             await self._set_task(active.task_id, _TASK_STATUS.get(run.outcome, "failed"))
         return run
 
-    async def _forget_words(self, trace: _Trace, task_id: str | None) -> None:
-        """Words that were not meant for Groot are kept nowhere."""
-        self._trace.forget_words(trace.id)
+    async def _drop_overheard_task(self, task_id: str | None) -> None:
         if self._board is None or task_id is None:
             return
         try:

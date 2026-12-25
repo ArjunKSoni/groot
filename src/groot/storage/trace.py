@@ -20,6 +20,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -93,6 +94,7 @@ class Trace:
         kind: str,
         text: str,
         details: Mapping[str, Any] | None = None,
+        defer_words: bool = False,
     ) -> None:
         """A request arrived: what was said (or which job), before any work."""
 
@@ -120,10 +122,6 @@ class Trace:
     ) -> None:
         """The request is answered (or failed). `parent`: the run a steer was said to."""
 
-    def forget_words(self, request_id: str) -> None:
-        """The words weren't meant for Groot: keep that something was heard,
-        never what, nor what the model wrote about it."""
-
     def purge(self, retention: timedelta) -> None:
         """Delete requests and their steps older than `retention`."""
 
@@ -134,9 +132,18 @@ class Trace:
 NO_TRACE = Trace()
 
 
+@dataclass
+class _Deferred:
+    """Keep a possible aside out of the writer queue until it is classified."""
+
+    text: str
+    steps: list[tuple[Any, ...]] = field(default_factory=list)
+
+
 class TraceLog(Trace):
     def __init__(self, path: Path, *, max_pending: int = MAX_PENDING) -> None:
         self._path = path
+        self._deferred: dict[str, _Deferred] = {}
         self._queue: queue.Queue[tuple[str, tuple[Any, ...]] | None] = queue.Queue(max_pending)
         self.dropped = 0
         self._reported = 0
@@ -159,7 +166,11 @@ class TraceLog(Trace):
         kind: str,
         text: str,
         details: Mapping[str, Any] | None = None,
+        defer_words: bool = False,
     ) -> None:
+        if defer_words:
+            self._deferred[request_id] = _Deferred(text)
+            text = ""
         self._put("begin", request_id, time.time(), client, kind, text, details)
 
     def step(
@@ -172,7 +183,14 @@ class TraceLog(Trace):
         duration_ms: float | None = None,
         detail: Mapping[str, Any] | None = None,
     ) -> None:
-        self._put("step", request_id, time.time(), kind, name, status, duration_ms, detail)
+        step = (request_id, time.time(), kind, name, status, duration_ms, detail)
+        pending = self._deferred.get(request_id)
+        if pending is None:
+            self._put("step", *step)
+        elif len(pending.steps) < MAX_PENDING:
+            pending.steps.append(step)
+        else:
+            self.dropped += 1
 
     def end(
         self,
@@ -184,10 +202,17 @@ class TraceLog(Trace):
         error: str | None = None,
         parent: str | None = None,
     ) -> None:
+        pending = self._deferred.pop(request_id, None)
+        if pending is not None:
+            # Only publish words after acceptance. Dropping any queue entry,
+            # including the end, can never leave an aside on disk.
+            if outcome in ("overheard", "error", "cancelled", "stopped"):
+                answer, error = "", None
+            else:
+                self._put("question", request_id, pending.text)
+                for step in pending.steps:
+                    self._put("step", *step)
         self._put("end", request_id, outcome, latency_ms, answer, error, parent)
-
-    def forget_words(self, request_id: str) -> None:
-        self._put("forget_words", request_id)
 
     def purge(self, retention: timedelta) -> None:
         self._put("purge", time.time() - retention.total_seconds())
@@ -274,9 +299,11 @@ def _apply(conn: sqlite3.Connection, op: str, args: tuple[Any, ...]) -> None:
                     request_id,
                 ),
             )
-        case "forget_words":
-            conn.execute("UPDATE requests SET text = '' WHERE id = ?", args)
-            conn.execute("UPDATE steps SET detail = '{}' WHERE request_id = ?", args)
+        case "question":
+            request_id, text = args
+            conn.execute(
+                "UPDATE requests SET text = ? WHERE id = ?", (redact_text(text), request_id)
+            )
         case "purge":
             (cutoff,) = args
             conn.execute(
