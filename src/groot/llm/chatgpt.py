@@ -375,6 +375,7 @@ class ChatGPTSession(LLMSession):
 
         # A reply cut off half way is written again from the start: only as a
         # whole, so its text never follows on from the half already passed on.
+        # What was said of that half is left out by `SpokenReply.finish`.
         response = await self._over_connection(write) or await self._provider.create(
             instructions=self._system,
             input=self._input,

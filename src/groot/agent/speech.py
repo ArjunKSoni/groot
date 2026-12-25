@@ -6,7 +6,8 @@ a step on the Mac may stay unspoken, so it is held back and the client decides
 with the whole reply in hand, as before; anywhere else the mark can't keep a
 reply quiet, so it streams like any other. A reply with another request queued
 behind it is held back too: the client stops listening for corrections once it
-speaks, and the next task still needs them.
+speaks, and the next task still needs them. A reply cut off half way is written
+again from the start by the adapter: what was said of it is not said twice.
 """
 
 import re
@@ -45,7 +46,7 @@ class SpokenReply:
         self._may_stay_quiet = may_stay_quiet
         self._held = held
         self._overhearing = overhearing
-        self._started = False
+        self._said: list[str] = []
         self._text = ""
         self._sent = 0
         # Whether it is held back; None until enough has come to tell.
@@ -67,13 +68,30 @@ class SpokenReply:
         if not self._text.strip() or not text.strip().endswith(self._text.strip()):
             # Not streamed (an adapter that doesn't), or not this reply. What
             # comes before the answer in `text` was never meant to be said.
-            return False
+            return self._go_on(text)
         if self._quiet is None:
             self._settle_mark(final=True)
         if self._quiet:
             return False
         self._send(final=True)
-        return self._started
+        return bool(self._said)
+
+    def _go_on(self, text: str) -> bool:
+        """The reply was cut off after some of it was said, and `text` is it
+        written again: says what follows the part already said. False when
+        nothing was said, or the words are others, so all of it must be."""
+        sentences = _sentences(QUIET.sub("", text))
+        if not self._said or self._said[0] not in sentences:
+            return False
+        rest = sentences[sentences.index(self._said[0]) :]
+        same = 0
+        for before, now in zip(self._said, rest, strict=False):
+            if before != now:
+                break
+            same += 1
+        for sentence in rest[same:]:
+            self._say(sentence)
+        return True
 
     def _settle_mark(self, *, final: bool) -> None:
         """Decides, once enough has come, whether the reply is held back, and
@@ -102,11 +120,14 @@ class SpokenReply:
             if not boundaries:
                 return
             end = boundaries[-1].end()
-        if not self._started and self._held():
+        if not self._said and self._held():
             self._quiet = True
             return
-        for sentence in _BOUNDARY.split(pending[:end]):
-            if sentence.strip():
-                self._started = True
-                self._say(sentence.strip())
+        for sentence in _sentences(pending[:end]):
+            self._said.append(sentence)
+            self._say(sentence)
         self._sent += end
+
+
+def _sentences(text: str) -> list[str]:
+    return [sentence.strip() for sentence in _BOUNDARY.split(text) if sentence.strip()]

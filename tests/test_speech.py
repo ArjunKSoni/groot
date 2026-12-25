@@ -168,3 +168,40 @@ def test_an_answer_to_words_said_without_the_name_still_streams() -> None:
 
     # Assert
     assert said == ["It is sunny."]
+
+
+@pytest.mark.parametrize(
+    ("again", "left"),
+    [
+        ("It is sunny. Take a hat.", ["Take a hat."]),
+        ("It is sunny. Bring water. Enjoy.", ["Bring water.", "Enjoy."]),
+        ("[quiet] It is sunny.", []),
+        ("Let me look.\nIt is sunny. Take a hat.", ["Take a hat."]),
+    ],
+)
+def test_a_reply_written_again_goes_on_from_what_was_said(again: str, left: list[str]) -> None:
+    # Arrange: the connection was lost after "Take a h".
+    said: list[str] = []
+    reply = SpokenReply(said.append, may_stay_quiet=False)
+    stream(reply, "It is sunny. Take a h")
+
+    # Act
+    whole = reply.finish(again)
+
+    # Assert
+    assert whole
+    assert said == ["It is sunny.", *left]
+
+
+def test_a_reply_written_again_in_other_words_is_left_to_the_client() -> None:
+    # Arrange
+    said: list[str] = []
+    reply = SpokenReply(said.append, may_stay_quiet=False)
+    stream(reply, "It is sunny. Take a h")
+
+    # Act
+    whole = reply.finish("It will rain. Stay in.")
+
+    # Assert
+    assert not whole
+    assert said == ["It is sunny."]
