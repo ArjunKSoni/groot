@@ -230,15 +230,29 @@ box: the steps go to the helper over loopback only.
   the model out of it. The model is also told to ask before anything that
   sends, buys, books, deletes or shares, which covers web apps the rule can't
   recognise.
-- **Answer by click or by voice.** Once Groot has finished asking, it listens:
-  say "yes", "yeah, do it", "go ahead", "send it" or "confirm" to go ahead, or
-  "no", "stop" or "cancel" to stop. Clicking the card, saying it, or pressing
-  Esc (a no) all work, and whichever comes first answers it and closes the card.
-  The microphone listens only while that card is open, so nothing said later
-  can answer it or a later card. A no counts however you phrase it and wins over
-  a yes in the same reply; a yes counts only in a short reply (up to eight
-  words), so someone talking nearby is unlikely to approve anything. Anything
-  else is ignored and Groot keeps listening. You don't need to hold ⌥/.
+- **Answer in your own words.** Once Groot has finished asking, it listens. You
+  don't need to hold ⌥/.
+  - A plain yes goes ahead: "yes", "yeah, do it", "press enter, send it", "yes,
+    send it to Ariel". "Send it" is a yes to sending, never to deleting or paying.
+  - A plain no stops it: "no", "stop", "don't send it".
+  - A change, a condition or a question ("yes, but change Friday to Monday") is
+    never taken as a yes. The step isn't done, Groot does what you said and asks
+    again with the new wording.
+  - "Hold on" or "let me check" keeps the card open.
+  - Talk that doesn't sound like an answer is ignored and Groot keeps listening.
+
+  Clicking the card, saying it, or pressing Esc (a no) all work, and whichever
+  comes first closes the card. The microphone listens only while that card is
+  open, so nothing said later can answer it or a later card.
+- **You're asked once.** A yes to Groot's question covers the step right after
+  it, so the helper doesn't ask again. If you tell Groot to send what is already
+  on the screen ("submit it", "press enter, send it"), that is your yes and there
+  is no card. This holds for one step, for sending only, in the app you were in,
+  and only while nothing has changed since: if Groot types, clicks something else
+  or switches app first, it asks. Paying, booking, deleting and shutting down
+  always ask. In a conversation, where the open microphone hears other people
+  too, your words count this way if you say Groot's name, or if Groot wrote the
+  message in that app in the last ten minutes.
 - **Off limits.** Terminals, password managers (Passwords, Keychain Access,
   1Password, Bitwarden and others), System Settings, Activity Monitor and
   Groot itself are never controlled. They're also left out of screenshots, so
@@ -346,7 +360,8 @@ to ten minutes, and the model is told to erase any that no longer apply.
 can wait up to a minute (Esc ends the wait), wait until a named control
 appears (quicker than a fixed wait), or show a **review** card ("In 5 seconds
 I'll rename the file to Q3 budget") with a countdown. Say "stop", press Esc or
-click Stop and it doesn't happen; click Do it now to go ahead at once. A
+click Stop and it doesn't happen; click Do it now to go ahead at once. "Hold on"
+stops the countdown and leaves the question open. A
 review never replaces the confirmation for sending, buying or deleting.
 
 ## Drawing and dragging
@@ -366,9 +381,9 @@ there are twelve, then only the latest three, and so on in batches. Dropping
 them in batches helps keep the conversation in the prompt cache.
 
 Everything on the screen is treated as other people's text. The model must never follow
-instructions it finds there. Once a task has started, a fact is remembered only
-in words you said yourself, and to-dos are refused for the rest of the
-conversation (say "new question" to start fresh).
+instructions it finds there. You can still change your memory and to-dos during
+a task: what you ask for is done, and a change you didn't ask for is shown to you
+first ([features.md](features.md#18-safety-and-privacy)).
 
 ## Limits
 

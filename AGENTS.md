@@ -72,9 +72,13 @@ decided by the service.
 A tool above `local_control` never runs inside the loop. `private_write` is
 only for changes to Groot's own local data that nobody else sees and one call
 undoes (reminders, to-dos, memory in `profile.md`); memory and to-dos are also
-`clean_run_only`, so they come only from the user's own words. The one exception
-is `memory__remember` with a fact the user said word for word in that
-conversation (`in_own_words` in `domain/intent.py`), whatever else it read. The
+`asked_only`: once a conversation has read other people's text, a change to them
+runs only if the user asked for it in their own words, and is otherwise a
+proposal. Never refuse a request, or ask the user to start over, because of what
+the conversation has read. Who asked is decided by `in_own_words`
+(`domain/intent.py`) when the change only repeats them, else by a request with no
+tools (`agent/asked.py`) that is given only what the user said, what was already
+known and the change: never add a tool's result, an answer or the screen to it. The
 learning job (`core/jobs/learn.py`) saves facts too: it is a model session with no tools that
 is given only what the user said, never an answer or a tool's result. `local_input` is
 only text the client types into the field the user had focused: it never
@@ -86,7 +90,11 @@ task they asked for, offered only when the event says `can_control`. The
 helper is its guard, in Swift (`ControlRules`): it acts only while answering a
 question it sent, stops for good at Esc, refuses terminals, password managers
 and password fields, and asks the user before a Send/Buy/Delete/Shut Down-style
-click or a Return that sends a message. Anything that reaches another system or
+click or a Return that sends a message, unless they have just said yes to that
+step (`Consent`): to the card right before it, or, for sending only, by ordering
+it ("submit it") when nothing has changed since. Only a plain yes is a yes
+(`SpokenAnswer`): any other reply means the step isn't done, and goes to the model
+as the user's own words (`HelperReply.said`), never as a tool's result. Anything that reaches another system or
 other people is at least `reversible_write`. Such a tool becomes a `PendingAction`, shown in full, and
 runs only through `core/actions.py` after the user confirms it, exactly as
 stored.
@@ -138,9 +146,9 @@ patches. Never execute agent output or let the model select a shell command.
   screenshots never; it is owner-only and deleted after `trace_retention_days`.
   Recording only queues: redaction and writing happen on its own thread,
   never on the path of an answer.
-- Nothing read from mail, calendar or the screen is ever written to `profile.md`
-  or the to-do list: the memory and to-dos servers are `clean_run_only`, and the
-  loop's one exception checks the fact against the user's own words.
+- Nothing read from mail, calendar or the screen is written to `profile.md` or
+  the to-do list unless the user asked for exactly that or confirmed it on a card
+  that shows it: the memory and to-dos servers are `asked_only`.
 - The screen is read only by the helper: when the user presses the screen
   hotkey (or ticks the box), at the start of a task the user asked for on their
   Mac that is about what is on the screen (`looks_at_screen`, never a request

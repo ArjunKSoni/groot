@@ -35,7 +35,7 @@ from typing import Any, Protocol
 
 from groot import client
 from groot.config import Settings
-from groot.domain.intent import Intent, classify, pause_scale
+from groot.domain.intent import Intent, answers, classify, pause_scale
 from groot.errors import GrootError, VoiceError
 from groot.voice.audio import FRAME_SECONDS, FrameSource, loudness
 from groot.voice.barge import after_interrupt, listen_over
@@ -206,6 +206,8 @@ class VoiceRuntime:
         # Set while the helper needs the microphone or the speaker (a
         # confirmation card): a task's steer listener lets go of it meanwhile.
         self._yield_mic = threading.Event()
+        # What the helper's card on screen asks, to tell an answer from other talk.
+        self._card = ""
         # What was heard was meant for someone else: wait for the name again.
         self._overheard = False
         # The session ended from a steer ("that's all"): sleep after the answer.
@@ -294,7 +296,8 @@ class VoiceRuntime:
                     self._accepted.set()
             case "say":
                 self._yield_mic.set()
-                self._background(self._say, str(command.get("text", "")), command.get("id"))
+                self._card = str(command.get("text", ""))
+                self._background(self._say, self._card, command.get("id"))
             case "hear_one":
                 self._yield_mic.set()
                 self._hear_stop.set()
@@ -664,7 +667,17 @@ class VoiceRuntime:
                         if endpointer.finished(at):
                             text = stream.finish()
                             if not stop.is_set():
-                                self._emit({"event": "heard_one", "text": text, "id": identifier})
+                                self._emit(
+                                    {
+                                        "event": "heard_one",
+                                        "text": text,
+                                        "id": identifier,
+                                        # More than a yes or no counts only when it is
+                                        # said to the card, not to someone in the room.
+                                        "addressed": contains(text, self._wake_phrases)
+                                        or answers(text, self._card),
+                                    }
+                                )
                             return
                 finally:
                     if stop.is_set():
@@ -698,7 +711,14 @@ class VoiceRuntime:
         self._turn += 1
         self._accepted.clear()
         self._can_fill = self._abilities.can_fill
-        self._emit({"event": "heard", "text": question, "turn": self._turn})
+        self._emit(
+            {
+                "event": "heard",
+                "text": question,
+                "turn": self._turn,
+                "overhearing": overhearing,
+            }
+        )
         timings, self._timings = self._timings, {}
         waited = time.monotonic()
         if self._abilities.can_control or self._abilities.can_fill:

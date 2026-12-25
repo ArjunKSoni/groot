@@ -132,6 +132,8 @@ struct Proposal: Decodable {
     let tool: String
     let permission: String
     let arguments: [String: JSONValue]
+    /// Proposed after reading other people's text, which may have asked for it.
+    let tainted: Bool?
 
     /// The tool in words: `create_hold` is "Create hold".
     var title: String { Self.words(tool) }
@@ -145,6 +147,7 @@ struct Proposal: Decodable {
             return "Stops the run. Any usage so far still counts."
         }
         return switch permission {
+        case "private_write": "Changes only what Groot keeps for you. You can undo it."
         case "reversible_write": "Changes something outside Groot. You can undo it."
         case "irreversible_write": "Changes something outside Groot. It can't be undone."
         case "physical": "Acts on something in the physical world."

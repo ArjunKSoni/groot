@@ -8,6 +8,7 @@ from groot.domain.intent import (
     UNFINISHED,
     Intent,
     addressed,
+    answers,
     classify,
     in_own_words,
     looks_at_screen,
@@ -124,6 +125,35 @@ def test_the_end_of_turn_pause_follows_the_words(partial: str, scale: float) -> 
 def test_a_new_command_is_told_from_talk_around_the_user(said: str, meant: bool) -> None:
     # Act
     got = addressed(said)
+
+    # Assert
+    assert got is meant
+
+
+CARD = "Should I send 'See you Friday at the office' to Ariel in Slack?"
+
+
+@pytest.mark.parametrize(
+    ("said", "meant"),
+    [
+        ("yes, but change Friday to Monday", True),
+        ("no, send it to Sam instead", True),
+        ("actually make it Monday", True),
+        ("change the day to Monday", True),
+        ("add a smiley at the end", True),
+        ("Ariel is away, use the channel", True),  # names what the card names
+        ("wait, is that the right Ariel?", True),
+        ("what do you want for dinner", False),
+        ("he said he would call later", False),
+        ("the game was great last night", False),
+        ("hmm okay", False),
+        ("", False),
+        ("send " + "and then he told me about it " * 6, False),  # someone's story
+    ],
+)
+def test_an_answer_to_a_card_is_told_from_talk_around_the_user(said: str, meant: bool) -> None:
+    # Act
+    got = answers(said, CARD)
 
     # Assert
     assert got is meant

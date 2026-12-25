@@ -45,8 +45,8 @@ values. Links point at document ids. To-dos and reminders accept an optional
 automatic changes to completion or notifications. No link text goes to notifications.
 
 All workspace results are untrusted, including summaries and reports. As with
-mail, after using the workspace, start a new question before changing memory
-or to-dos. You can give the id in the new question.
+mail, once a conversation has used the workspace, a change to memory or to-dos
+is made if you asked for it and shown to you first if you didn't.
 
 ## Delegation and permissions
 

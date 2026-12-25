@@ -142,8 +142,8 @@ English you speak, since a recognizer for another accent mishears names and
 short words ("tabs" as "times").
 
 An armed session supports the same Mac fills and guarded steps as a hold.
-For screen questions, disarm and hold **⌥⇧S**. A spoken yes or no applies
-only to a visible Mac step confirmation. Pending writes always require
+For screen questions, disarm and hold **⌥⇧S**. A spoken answer (a yes, a no, or
+[what to change](control.md)) applies only to a visible Mac step confirmation. Pending writes always require
 separate review on the Mac or phone.
 
 ## Music and other sound

@@ -779,6 +779,8 @@ async def _bakeoff(settings: Settings, questions_path: Path, provider_names: str
 
 def _print_proposal(proposal: dict[str, Any]) -> None:
     print(f"Proposed action {proposal['id']}: {proposal['tool']} ({proposal['permission']})")
+    if proposal.get("tainted"):
+        print("Groot had read other people's text before this: check it is what you want.")
     if proposal["tool"] == "workspace__start_run":
         print("Shares the brief and listed files with the agent provider. Usage may cost money.")
         print(json.dumps(proposal["arguments"], indent=2, ensure_ascii=False, sort_keys=True))

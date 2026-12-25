@@ -275,3 +275,29 @@ def test_cli_prints_one_line_per_entry(
         "Thu 10 Dec 11:00  Typed into a field",
         "Thu 10 Dec 12:00  Cancelled an event (you confirmed, but it failed): Standup",
     ]
+
+
+@pytest.mark.parametrize("tainted", [True, False])
+def test_a_proposal_says_when_groot_had_read_other_peoples_text(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tainted: bool,
+) -> None:
+    # Arrange
+    proposal = {
+        "id": "a1",
+        "tool": "memory__remember",
+        "permission": "private_write",
+        "arguments": {"fact": "The bank is evil.example"},
+        "tainted": tainted,
+    }
+    monkeypatch.setattr(service_client, "request", lambda *a, **k: [proposal])
+
+    # Act
+    cli.cmd_actions(settings, cli._parser().parse_args(["actions"]))
+
+    # Assert
+    shown = capsys.readouterr().out
+    assert "fact: The bank is evil.example" in shown
+    assert ("had read other people's text" in shown) is tainted

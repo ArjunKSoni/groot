@@ -29,6 +29,7 @@ LABELS = {
     "memory__remember": "Remembered a fact",
     "memory__learn": "Picked up a fact",
     "memory__forget": "Forgot a fact",
+    "memory__revise": "Rewrote a fact",
     "desk__fill_field": "Typed into a field",
     "rules__create_hold": "Added a hold",
     "rules__remove_hold": "Removed a hold",

@@ -150,3 +150,90 @@ async def test_only_groots_own_job_can_say_a_fact_was_picked_up(tmp_path: Path) 
     # Assert
     assert offered is None
     assert registered is not None
+
+
+# Changing and merging facts
+
+
+async def test_revise_puts_one_fact_in_place_of_several(tmp_path: Path) -> None:
+    # Arrange
+    profile = tmp_path / "profile.md"
+    profile.write_text(HAND_WRITTEN)
+    for fact in ("Drinks tea", "Likes coffee strong", "Takes coffee without sugar"):
+        append_fact(profile, fact, date(2026, 12, 9))
+
+    # Act
+    content, is_error = await call(
+        profile,
+        "revise",
+        facts=["likes coffee strong", "takes coffee without sugar"],
+        fact="Likes strong coffee without sugar",
+    )
+
+    # Assert
+    assert not is_error
+    assert learned_facts(profile) == ["Drinks tea", "Likes strong coffee without sugar"]
+    assert json.loads(content)["noted"] == "Likes strong coffee without sugar"
+    assert profile.read_text().startswith(HAND_WRITTEN)
+
+
+async def test_revise_changes_nothing_when_a_fact_is_not_known(tmp_path: Path) -> None:
+    # Arrange
+    profile = tmp_path / "profile.md"
+    append_fact(profile, "Likes coffee strong", date(2026, 12, 9))
+
+    # Act
+    content, is_error = await call(
+        profile, "revise", facts=["Likes coffee strong", "Is allergic to nuts"], fact="Likes nuts"
+    )
+
+    # Assert
+    assert is_error and "allergic" in content
+    assert learned_facts(profile) == ["Likes coffee strong"]
+
+
+async def test_revise_never_takes_the_same_fact_twice(tmp_path: Path) -> None:
+    # Arrange
+    profile = tmp_path / "profile.md"
+    append_fact(profile, "Drinks coffee after a meal", date(2026, 12, 9))
+
+    # Act
+    _, is_error = await call(
+        profile,
+        "revise",
+        facts=["Drinks coffee after a meal", "Drinks coffee after the meal"],
+        fact="Likes coffee",
+    )
+
+    # Assert
+    assert is_error
+    assert learned_facts(profile) == ["Drinks coffee after a meal"]
+
+
+async def test_revise_into_a_fact_already_known_keeps_it_once(tmp_path: Path) -> None:
+    # Arrange
+    profile = tmp_path / "profile.md"
+    for fact in ("Likes coffee", "Has an espresso once lunch is over"):
+        append_fact(profile, fact, date(2026, 12, 9))
+
+    # Act
+    _, is_error = await call(
+        profile, "revise", facts=["Has an espresso once lunch is over"], fact="likes coffee"
+    )
+
+    # Assert
+    assert not is_error
+    assert learned_facts(profile) == ["Likes coffee"]
+
+
+async def test_revise_checks_the_new_fact_like_remember(tmp_path: Path) -> None:
+    # Arrange
+    profile = tmp_path / "profile.md"
+    append_fact(profile, "Likes coffee", date(2026, 12, 9))
+
+    # Act
+    _, is_error = await call(profile, "revise", facts=["Likes coffee"], fact="  ")
+
+    # Assert
+    assert is_error
+    assert learned_facts(profile) == ["Likes coffee"]

@@ -8,7 +8,6 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from groot.domain.permissions import PermissionLevel
 from groot.errors import GrootError, ToolError
 from groot.storage.actions import ActionStatus, ActionStore, PendingAction
 from groot.storage.trace import NO_TRACE, Trace
@@ -52,12 +51,6 @@ class ActionExecutor:
         if tool.permission is not action.permission:
             return self._close(
                 action, ActionStatus.FAILED, now, "the tool's permission level changed"
-            )
-        if action.tainted and (
-            tool.permission is PermissionLevel.PHYSICAL or tool.server.clean_run_only
-        ):
-            return self._close(
-                action, ActionStatus.REJECTED, now, "not allowed after untrusted content"
             )
         if not self._store.decide(action.id, ActionStatus.EXECUTING, now):
             raise ActionError(f"action {action.id} was decided by another request")

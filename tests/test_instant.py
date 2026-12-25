@@ -246,6 +246,22 @@ async def test_a_refused_step_is_said_aloud(settings: Settings) -> None:
 
 
 @pytest.mark.anyio
+async def test_a_card_answered_with_a_change_goes_to_the_model(settings: Settings) -> None:
+    # Arrange
+    helper = FakeHelper(said={"key": "change Friday to Monday first"})
+
+    async with groot(settings, helper) as g:
+        # Act
+        result = await g.ask("press enter", in_session=True)
+
+    # Assert
+    assert result.answer == "From the model."
+    (asked,) = g.provider.user_texts
+    assert "press enter" in asked
+    assert "change Friday to Monday first" in asked
+
+
+@pytest.mark.anyio
 async def test_a_scroll_that_moved_nothing_is_said_aloud(settings: Settings) -> None:
     # Arrange
     helper = FakeHelper(note=f"Scrolled. {UNCHANGED}")

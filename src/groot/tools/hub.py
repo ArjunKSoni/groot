@@ -58,6 +58,9 @@ class CallResult:
     # A Mac step's closing line for the user, when the model said the step ends
     # the task and it visibly worked. Only from Groot's own servers.
     finished: str | None = None
+    # What the user answered a Mac step's card with, in their own words, instead
+    # of yes or no: the step was not done. Only from Groot's own servers.
+    said: str = ""
 
 
 _RUNS_UNASKED = frozenset({PermissionLevel.READ, PermissionLevel.PRIVATE_WRITE})
@@ -242,7 +245,8 @@ class ToolHub:
             is_error=result.is_error,
             image=image,
             timings=_timings(structured),
-            finished=_finished(structured),
+            finished=_line(structured, "finished"),
+            said=_line(structured, "said") or "",
         )
 
 
@@ -260,10 +264,10 @@ def _timings(structured: object) -> dict[str, int]:
     }
 
 
-def _finished(structured: object) -> str | None:
-    """The closing line a Mac step carried, if it ends the task."""
-    finished = structured.get("finished") if isinstance(structured, dict) else None
-    return finished if isinstance(finished, str) and finished else None
+def _line(structured: object, name: str) -> str | None:
+    """A line of text a first-party server put in its structured result."""
+    line = structured.get(name) if isinstance(structured, dict) else None
+    return line if isinstance(line, str) and line else None
 
 
 def _reason(exc: BaseException) -> str:

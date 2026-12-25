@@ -12,6 +12,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from groot.config import REPO_ROOT, Effort, Settings
 from groot.domain.calendar import HoldCalendar
+from groot.errors import LLMError
 from groot.integrations.google.mcp import GoogleMCP
 from groot.integrations.google.oauth import GoogleTokenStore, OAuthClient
 from groot.llm.base import (
@@ -178,11 +179,12 @@ class ScriptedProvider(BaseLLMProvider):
         self,
         settings: Settings,
         turns: list[ModelTurn],
-        structured: list[dict[str, Any]] | None = None,
+        structured: Sequence[dict[str, Any] | LLMError] = (),
     ) -> None:
         super().__init__(settings)
         self.turns = turns
-        self.structured = structured or []
+        # Answers to structured requests; an error in the list is raised.
+        self.structured = list(structured)
         # Whether turns stream their text to the loop, as the ChatGPT adapter does.
         self.streams = False
         self.prompts: list[str] = []
@@ -212,25 +214,37 @@ class ScriptedProvider(BaseLLMProvider):
     ) -> StructuredResult:
         self.systems.append(system)
         self.prompts.append(prompt)
-        return StructuredResult(data=self.structured.pop(0), usage=Usage(50, 10))
+        answer = self.structured.pop(0)
+        if isinstance(answer, LLMError):
+            raise answer
+        return StructuredResult(data=answer, usage=Usage(50, 10))
 
 
 class FakeHelper:
     """The Mac helper: records each step and answers `note` with a screenshot of
-    `app` in front, or refuses with `refusal`."""
+    `app` in front, or refuses with `refusal`. A step whose action is in `said`
+    puts up a card, which the user answers in those words."""
 
     def __init__(
-        self, refusal: str | None = None, *, app: str = "Google Chrome", note: str = "Done."
+        self,
+        refusal: str | None = None,
+        *,
+        app: str = "Google Chrome",
+        note: str = "Done.",
+        said: dict[str, str] | None = None,
     ) -> None:
         self.commands: list[dict[str, Any]] = []
         self._refusal = refusal
         self._note = note
+        self._said = said or {}
         self.screen = Screenshot(image_base64="AAAA", width=1568, height=980, app=app)
 
     async def send(self, command: dict[str, Any]) -> HelperReply:
         self.commands.append(command)
         if self._refusal:
             raise ToolError(self._refusal)
+        if words := self._said.get(command["action"]):
+            return HelperReply(note="Not done.", said=words)
         if command["action"] == "confirm":
             return HelperReply(note="The user said yes.")
         if command.get("observe") is False:
