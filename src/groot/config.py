@@ -192,6 +192,20 @@ class Settings(BaseSettings):
     servers_file: Path = setting(
         REPO_ROOT / "config" / "servers.toml", group="Advanced", help="The tool server registry."
     )
+    # The journal (storage/journal.py): each question and its answer in two short,
+    # redacted lines, so a new conversation knows what came before it.
+    journal_days: int = setting(
+        30,
+        group="General",
+        help="Days Groot remembers what you asked and what it answered. 0: not at all.",
+        ge=0,
+    )
+    learn_from_talk: bool = setting(
+        True,
+        group="General",
+        help="Learn lasting facts about you from what you say, without being told to.",
+    )
+
     # The conversation trace (storage/trace.py): questions, replies and each
     # step, redacted, for the Logs window. Owner-only, written off the answer's path.
     trace_enabled: bool = setting(
@@ -520,6 +534,15 @@ class Settings(BaseSettings):
     @property
     def trace_db_path(self) -> Path:
         return self.data_dir / "trace.db"
+
+    @property
+    def journal_path(self) -> Path:
+        return self.data_dir / "journal.db"
+
+    @property
+    def learns(self) -> bool:
+        """Whether facts are learned from what the user says: it reads the journal."""
+        return self.learn_from_talk and self.journal_days > 0
 
     @property
     def profile_path(self) -> Path:

@@ -11,6 +11,7 @@ arrives meanwhile waits its turn in the lane.
 import asyncio
 import contextlib
 import logging
+import sqlite3
 import time
 import uuid
 from collections.abc import Coroutine, Mapping
@@ -32,12 +33,14 @@ from groot.core.events import (
     UserMessage,
 )
 from groot.core.jobs.base import Job, JobResult
+from groot.core.recap import recap_for
 from groot.core.tasks import TaskBoard
 from groot.domain.intent import Intent, classify, looks_at_screen, without_queue_words
 from groot.domain.text import truncate
 from groot.domain.timing import VOICE, Timings
 from groot.errors import ConfigError, GrootError
 from groot.memory.profile import load_profile
+from groot.storage.journal import Journal
 from groot.storage.request_log import (
     INSTANT_PROVIDER,
     OTHER,
@@ -58,6 +61,8 @@ _STEERED = {
     Intent.REQUEST: "Got it.",
 }
 TITLE_LIMIT = 80
+# Instant commands worth remembering: a scroll or what was typed is not.
+_KEPT_STEPS = frozenset({"open_app", "open_url"})
 
 
 log = logging.getLogger(__name__)
@@ -94,6 +99,8 @@ class _Trace:
     now: datetime
     screen: bool = False
     followup: bool = False
+    # The user said "new question": nothing from before is brought back.
+    fresh: bool = False
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
     started: float = field(default_factory=time.monotonic)
     # The run a steer was said to, for the trace.
@@ -120,8 +127,10 @@ class EventHandler:
         jobs: Mapping[JobName, Job],
         board: TaskBoard | None = None,
         trace: Trace = NO_TRACE,
+        journal: Journal | None = None,
     ) -> None:
         self._settings = settings
+        self._journal = journal
         self._board = board
         self._agent = agent
         self._log = request_log
@@ -247,6 +256,7 @@ class EventHandler:
             return EventResult(request_id=trace.id, answer="", outcome="ignored", speak=False)
         if fresh or event.new_conversation:
             self.forget_conversation()
+        trace.fresh = fresh
         if not question.strip():
             return EventResult(request_id=trace.id, answer="Okay, new question.", outcome="ok")
         if event.can_control and self._settings.instant_commands and not self._lane.locked():
@@ -319,6 +329,8 @@ class EventHandler:
         trace.followup = conversation is not None
         if conversation is None:
             conversation = self._start(in_session=event.in_session).conversation
+            if not trace.fresh:
+                self._look_back(trace, conversation, question)
         conversation.notes.extend(
             self._conversations.take_notes(trace.now, in_session=event.in_session)
         )
@@ -330,6 +342,7 @@ class EventHandler:
         asked = question
         try:
             run = await self._ask(trace, event, question, conversation, active)
+            self._keep_exchange(trace, question, run, tainted=conversation.state.read_untrusted)
             total = _combined(total, run)
             while run.outcome is Outcome.OK and active.queued and not active.steering.stopped:
                 entry = active.queued.pop(0)
@@ -339,6 +352,7 @@ class EventHandler:
                 active.task_id = task_id
                 await self._set_task(task_id, "active")
                 run = await self._ask(trace, event, asked, conversation, active, queued=True)
+                self._keep_exchange(trace, asked, run, tainted=conversation.state.read_untrusted)
                 total = _combined(total, run)
         finally:
             self._active.remove(active)
@@ -355,7 +369,7 @@ class EventHandler:
             )
         # A reset or newer question can arrive while the provider is answering.
         # A late reply must never replace the user's current conversation.
-        if total.outcome in (Outcome.OK, Outcome.STOPPED) and self._latest_question == trace.id:
+        if total.outcome in _GOES_ON and self._latest_question == trace.id:
             self._conversations.keep(
                 conversation, datetime.now(self._settings.tz), in_session=event.in_session
             )
@@ -394,6 +408,7 @@ class EventHandler:
                 steering=active.steering,
                 task_id=active.task_id,
                 look_first=event.can_control and looks_at_screen(question),
+                overhearing=event.overhearing and not queued,
             )
         except GrootError:
             # The transcript may be half-written: the conversation is dropped.
@@ -402,6 +417,39 @@ class EventHandler:
             raise
         await self._set_task(active.task_id, _TASK_STATUS.get(run.outcome, "failed"))
         return run
+
+    def _look_back(self, trace: _Trace, conversation: Conversation, question: str) -> None:
+        """Tells a new conversation what came before it, as far as `question` needs."""
+        if self._journal is None:
+            return
+        try:
+            recap = recap_for(self._journal, question, trace.now)
+        except sqlite3.Error as exc:
+            log.warning("the journal could not be read (%s)", type(exc).__name__)
+            return
+        conversation.recap = recap.text
+        conversation.state.read_untrusted = conversation.state.read_untrusted or recap.tainted
+        self._trace.step(
+            trace.id,
+            "recap",
+            "earlier today",
+            detail={"asked": recap.asked, "answered": recap.answered},
+        )
+
+    def _keep_exchange(self, trace: _Trace, question: str, run: AgentRun, *, tainted: bool) -> None:
+        """Puts a finished exchange in the journal, once its answer is on its way."""
+        journal = self._journal
+        unfinished = run.outcome is Outcome.STOPPED and not run.tools_called
+        if journal is None or unfinished or run.outcome is Outcome.OVERHEARD:
+            return
+
+        def write() -> None:
+            try:
+                journal.add(trace.now, question, run.answer, tainted=tainted, remember=run.to_learn)
+            except sqlite3.Error as exc:
+                log.warning("the journal could not be written (%s)", type(exc).__name__)
+
+        asyncio.get_running_loop().call_soon(write)
 
     async def _open_task(self, question: str, *, queued: bool) -> str | None:
         if self._board is None:
@@ -450,6 +498,8 @@ class EventHandler:
             f"({command.describe()}): {run.answer}",
             trace.now,
         )
+        if worked and any(step.tool in _KEPT_STEPS for step in command.steps):
+            self._keep_exchange(trace, question, run, tainted=False)
         timings = self._record(trace, run, "ok" if worked else "error", provider=INSTANT_PROVIDER)
         return EventResult(
             request_id=trace.id,
@@ -540,7 +590,13 @@ class EventHandler:
         return timings.as_ms()
 
 
-_TASK_STATUS = {Outcome.OK: "done", Outcome.STOPPED: "stopped"}
+_TASK_STATUS = {
+    Outcome.OK: "done",
+    Outcome.STOPPED: "stopped",
+    Outcome.OVERHEARD: "stopped",
+}
+# A conversation whose last question ended so can be followed up on.
+_GOES_ON = (Outcome.OK, Outcome.STOPPED, Outcome.OVERHEARD)
 
 
 def _combined(total: AgentRun, run: AgentRun) -> AgentRun:

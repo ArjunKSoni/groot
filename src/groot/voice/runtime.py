@@ -47,7 +47,7 @@ from groot.voice.base import (
 )
 from groot.voice.chimes import Chimes, Cue
 from groot.voice.endpoint import Endpointer
-from groot.voice.phrases import after_wake, is_only, phrases
+from groot.voice.phrases import after_wake, contains, is_only, phrases
 from groot.voice.steer import SteerListener
 
 # Audio kept from while Groot spoke, so the stop phrase and what follows it
@@ -146,6 +146,8 @@ class VoiceRuntime:
         # Set while the helper needs the microphone or the speaker (a
         # confirmation card): a task's steer listener lets go of it meanwhile.
         self._yield_mic = threading.Event()
+        # What was heard was meant for someone else: wait for the name again.
+        self._overheard = False
         # The session ended from a steer ("that's all"): sleep after the answer.
         self._ended = False
         # A new command said while a task ran: asked as soon as that task stops.
@@ -446,6 +448,8 @@ class VoiceRuntime:
 
     def _awake(self, said: str | None) -> None:
         asked: str | None = None
+        # The first thing asked follows Groot's name; later ones may not.
+        named = True
         while said is not None:
             self._check()
             if is_only(said, self._sleep_phrases):
@@ -458,8 +462,14 @@ class VoiceRuntime:
                 self._thinking(quietly=True)
                 self._ended = False
                 self._switch_to = None
-                spoken = self._answer(said, screen=None, in_session=True, listen=True)
+                overhearing = not (named or contains(said, self._wake_phrases))
+                spoken = self._answer(
+                    said, screen=None, in_session=True, listen=True, overhearing=overhearing
+                )
                 asked = spoken
+                named = False
+                if self._overheard and self._switch_to is None:
+                    return
             self._check()
             if self._switch_to is not None:
                 # Said while the last task ran: that task is stopped, do this now.
@@ -603,10 +613,17 @@ class VoiceRuntime:
         self._set("thinking")
 
     def _answer(
-        self, question: str, *, screen: str | None, in_session: bool, listen: bool = False
+        self,
+        question: str,
+        *,
+        screen: str | None,
+        in_session: bool,
+        listen: bool = False,
+        overhearing: bool = False,
     ) -> str | None:
         """Asks Groot; returns what to say aloud, or None when nothing is."""
         self._check()
+        self._overheard = False
         self._turn += 1
         self._accepted.clear()
         self._can_fill = self._abilities.can_fill
@@ -630,6 +647,7 @@ class VoiceRuntime:
             "can_fill": self._abilities.can_fill and self._can_fill,
             "can_control": self._abilities.can_control,
             "in_session": in_session,
+            "overhearing": overhearing,
             "timings": timings,
         }
         if self._needs_reset:
@@ -654,6 +672,7 @@ class VoiceRuntime:
             self._set("stopped")
             return None
         self._needs_reset = False
+        self._overheard = reply.get("outcome") == "overheard"
         self._emit({"event": "reply", "reply": reply})
         # Decided with the whole reply in hand, so a quiet one never starts speaking.
         return client.spoken_reply(reply)

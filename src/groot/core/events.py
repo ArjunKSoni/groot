@@ -27,6 +27,9 @@ class UserMessage(BaseModel):
     new_conversation: bool = False
     # Said in a conversation session: follows up however long the pause was.
     in_session: bool = False
+    # Heard over an open microphone without Groot's name: it may be meant for
+    # someone else, and then gets no reply.
+    overhearing: bool = False
     # Said while a task was running, to that task: a stop, a pause, a
     # correction or something to do next. Never starts a task of its own.
     steer: bool = False
@@ -36,7 +39,7 @@ class UserMessage(BaseModel):
     timings: dict[VoiceStage, Annotated[int, Field(ge=0, le=600_000)]] = {}
 
 
-JobName = Literal["morning_briefing", "mail_alerts", "purge", "reminders"]
+JobName = Literal["morning_briefing", "mail_alerts", "purge", "reminders", "learn"]
 
 
 class TimerEvent(BaseModel):

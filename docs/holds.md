@@ -38,10 +38,12 @@ executed: {"created": {...}}
 
 ## Memory
 
-Memory doesn't use this flow: say "Ariel is my manager" and Groot saves it
-straight away and says "Noted: …". It's refused outright in any run that read mail, calendar invites or your screen,
-so nothing other people wrote can become memory. Facts land under "Learned" in
-`profile.md`, where you can edit or delete them, or say "forget that…".
+Memory doesn't use this flow: mention that Ariel is your manager and Groot saves
+it by itself, a few minutes later. Ask it to remember something and it does so at
+once. Saving is refused outright in any run that read mail, calendar invites or
+your screen, and learning reads only your own words, so nothing other people wrote
+can become memory. Facts land under "Learned" in `profile.md`, where you can edit
+or delete them, or say "forget that…".
 
 ## Not here: mail drafts
 

@@ -146,7 +146,7 @@ _NARRATING = frozenset(
 )
 # How a request to do something on the Mac usually starts: a sentence that
 # starts so and doesn't trail off is complete the moment the words stop.
-_COMMAND_VERBS = frozenset(
+COMMAND_VERBS = frozenset(
     {
         "open",
         "close",
@@ -335,7 +335,7 @@ def _commands(said: str) -> bool:
     """Whether normalised words are put as a request: a command verb first,
     or "can you", "please", "show me"..."""
     words = said.split()
-    return bool(words) and (words[0] in _COMMAND_VERBS or said.startswith(_ASKING))
+    return bool(words) and (words[0] in COMMAND_VERBS or said.startswith(_ASKING))
 
 
 def addressed(text: str) -> bool:
@@ -355,6 +355,60 @@ def addressed(text: str) -> bool:
 _CONTINUING = frozenset(
     {"and", "with", "to", "for", "in", "on", "at", "from", "but", "so", "because", "plus"}
 )
+
+
+# The speaker talking about themselves (in English, or Hindi in Latin letters)
+# or about how they want things done.
+_ABOUT_ME = frozenset(
+    [
+        "i",
+        "i'm",
+        "i've",
+        "i'd",
+        "i'll",
+        "me",
+        "my",
+        "mine",
+        "myself",
+        "we",
+        "we're",
+        "our",
+        "ours",
+        "us",
+        "main",
+        "mera",
+        "meri",
+        "mere",
+        "mujhe",
+        "hum",
+        "humara",
+        "hamara",
+        "apna",
+    ]
+)
+_WISHES = re.compile(
+    r"\b(?:always|never|prefer|usually|every\s+time|next\s+time|from\s+now\s+on|remember"
+    r"|don't\s+(?:ever|want|like)|call\s+me|by\s+default)\b"
+)
+TELLING_WORDS = 4
+_ASKS_FIRST = frozenset(
+    {"what", "what's", "when", "where", "which", "who", "why", "how", "is", "are", "do", "does"}
+)
+
+
+def tells_something(text: str) -> bool:
+    """Whether a remark may hold a lasting fact about the user, or a wish about
+    how things are done, rather than only ask for something. Decides what is
+    worth a model's time (core/jobs/learn.py), so it errs towards yes."""
+    said = normal(text)
+    words = said.split()
+    if len(words) < TELLING_WORDS:
+        return False
+    if _WISHES.search(said):
+        return True
+    if _commands(said) or words[0] in _ASKS_FIRST:
+        return False
+    return bool(_ABOUT_ME.intersection(words))
 
 
 def continues(text: str) -> bool:
@@ -420,19 +474,25 @@ _SITES = frozenset(
 )
 
 
+def about_own_records(text: str) -> bool:
+    """Whether a request is about Groot's own memory, reminders or to-dos."""
+    said = normal(text)
+    return "to do" in said or bool(_OWN_RECORDS.intersection(said.split()))
+
+
 def looks_at_screen(text: str) -> bool:
     """Whether a request to act on the Mac starts from what is on the screen
     ("close the other tabs", "click play"), so the model is better off seeing
     it at once than asking for a screenshot first. "Play lo-fi on YouTube"
     starts somewhere else: the screen now is no help."""
     words = normal(text).split()
-    if not words or _OWN_RECORDS.intersection(words) or "to do" in " ".join(words):
+    if not words or about_own_records(text):
         return False
     if _ON_SCREEN.intersection(words):
         return True
     if words[0] in _GOES_TO and _SITES.intersection(words):
         return False
-    return words[0] in _COMMAND_VERBS
+    return words[0] in COMMAND_VERBS
 
 
 def steers(intent: Intent) -> bool:
@@ -475,7 +535,7 @@ def pause_scale(partial: str) -> float:
         return UNFINISHED
     if stripped.endswith((".", "?", "!")):
         return COMPLETE
-    if len(words) >= 2 and words[0] in _COMMAND_VERBS:
+    if len(words) >= 2 and words[0] in COMMAND_VERBS:
         # "open notes", "search youtube for lofi": recognizers seldom punctuate
         # partial words, so the verb says it is a command.
         return COMPLETE

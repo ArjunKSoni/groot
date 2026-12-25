@@ -33,6 +33,7 @@ _OUTCOME_WORDS = {
     "steered": "steered the task in progress",
     "queued": "queued after the task in progress",
     "ignored": "ignored",
+    "overheard": "not meant for Groot",
     "executed": "done",
 }
 

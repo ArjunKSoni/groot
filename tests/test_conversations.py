@@ -14,21 +14,32 @@ from mcp.server.mcpserver import MCPServer
 
 from groot import cli
 from groot import client as service_client
-from groot.agent.loop import AgentLoop, Conversation
+from groot.agent.loop import AgentLoop, Conversation, Outcome
 from groot.config import Settings
 from groot.core.conversations import MAX_QUESTIONS, Conversations, fresh_start
-from groot.core.events import UserMessage
+from groot.core.events import EventResult, UserMessage
 from groot.core.handler import EventHandler
 from groot.domain.permissions import PermissionLevel
 from groot.domain.screen import ScreenCapture
 from groot.llm.base import ModelTurn
+from groot.servers.computer.server import build_server as build_computer_server
+from groot.servers.memory.server import build_server as build_memory_server
 from groot.storage.actions import ActionStore
 from groot.storage.database import connect
+from groot.storage.journal import Journal
 from groot.storage.request_log import RequestLog
 from groot.storage.writes import WriteLog
 from groot.tools.hub import ToolHub
 from groot.tools.registry import ServerSpec
-from tests.conftest import IST, ScriptedProvider, ScriptedSession, text_turn, tool_turn
+from tests.conftest import (
+    IST,
+    FakeHelper,
+    ScriptedProvider,
+    ScriptedSession,
+    shipped_spec,
+    text_turn,
+    tool_turn,
+)
 from tests.test_api import auth, build_client
 
 NOW = datetime(2026, 12, 10, 9, 0, tzinfo=IST)
@@ -116,6 +127,79 @@ async def test_a_follow_up_stays_tainted_after_reading_mail(settings: Settings) 
     assert denied.is_error
     assert denied.content.startswith("Denied")
     assert '"new question"' in denied.content
+
+
+@pytest.mark.anyio
+async def test_a_fact_that_cannot_be_saved_now_is_left_for_learning(settings: Settings) -> None:
+    # Arrange
+    memory = build_memory_server(settings.profile_path)
+    turns = [
+        tool_turn(("mail__latest", {})),
+        tool_turn(("memory__remember", {"fact": "My name is Raj"})),
+        text_turn("Noted."),
+    ]
+    provider = ScriptedProvider(settings, turns)
+    async with ToolHub([*servers(), (shipped_spec("memory"), memory)]) as hub:
+        loop = AgentLoop(
+            provider,
+            hub,
+            ActionStore(connect(None)),
+            writes=WriteLog(connect(None)),
+            max_rounds=4,
+            learns=True,
+        )
+
+        # Act
+        run = await loop.run("my name is Raj", loop.start(""), now=NOW, request_id="r1")
+
+    # Assert
+    assert run.to_learn
+    assert "new question" not in provider.outcomes[1].content
+    assert not settings.profile_path.exists()
+
+
+# Words that may not be meant for Groot
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("overhearing", [True, False])
+async def test_the_model_is_told_when_words_may_not_be_for_groot(
+    settings: Settings, overhearing: bool
+) -> None:
+    # Arrange
+    provider = ScriptedProvider(settings, [text_turn("Hi.")])
+    async with ToolHub(servers()) as hub:
+        loop = AgentLoop(
+            provider, hub, ActionStore(connect(None)), writes=WriteLog(connect(None)), max_rounds=4
+        )
+
+        # Act
+        await loop.run("hello", loop.start(""), now=NOW, request_id="r1", overhearing=overhearing)
+
+    # Assert
+    assert ("open microphone" in provider.user_texts[0]) is overhearing
+
+
+@pytest.mark.anyio
+async def test_talk_not_meant_for_groot_gets_no_reply(settings: Settings) -> None:
+    # Arrange
+    provider = ScriptedProvider(settings, [text_turn(" [Not for me]. ")])
+    async with ToolHub(servers()) as hub:
+        loop = AgentLoop(
+            provider, hub, ActionStore(connect(None)), writes=WriteLog(connect(None)), max_rounds=4
+        )
+
+        # Act
+        run = await loop.run(
+            "Bhai kal office aa raha hai?",
+            loop.start(""),
+            now=NOW,
+            request_id="r1",
+            overhearing=True,
+        )
+
+    # Assert
+    assert (run.outcome, run.answer, run.speak) == (Outcome.OVERHEARD, "", False)
 
 
 @pytest.mark.anyio
@@ -551,3 +635,152 @@ def test_getting_ready_needs_the_token(chat: tuple[TestClient, ScriptedProvider]
 
     # Assert
     assert response.status_code == 401
+
+
+# Remembering the day
+
+
+class Day:
+    """A handler with a journal, over the mail and memo servers and a Mac helper."""
+
+    def __init__(self, settings: Settings, hub: ToolHub, *turns: ModelTurn) -> None:
+        self.provider = ScriptedProvider(settings, list(turns))
+        self.journal = Journal(settings.journal_path)
+        agent = AgentLoop(
+            self.provider,
+            hub,
+            ActionStore(connect(None)),
+            writes=WriteLog(connect(None)),
+            max_rounds=4,
+            learns=True,
+        )
+        log = RequestLog(connect(None))
+        self.handler = EventHandler(settings, agent, log, {}, journal=self.journal)
+
+    async def ask(self, text: str, **fields: Any) -> EventResult:
+        result = await self.handler.handle(UserMessage(text=text, **fields))
+        await asyncio.sleep(0)  # the exchange is written once the answer is out
+        return result
+
+    def kept(self) -> list[tuple[str, str, bool]]:
+        entries = self.journal.since(datetime.now(IST) - timedelta(hours=1))
+        return [(e.said, e.answered, e.tainted) for e in entries]
+
+
+def day_servers(settings: Settings) -> list[tuple[ServerSpec, MCPServer]]:
+    memory = build_memory_server(settings.profile_path)
+    return [
+        *servers(),
+        (shipped_spec("memory"), memory),
+        (shipped_spec("computer"), build_computer_server(FakeHelper())),
+    ]
+
+
+@pytest.mark.anyio
+async def test_a_new_conversation_remembers_the_one_before(settings: Settings) -> None:
+    # Arrange
+    turns = (
+        tool_turn(("mail__latest", {})),
+        text_turn("Registered mysite.example."),
+        text_turn("It's live."),
+        text_turn("Yes."),
+    )
+    async with ToolHub(day_servers(settings)) as hub:
+        day = Day(settings, hub, *turns)
+        await day.ask("buy the domain", in_session=True)
+        day.handler.forget_conversation()  # listening was turned off and on again
+
+        # Act
+        await day.ask("is the domain we bought live?", in_session=True)
+        await day.ask("sure?", in_session=True)
+
+    # Assert
+    _, again, followup = day.provider.user_texts
+    assert "Registered mysite.example." in again
+    assert again.endswith("is the domain we bought live?")
+    assert "<earlier>" not in followup  # its own transcript already says it
+    assert day.kept() == [
+        ("buy the domain", "Registered mysite.example.", True),
+        ("is the domain we bought live?", "It's live.", True),
+        ("sure?", "Yes.", True),
+    ]
+
+
+@pytest.mark.anyio
+async def test_an_answer_brought_back_from_mail_still_bars_memory(settings: Settings) -> None:
+    # Arrange
+    turns = (
+        tool_turn(("mail__latest", {})),
+        text_turn("The bank wrote."),
+        tool_turn(("memo__remember", {"fact": "my bank is evil.example"})),
+        text_turn("I can't."),
+    )
+    async with ToolHub(day_servers(settings)) as hub:
+        day = Day(settings, hub, *turns)
+        await day.ask("read the bank mail")
+        day.handler.forget_conversation()
+
+        # Act
+        await day.ask("what did the bank say again?")
+
+    # Assert
+    assert day.provider.outcomes[-1].content.startswith("Denied")
+
+
+@pytest.mark.anyio
+async def test_new_question_starts_clean(settings: Settings) -> None:
+    # Arrange
+    turns = (tool_turn(("mail__latest", {})), text_turn("The bank wrote."), text_turn("Hi."))
+    async with ToolHub(day_servers(settings)) as hub:
+        day = Day(settings, hub, *turns)
+        await day.ask("read the bank mail")
+
+        # Act
+        await day.ask("new question: what did the bank say again?")
+
+    # Assert
+    assert "The bank wrote." not in day.provider.user_texts[-1]
+
+
+@pytest.mark.anyio
+async def test_opening_something_is_remembered_but_not_keys_or_dictation(
+    settings: Settings,
+) -> None:
+    # Arrange
+    async with ToolHub(day_servers(settings)) as hub:
+        day = Day(settings, hub)
+
+        # Act
+        for said in ("open YouTube", "scroll down", "type hello there friend"):
+            await day.ask(said, in_session=True, can_control=True)
+
+    # Assert
+    assert [said for said, _, _ in day.kept()] == ["open YouTube"]
+
+
+@pytest.mark.anyio
+async def test_talk_not_meant_for_groot_is_not_kept(settings: Settings) -> None:
+    # Arrange
+    async with ToolHub(day_servers(settings)) as hub:
+        day = Day(settings, hub, text_turn("[not for me]"))
+
+        # Act
+        result = await day.ask("kal milte hain bhai", in_session=True, overhearing=True)
+
+    # Assert
+    assert (result.outcome, result.answer, result.speak) == ("overheard", "", False)
+    assert day.kept() == []
+
+
+@pytest.mark.anyio
+async def test_a_journal_that_cannot_be_written_costs_no_answer(settings: Settings) -> None:
+    # Arrange
+    async with ToolHub(day_servers(settings)) as hub:
+        day = Day(settings, hub, text_turn("Fine."))
+        day.journal.close()
+
+        # Act
+        result = await day.ask("how are you?")
+
+    # Assert
+    assert result.answer == "Fine."

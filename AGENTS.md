@@ -72,7 +72,9 @@ decided by the service.
 A tool above `local_control` never runs inside the loop. `private_write` is
 only for changes to Groot's own local data that nobody else sees and one call
 undoes (reminders, to-dos, memory in `profile.md`); memory and to-dos are also
-`clean_run_only`, so they come only from the user's own words. `local_input` is
+`clean_run_only`, so they come only from the user's own words. The learning job
+(`core/jobs/learn.py`) saves facts too: it is a model session with no tools that
+is given only what the user said, never an answer or a tool's result. `local_input` is
 only text the client types into the field the user had focused: it never
 submits or presses a key, and is offered only when the event says `can_fill`.
 `local_control` is only a step on the user's Mac (click, drag, type, key, scroll,
@@ -119,9 +121,14 @@ patches. Never execute agent output or let the model select a shell command.
 - Never `gmail.modify` or `gmail.compose`: Groot never changes, drafts or deletes mail.
 - The request log and the service's log files store counts, ids, names and
   times, never questions, answers, bodies, screen contents or fills.
+- Questions and replies are kept in two places only, both redacted and
+  owner-only. The journal (`storage/journal.py`, `journal.db`) keeps each
+  exchange as two short lines for `journal_days` (0: not at all), so a new
+  conversation knows what came before (`core/recap.py`). An answer from a tainted
+  run is marked so, and bringing it back taints the new conversation. Words the
+  model judged not meant for Groot are never put in it.
 - The conversation trace (`storage/trace.py`, `trace.db`, off with
-  `GROOT_TRACE_ENABLED=false`) is the one place questions, replies and step
-  details are kept, for the Logs window. Everything is redacted
+  `GROOT_TRACE_ENABLED=false`) keeps them with step details, for the Logs window. Everything is redacted
   (`domain/redact.py`) before it is stored; fills are kept as a length and
   screenshots never; it is owner-only and deleted after `trace_retention_days`.
   Recording only queues: redaction and writing happen on its own thread,

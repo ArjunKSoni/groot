@@ -147,8 +147,9 @@ Use **Settings…** in the menu or `groot settings` to choose voice engines. See
   for both Mac and Discord. On the Mac, set `GROOT_REMINDERS_ALOUD=false` to
   keep the banner without the chime and speech.
 - **To-dos** come only from your own words, with one nudge when due.
-- **Memory** is saved as you talk, under "Learned" in `profile.md`, where you
-  can edit it.
+- **Memory** grows as you talk: lasting facts you mention are saved under
+  "Learned" in `profile.md`, where you can edit them. Groot also remembers what
+  you asked and what it answered, so a new conversation picks up where you left off.
 - Memory and to-dos are **refused in any conversation that read mail, calendar
   or your screen**, so nothing other people wrote can become one.
 
