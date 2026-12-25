@@ -78,7 +78,10 @@ def provider(
         sent.append(request)
         return replies.pop(0)
 
-    settings = Settings(timezone="Asia/Kolkata", data_dir=tmp_path, _env_file=None)
+    # Plain requests only: the open connection has its own tests.
+    settings = Settings(
+        timezone="Asia/Kolkata", data_dir=tmp_path, chatgpt_keep_connection=False, _env_file=None
+    )
     tokens = ChatGPTTokens(auth or signed_in(settings.chatgpt_auth_path))
     client = openai.AsyncOpenAI(
         api_key=tokens.access_token,

@@ -258,12 +258,17 @@ final class Controller {
         if let hold = held.button {
             throw HelperError("The \(hold.button.rawValue) button is held: release it before clicking.")
         }
-        let pixel = try Self.pixel(command)
         let name = Self.optionalString(command, "element")
+        // Without a position, the name must mean exactly one control.
+        let pixel = command["x"] == nil && name != nil ? nil : try Self.pixel(command)
         let original = try await aim(at: pixel, named: name)
+        let decision =
+            if pixel == nil, let name { ControlRules.click(original.spot, byName: name) } else {
+                ControlRules.click(original.spot)
+            }
         // Only after a confirmation is the target found again: at once, a
         // second search of a busy page (a playing video) only finds it moved.
-        let asked = try await check(ControlRules.click(original.spot))
+        let asked = try await check(decision)
         let target = asked ? try await verified(original, at: pixel, named: name) : original
         let button = try MouseButton.named(command["button"])
         let clicks = min(3, max(1, Int(try Self.number(command, "clicks"))))
@@ -379,12 +384,7 @@ final class Controller {
 
     /// Clicks into the task app's field named `name`, so typing lands there.
     private func focus(field name: String) async throws {
-        guard let app = targetApp, !app.isTerminated else {
-            throw HelperError("There is no app to type in. Click into it, then ask again.")
-        }
-        try await bringForward()
-        guard let window = ControlWindow.visible().first(where: { $0.pid == app.processIdentifier && $0.layer == 0 })
-        else { throw HelperError("\(app.localizedName ?? "That app") has no window to type in.") }
+        let (app, window) = try await frontWindow(to: "type in")
         let found = try await Elements.named(
             name, roles: Elements.fields, in: window, near: CGPoint(x: window.frame.midX, y: window.frame.midY))
         let target = try Target(at: found.center, window: window, app: app)
@@ -833,7 +833,9 @@ final class Controller {
     private func scroll(_ command: JSON) async throws -> String {
         let window: ControlWindow, point: CGPoint
         if command["x"] == nil {
-            (window, point) = try await middleOfFrontWindow()
+            // The middle of the front window, so "scroll down" needs no screenshot first.
+            window = try await frontWindow(to: "scroll").window
+            point = CGPoint(x: window.frame.midX, y: window.frame.midY)
         } else {
             let target = try await target(at: try Self.pixel(command))
             (window, point) = (target.window, target.point)
@@ -1241,21 +1243,27 @@ final class Controller {
         return try Target(at: spot.point, window: spot.window, app: app)
     }
 
-    /// The middle of the task app's front window: where a scroll without a
-    /// point goes, so "scroll down" needs no screenshot first.
-    private func middleOfFrontWindow() async throws -> (ControlWindow, CGPoint) {
+    /// The task's app, brought to the front, and its front window: where a step
+    /// that gives no position goes. `act` says what for ("scroll", "type in").
+    private func frontWindow(to act: String) async throws -> (app: NSRunningApplication, window: ControlWindow) {
         guard let app = targetApp, !app.isTerminated else {
-            throw HelperError("There is no app to scroll. Click into it, then ask again.")
+            throw HelperError("There is no app to \(act). Click into it, then ask again.")
         }
         try await bringForward()
         guard let window = ControlWindow.visible().first(where: { $0.pid == app.processIdentifier && $0.layer == 0 })
-        else { throw HelperError("\(app.localizedName ?? "That app") has no window to scroll.") }
-        return (window, CGPoint(x: window.frame.midX, y: window.frame.midY))
+        else { throw HelperError("\(app.localizedName ?? "That app") has no window to \(act).") }
+        return (app, window)
     }
 
     /// The spot at `pixel` or, given a name, the control so named nearest it
-    /// in the same window (ControlElements.swift).
-    private func aim(at pixel: (x: Int, y: Int), named name: String?) async throws -> Target {
+    /// in the same window (ControlElements.swift). A name without a pixel is
+    /// the only control so named in the task app's front window.
+    private func aim(at pixel: (x: Int, y: Int)?, named name: String?) async throws -> Target {
+        guard let pixel else {
+            guard let name else { throw HelperError("A click needs a position or a name.") }
+            let (app, window) = try await frontWindow(to: "click in")
+            return try Target(at: try await Elements.only(name, in: window).center, window: window, app: app)
+        }
         let spot = try await target(at: pixel)
         guard let name else { return spot }
         // No control by that name (a tab whose title changed, a page too big
@@ -1265,7 +1273,7 @@ final class Controller {
         return try Target(at: found.center, window: spot.window, app: spot.app)
     }
 
-    private func verified(_ original: Target, at pixel: (x: Int, y: Int), named name: String? = nil)
+    private func verified(_ original: Target, at pixel: (x: Int, y: Int)?, named name: String? = nil)
         async throws -> Target
     {
         try checkActive()

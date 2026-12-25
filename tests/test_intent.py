@@ -138,6 +138,11 @@ def test_a_new_command_is_told_from_talk_around_the_user(said: str, meant: bool)
         ("remember that this is my work laptop", False),
         ("add milk to my to do list", False),
         ("", False),
+        ("play some lofi beats on YouTube", False),
+        ("open youtube and play some jazz", False),
+        ("search spotify for believer", False),
+        ("play the second video on YouTube", True),
+        ("close youtube", True),
     ],
 )
 def test_a_task_on_the_screen_is_told_from_one_that_needs_none(said: str, looks: bool) -> None:

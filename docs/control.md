@@ -117,11 +117,34 @@ a web page for its controls also wait only until they are ready, not a fixed
 time. Switching to another desktop still waits a quarter of a second: its
 slide animation gives nothing to watch.
 
-When the next few steps don't need a look in between (click the search box,
-type, press Return), the model sends them as one `do_steps` call: each step
-goes through the same checks, but the screen is captured and sent to the
-model once, at the end (or at the first step that fails). That saves a model
-round and a screenshot for every step it groups.
+## Fewer trips to the model
+
+Waiting for the model is most of the time a task takes, so Groot asks it as
+few times as it can:
+
+- **Several steps at once.** When the next steps don't need a look in between,
+  the model sends them as one `do_steps` call: open a page, wait for its
+  search box, type into it, press Return. Each step goes through the same
+  checks, but the screen is captured and sent to the model once, at the end
+  (or at the first step that fails). After a step that opens an app, a page or
+  a window, the rest must name their controls: positions read off the old
+  screen are refused before anything runs.
+- **No round just to say "done".** The model can give the last step its
+  closing line (`done`, such as "Playing it."). If the step worked, the task
+  ends there with that line. If it failed, nothing changed on screen, the
+  field doesn't show the typed text, you said something meanwhile or you asked
+  to be told something, the model gets the screen back and carries on.
+- **Ready before you finish speaking.** When you start speaking, the ChatGPT
+  plan's model is sent its instructions, its tools and the conversation so
+  far, so only your question is left to send. Never what you are saying, and
+  never your screen: those wait until you have asked.
+- **One connection for a conversation.** On a ChatGPT plan each round sends
+  only what is new over a connection that stays open
+  ([performance.md](performance.md#the-chatgpt-connection)).
+- **No first look when you name a site.** "Play lo-fi on YouTube" starts
+  somewhere else, so it doesn't begin with a screenshot of what is in front.
+
+## When nothing changes
 
 A small change, such as a checkbox ticking, counts. When nothing changed, the
 step's note says "The screen didn't change.", so the model doesn't take a
@@ -143,9 +166,16 @@ nearest one to the point the model gave, an exact name before one that only
 contains it, a control before plain text. It never picks a password field or a
 control something covers, and the click still goes through the same checks,
 including asking you before a Send/Buy/Delete-style button. If no control has
-that name, the step fails and the model clicks by position instead. To find
+that name, the click lands on the point the model gave. To find
 names inside web pages, Groot asks Chrome and Electron apps to expose their
 page structure to Accessibility the first time.
+
+A name can also stand alone, with no point: in a `do_steps` call that has just
+opened a page, or when you say "click Reply". Nobody has looked at the screen
+then, so the name must mean exactly one control you can see in the front
+window: its whole label, or the start of it ("play" is "Play (k)", not
+"Playlists"); a name of two words or more may be anywhere in a label. With
+none or several, nothing is clicked.
 
 The model sees no list of the window's controls: it names what it reads in the
 screenshot, so this costs no extra tokens.
@@ -237,7 +267,7 @@ box: the steps go to the helper over loopback only.
 
 ## Instant commands
 
-Simple navigation runs at once, without asking the model. Say or type exactly
+Simple commands run at once, without asking the model. Say or type exactly
 one of these phrases and nothing more:
 
 | Say | Does |
@@ -248,12 +278,19 @@ one of these phrases and nothing more:
 | "next tab" / "previous tab" | Presses ⌃⇥ or ⌃⇧⇥ |
 | "go back" / "go forward", "reload", "new tab", "tab 3" | Presses ⌘[, ⌘], ⌘R, ⌘T or ⌘3, only when a web browser is in front |
 | "move this to the other screen", "move it to the main monitor", "move this window to display 2" | Moves the app's front window to that display |
+| "click Reply", "tap the settings icon", "press play" | Clicks the one control with that label ([Clicking by name](#clicking-by-name)) |
+| "type hello world", "type lo-fi in the search box and press enter" | Types those words into the focused field, or the one you name |
 | "again", "keep going", "a little more" | Repeats the last one within 15 seconds ("a little more" scrolls half as far) |
 
 "Hey Groot", "please" and "can you" around the phrase are fine. Anything more,
 such as "scroll down to the comments" or "go back to the inbox", goes to the
 model as usual, as does "go back" outside a browser (⌘[ outdents code, ⌘R
-replies in Mail). An instant command takes about a second instead of several,
+replies in Mail). So does a click that needs a look ("click the second link",
+"the red button"), a label that no control or more than one has, typing with
+no field focused, and text that may not be the words themselves ("type a reply
+to Ariel", "type hello in WhatsApp"); put quotes around text to have it typed
+as it is. If the field doesn't show what was typed, Groot says so and doesn't
+press Return. "Again" never types the same thing twice. An instant command takes about a second instead of several,
 and isn't read aloud: the screen shows it worked. If a step is refused, Groot
 says why.
 
@@ -316,9 +353,9 @@ refused for the rest of the conversation (say "new question" to start fresh).
 
 ## Limits
 
-- One step takes a few seconds (waiting for the screen, a screenshot and a
-  model call), so a task with ten steps takes about half a minute; steps
-  grouped with `do_steps` share one model call.
+- A step the model has to look at takes a few seconds (waiting for the
+  screen, a screenshot and a model call); steps grouped with `do_steps` share
+  one model call.
 - Groot can't see an app on another desktop without switching to it, so a
   task in a full-screen app takes over that screen while it runs.
 - It can't click the menu bar or the Dock: it opens apps and addresses

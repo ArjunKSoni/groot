@@ -112,6 +112,12 @@ class Settings(BaseSettings):
         help="Model for your ChatGPT plan after groot chatgpt-login.",
         provider="chatgpt",
     )
+    chatgpt_keep_connection: bool = setting(
+        True,
+        group="Model",
+        help="Keep a connection open during a conversation, so each step answers sooner.",
+        provider="chatgpt",
+    )
     # Any OpenAI-compatible Chat Completions server, such as OCP on your Claude
     # subscription (docs/ocp.md). Plain http only to this machine.
     compat_base_url: str = setting(

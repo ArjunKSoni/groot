@@ -132,11 +132,26 @@ screenshot); the computer server passes them in the result's structured part,
 which the hub reads and the model never sees, and the loop splits them out of
 the step's tool stage.
 
-An instant command ("scroll down", "next tab", `agent/instant.py`) skips step
+A step's result can also carry the task's closing line (`finished`, from the
+step's `done`). The computer server passes it on only when the step visibly
+worked, the hub only from Groot's own servers, and the loop ends the run on it
+only when it came with the turn's last call, nothing failed and the user is
+not steering, waiting to confirm something or asking to be told something.
+
+When the user starts speaking, the voice runtime calls
+`/conversation/prepare`, which carries no words: `EventHandler.prepare` starts
+the conversation the question will use, or takes the one it will continue, and
+`LLMSession.prepare` lets the adapter get ready. Only the ChatGPT adapter
+does something with it, over the connection each of its conversations keeps
+open (`llm/chatgpt_connection.py`).
+
+An instant command ("scroll down", "click Reply", `agent/instant.py`) skips step
 2: `handle(event)` matches the whole question against a fixed list of
 phrases, and `AgentLoop.run_instant` sends its steps through the same
 `_execute` as the model's calls (registry level, `can_control`, `decide`),
-without opening a model session. "Go back" and the other browser keys first
+without opening a model session. When the helper did nothing because it
+couldn't tell what was meant (`UNCLEAR` in `domain/screen.py`), the question
+goes to the model; a refusal, a "no" or Esc never does. "Go back" and the other browser keys first
 take a screenshot step to check that a browser is in front, and otherwise
 hand the question to the model.
 

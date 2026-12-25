@@ -45,6 +45,18 @@ enum AX {
         return value
     }
 
+    /// Several attributes in one round trip to the app, nil where it has none:
+    /// asked one by one, a big page takes many times as long to read.
+    static func values(_ element: AXUIElement, _ attributes: [String]) -> [CFTypeRef?] {
+        var values: CFArray?
+        guard
+            AXUIElementCopyMultipleAttributeValues(
+                element, attributes as CFArray, AXCopyMultipleAttributeOptions(), &values) == .success,
+            let found = values as? [CFTypeRef], found.count == attributes.count
+        else { return Array(repeating: nil, count: attributes.count) }
+        return found
+    }
+
     static func string(_ element: AXUIElement, _ attribute: String) -> String? {
         value(element, attribute) as? String
     }
@@ -58,8 +70,13 @@ enum AX {
 
     /// Where an element is on the screen, in the window list's coordinates.
     static func frame(_ element: AXUIElement) -> CGRect? {
-        guard let position = value(element, kAXPositionAttribute), CFGetTypeID(position) == AXValueGetTypeID(),
-            let size = value(element, kAXSizeAttribute), CFGetTypeID(size) == AXValueGetTypeID()
+        rect(value(element, kAXPositionAttribute), value(element, kAXSizeAttribute))
+    }
+
+    /// The rectangle a position and a size attribute describe.
+    static func rect(_ position: CFTypeRef?, _ size: CFTypeRef?) -> CGRect? {
+        guard let position, CFGetTypeID(position) == AXValueGetTypeID(),
+            let size, CFGetTypeID(size) == AXValueGetTypeID()
         else { return nil }
         var origin = CGPoint.zero
         var extent = CGSize.zero

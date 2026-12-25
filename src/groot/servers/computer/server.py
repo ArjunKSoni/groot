@@ -12,6 +12,8 @@ Send/Buy/Delete-style click or a Return that sends a message, and stops at Esc.
 
 `do_steps` runs several steps in one call, looking at the screen only after
 the last (or the first that fails): one model round instead of one per step.
+A task's last step can carry its own closing line (`done`): when the step
+visibly worked, that line ends the task without another model round.
 Annotations are drawn on a click-through overlay that is never in a
 screenshot and never sends input to an app.
 
@@ -21,6 +23,7 @@ server is marked `untrusted_content`.
 """
 
 import re
+from collections.abc import Sequence
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
@@ -29,6 +32,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, ImageContent, TextContent
 from pydantic import BaseModel, ConfigDict, Field
 
+from groot.domain.screen import NOT_SHOWN, UNCHANGED
 from groot.domain.timing import HELPER, HELPER_STAGES
 from groot.servers.computer.helper import Helper, HelperReply
 
@@ -76,6 +80,18 @@ HeldKey = Annotated[str, Field(pattern=HOLD_PATTERN)]
 Color = Annotated[str, Field(pattern=COLOR_PATTERN)]
 AnnotationId = Annotated[str, Field(pattern=r"^a\d{1,4}$")]
 TypedText = Annotated[str, Field(min_length=1, max_length=TYPE_LIMIT)]
+AppName = Annotated[str, Field(min_length=1, max_length=100)]
+WindowTitle = Annotated[str, Field(min_length=1, max_length=200)]
+Url = Annotated[str, Field(min_length=1, max_length=2000)]
+Done = Annotated[
+    str,
+    Field(
+        min_length=1,
+        max_length=200,
+        description="Only on the task's last step: the closing line, such as "
+        '"Playing it." If the step works, the task ends with it.',
+    ),
+]
 
 
 class _Step(BaseModel):
@@ -84,8 +100,8 @@ class _Step(BaseModel):
 
 class ClickStep(_Step):
     action: Literal["click"]
-    x: Coordinate
-    y: Coordinate
+    x: Coordinate | None = None
+    y: Coordinate | None = None
     button: Button = "left"
     clicks: Annotated[int, Field(ge=1, le=3)] = 1
     element: Name | None = None
@@ -147,6 +163,29 @@ class WaitStep(_Step):
     seconds: Annotated[float, Field(ge=0.1, le=10)] = 1
 
 
+class WaitForStep(_Step):
+    action: Literal["wait_for"]
+    element: Name
+    seconds: Annotated[float, Field(ge=0.5, le=30)] = 10
+
+
+class OpenAppStep(_Step):
+    action: Literal["open_app"]
+    name: AppName
+
+
+class OpenUrlStep(_Step):
+    action: Literal["open_url"]
+    url: Url
+    app: Annotated[str, Field(max_length=100)] | None = None
+
+
+class FocusWindowStep(_Step):
+    action: Literal["focus_window"]
+    app: AppName
+    title: WindowTitle | None = None
+
+
 type BatchStep = Annotated[
     ClickStep
     | MoveStep
@@ -157,9 +196,16 @@ type BatchStep = Annotated[
     | ReleaseKeyStep
     | MouseDownStep
     | MouseUpStep
-    | WaitStep,
+    | WaitStep
+    | WaitForStep
+    | OpenAppStep
+    | OpenUrlStep
+    | FocusWindowStep,
     Field(discriminator="action"),
 ]
+# Steps that put another window in front: positions read off the last
+# screenshot mean nothing after one.
+_OPENS = (OpenAppStep, OpenUrlStep, FocusWindowStep)
 
 
 def build_server(helper: Helper) -> MCPServer:
@@ -171,8 +217,8 @@ def build_server(helper: Helper) -> MCPServer:
         ),
     )
 
-    async def step(command: dict[str, Any]) -> CallToolResult:
-        return as_result(await helper.send(command))
+    async def step(command: dict[str, Any], done: str | None = None) -> CallToolResult:
+        return as_result(await helper.send(command), done=done)
 
     async def note(command: dict[str, Any]) -> CallToolResult:
         """A step that needs no screenshot back: the overlay, focus, the window list."""
@@ -198,12 +244,13 @@ def build_server(helper: Helper) -> MCPServer:
 
     @server.tool()
     async def click(
-        x: Coordinate,
-        y: Coordinate,
+        x: Coordinate | None = None,
+        y: Coordinate | None = None,
         button: Button = "left",
         clicks: Annotated[int, Field(ge=1, le=3)] = 1,
         element: Name | None = None,
         modifiers: Modifiers | None = None,
+        done: Done | None = None,
     ) -> CallToolResult:
         """Click at (x, y), in pixels of the latest screenshot. `clicks` 2 double-clicks,
         3 triple-clicks. `modifiers` are held during the click (command-click to open
@@ -211,6 +258,8 @@ def build_server(helper: Helper) -> MCPServer:
         For a labelled button, link, tab or field, also give its visible label as
         `element` (such as "Reply"): the click lands exactly on the control so named
         nearest (x, y). Leave it out for an unlabelled icon or a spot in a picture.
+        `element` without x and y clicks the only control with that label, seen or
+        not: it clicks nothing if there are several or none.
 
         A click on a button such as Send, Buy, Pay, Delete or Post first asks the
         user; if they say no, the click does not happen.
@@ -226,7 +275,8 @@ def build_server(helper: Helper) -> MCPServer:
                     element=element,
                     modifiers=modifiers,
                 )
-            )
+            ),
+            done,
         )
 
     @server.tool()
@@ -265,15 +315,19 @@ def build_server(helper: Helper) -> MCPServer:
         return await step(command)
 
     @server.tool()
-    async def type_text(text: TypedText, field: Name | None = None) -> CallToolResult:
+    async def type_text(
+        text: TypedText, field: Name | None = None, done: Done | None = None
+    ) -> CallToolResult:
         """Type `text` exactly, in the target app, as one line. Click the field first,
         or name it in `field` (its label or placeholder, such as "To" or "Search") and
         Groot clicks into it. It never presses Return: use press_key for that. The
         note says what the field holds afterwards: check it before submitting."""
-        return await step(type_command(TypeStep(action="type_text", text=text, field=field)))
+        return await step(type_command(TypeStep(action="type_text", text=text, field=field)), done)
 
     @server.tool()
-    async def press_key(key: Key, modifiers: Modifiers | None = None) -> CallToolResult:
+    async def press_key(
+        key: Key, modifiers: Modifiers | None = None, done: Done | None = None
+    ) -> CallToolResult:
         """Press one key in the task app, with modifiers held: "return", "tab", "escape", "space",
         "delete", arrows ("up"...), "home", "end", "page_up", "page_down", "f1"-"f12",
         or a letter, digit or one of [ ] , . / ; ' - = ` \\ (with "command" for
@@ -282,7 +336,9 @@ def build_server(helper: Helper) -> MCPServer:
         Return in a messaging or mail app, which sends, first asks the user, as
         does quitting an app or deleting files in Finder.
         """
-        return await step({"action": "key", "key": key, "modifiers": sorted(set(modifiers or []))})
+        return await step(
+            {"action": "key", "key": key, "modifiers": sorted(set(modifiers or []))}, done
+        )
 
     @server.tool()
     async def hold_key(key: HeldKey) -> CallToolResult:
@@ -315,13 +371,15 @@ def build_server(helper: Helper) -> MCPServer:
         amount: Annotated[int, Field(ge=1, le=25)] = 5,
         x: Coordinate | None = None,
         y: Coordinate | None = None,
+        done: Done | None = None,
     ) -> CallToolResult:
         """Scroll the content under (x, y) by `amount` lines. Without x and y, scroll
         the middle of the task app's front window: no screenshot needed first."""
         return await step(
             scroll_command(
                 ScrollStep(action="scroll", direction=direction, amount=amount, x=x, y=y)
-            )
+            ),
+            done,
         )
 
     @server.tool()
@@ -330,6 +388,7 @@ def build_server(helper: Helper) -> MCPServer:
         button: Button = "left",
         duration: Annotated[float, Field(ge=0.1, le=10)] = 0.5,
         modifiers: Modifiers | None = None,
+        done: Done | None = None,
     ) -> CallToolResult:
         """Press at the first point, move through the others, release at the last:
         within one window, draw a stroke, move or resize an object, or select
@@ -347,35 +406,41 @@ def build_server(helper: Helper) -> MCPServer:
                 "button": button,
                 "duration": duration,
                 "modifiers": sorted(set(modifiers or [])),
-            }
+            },
+            done,
         )
 
     @server.tool()
     async def do_steps(
         steps: Annotated[list[BatchStep], Field(min_length=1, max_length=BATCH_STEPS)],
+        done: Done | None = None,
     ) -> CallToolResult:
-        """Several steps in a row, seeing the screen only once, after the last: for
-        steps that don't need a look in between, such as clicking a field, typing
-        and pressing return. Each step is an object with "action" (click,
-        move_pointer, type_text, press_key, scroll, hold_key, release_key,
-        mouse_down, mouse_up, wait) and that tool's arguments. It stops at the
-        first step that fails and shows the screen then. Every step goes through
-        the same checks as on its own."""
+        """Several steps in a row, seeing the screen only once, after the last: the
+        quickest way to do anything that doesn't need a look in between, such as
+        opening a page, waiting for its search field, typing in it and pressing
+        return. Each step is an object with "action" (click, move_pointer,
+        type_text, press_key, scroll, hold_key, release_key, mouse_down, mouse_up,
+        wait, wait_for, open_app, open_url, focus_window) and that tool's
+        arguments. After opening an app, a page or a window in it, click and type
+        by name (`element`, `field`): positions belong to the old screen. It stops
+        at the first step that fails and shows the screen then. Every step goes
+        through the same checks as on its own."""
+        commands = batch_commands(steps)
         notes: list[str] = []
         timings: dict[str, int] = {}
         reply: HelperReply | None = None
-        for number, batch_step in enumerate(steps, start=1):
-            last = number == len(steps)
-            command = batch_command(batch_step) | ({} if last else {"observe": False})
+        for number, command in enumerate(commands, start=1):
+            unseen = {} if number == len(commands) else {"observe": False}
             try:
-                reply = await helper.send(command)
+                reply = await helper.send(command | unseen)
             except ToolError as exc:
                 seen = await helper.send({"action": "screenshot"})
                 _add(timings, seen.timings)
-                done = f"Steps 1-{number - 1} worked. " if number > 1 else ""
+                worked = f"Steps 1-{number - 1} worked. " if number > 1 else ""
+                action = steps[number - 1].action
                 return as_result(
                     HelperReply(
-                        note=f"{done}Step {number} ({batch_step.action}) failed: {exc}",
+                        note=f"{worked}Step {number} ({action}) failed: {exc}",
                         screen=seen.screen,
                         timings=timings,
                     ),
@@ -385,28 +450,31 @@ def build_server(helper: Helper) -> MCPServer:
             notes.append(f"{number}. {reply.note or 'Done.'}")
         if reply is None:
             raise ToolError("give at least one step")
-        return as_result(HelperReply(" ".join(notes), reply.screen, timings))
+        return as_result(HelperReply(" ".join(notes), reply.screen, timings), done=done)
 
     @server.tool()
-    async def open_app(name: Annotated[str, Field(min_length=1, max_length=100)]) -> CallToolResult:
+    async def open_app(name: AppName, done: Done | None = None) -> CallToolResult:
         """Open an app by name and bring it to the front, such as "Google Chrome" or "Notes"."""
-        return await step({"action": "open_app", "name": name.strip()})
+        return await step(app_command(OpenAppStep(action="open_app", name=name)), done)
 
     @server.tool()
     async def open_url(
-        url: Annotated[str, Field(min_length=1, max_length=2000)],
+        url: Url,
         app: Annotated[str, Field(max_length=100)] | None = None,
+        done: Done | None = None,
     ) -> CallToolResult:
         """Open an http or https address, in `app` (such as "Google Chrome") or the
         default browser. Faster than typing it: for a search, open the site's own
         search address, such as https://www.youtube.com/results?search_query=..."""
-        return await step({"action": "open_url", "url": checked_url(url), "app": app})
+        return await step(url_command(OpenUrlStep(action="open_url", url=url, app=app)), done)
 
     @server.tool()
-    async def move_window(display: DisplayNumber | Literal["next"]) -> CallToolResult:
+    async def move_window(
+        display: DisplayNumber | Literal["next"], done: Done | None = None
+    ) -> CallToolResult:
         """Move the task app's front window to another display: its number (1 is the
         main one) or "next". It is centred there and shrunk to fit."""
-        return await step({"action": "move_window", "display": display})
+        return await step({"action": "move_window", "display": display}, done)
 
     @server.tool()
     async def list_windows() -> CallToolResult:
@@ -416,16 +484,14 @@ def build_server(helper: Helper) -> MCPServer:
 
     @server.tool()
     async def focus_window(
-        app: Annotated[str, Field(min_length=1, max_length=100)],
-        title: Annotated[str, Field(min_length=1, max_length=200)] | None = None,
+        app: AppName, title: WindowTitle | None = None, done: Done | None = None
     ) -> CallToolResult:
         """Bring an app's window to the front, switching desktop if it is on another
         one: the window whose title contains `title`, or its main window. It then
         becomes the app you work in."""
-        command: dict[str, Any] = {"action": "focus_window", "app": app.strip()}
-        if title is not None:
-            command["title"] = clean_typed(title)
-        return await step(command)
+        return await step(
+            window_command(FocusWindowStep(action="focus_window", app=app, title=title)), done
+        )
 
     @server.tool()
     async def read_focus() -> CallToolResult:
@@ -447,7 +513,7 @@ def build_server(helper: Helper) -> MCPServer:
         """Wait until a control labelled `element` appears in the task app's window
         (up to `seconds`), then see the screen. Quicker and surer than a fixed wait."""
         return await step(
-            {"action": "wait_for", "element": clean_typed(element), "seconds": seconds}
+            wait_for_command(WaitForStep(action="wait_for", element=element, seconds=seconds))
         )
 
     @server.tool()
@@ -537,13 +603,11 @@ def build_server(helper: Helper) -> MCPServer:
 
 
 def click_command(step: ClickStep) -> dict[str, Any]:
-    command: dict[str, Any] = {
-        "action": "click",
-        "x": step.x,
-        "y": step.y,
-        "button": step.button,
-        "clicks": step.clicks,
-    }
+    if (step.x is None) != (step.y is None) or (step.x is None and step.element is None):
+        raise ToolError("give both x and y, or neither and the control's label as `element`")
+    command: dict[str, Any] = {"action": "click", "button": step.button, "clicks": step.clicks}
+    if step.x is not None:
+        command |= {"x": step.x, "y": step.y}
     if step.element is not None:
         command["element"] = clean_typed(step.element)
     if step.modifiers:
@@ -569,6 +633,47 @@ def scroll_command(step: ScrollStep) -> dict[str, Any]:
     if step.x is not None:
         command |= {"x": step.x, "y": step.y}
     return command
+
+
+def app_command(step: OpenAppStep) -> dict[str, Any]:
+    return {"action": "open_app", "name": step.name.strip()}
+
+
+def url_command(step: OpenUrlStep) -> dict[str, Any]:
+    return {"action": "open_url", "url": checked_url(step.url), "app": step.app}
+
+
+def window_command(step: FocusWindowStep) -> dict[str, Any]:
+    command: dict[str, Any] = {"action": "focus_window", "app": step.app.strip()}
+    if step.title is not None:
+        command["title"] = clean_typed(step.title)
+    return command
+
+
+def wait_for_command(step: WaitForStep) -> dict[str, Any]:
+    return {
+        "action": "wait_for",
+        "element": clean_typed(step.element),
+        "seconds": step.seconds,
+    }
+
+
+def batch_commands(steps: Sequence[BatchStep]) -> list[dict[str, Any]]:
+    """Every step's command, checked before the first one runs."""
+    commands: list[dict[str, Any]] = []
+    opened = 0
+    for number, step in enumerate(steps, start=1):
+        command = batch_command(step)
+        if opened and "x" in command:
+            raise ToolError(
+                f"nothing was done: step {number} uses a position, but step {opened} puts "
+                "another window in front. Click and type there by name (`element`, `field`), "
+                "or look at the screen first"
+            )
+        if isinstance(step, _OPENS):
+            opened = number
+        commands.append(command)
+    return commands
 
 
 def batch_command(step: BatchStep) -> dict[str, Any]:
@@ -603,6 +708,14 @@ def batch_command(step: BatchStep) -> dict[str, Any]:
             return command
         case WaitStep():
             return {"action": "wait", "seconds": step.seconds}
+        case WaitForStep():
+            return wait_for_command(step)
+        case OpenAppStep():
+            return app_command(step)
+        case OpenUrlStep():
+            return url_command(step)
+        case FocusWindowStep():
+            return window_command(step)
 
 
 def _add(total: dict[str, int], more: dict[str, int]) -> None:
@@ -610,14 +723,18 @@ def _add(total: dict[str, int], more: dict[str, int]) -> None:
         total[name] = total.get(name, 0) + ms
 
 
-def as_result(reply: HelperReply, *, is_error: bool = False) -> CallToolResult:
-    """The step's note and screen for the model, and the helper's timings for
-    `groot perf` in the structured part, which the model never sees."""
+def as_result(
+    reply: HelperReply, *, done: str | None = None, is_error: bool = False
+) -> CallToolResult:
+    """The step's note and screen for the model, and what only Groot reads in the
+    structured part: the helper's timings, for `groot perf`, and the task's
+    closing line, passed on only when the step visibly worked."""
     timings = {HELPER + name: ms for name, ms in reply.timings.items() if name in HELPER_STAGES}
+    structured: dict[str, Any] = {"timings": timings}
+    if done is not None and UNCHANGED not in reply.note and NOT_SHOWN not in reply.note:
+        structured["finished"] = one_line(done)
     return CallToolResult(
-        content=list(as_content(reply)),
-        structured_content={"timings": timings},
-        is_error=is_error,
+        content=list(as_content(reply)), structured_content=structured, is_error=is_error
     )
 
 
@@ -654,11 +771,15 @@ def as_content(reply: HelperReply) -> list[TextContent | ImageContent]:
 
 
 def clean_typed(text: str) -> str:
-    """One line of text: line breaks become spaces, other control characters go."""
-    clean = _CONTROL.sub("", re.sub(r"[\r\n\t]+", " ", text)).strip()
+    clean = one_line(text)
     if not clean:
         raise ToolError("text must not be empty")
     return clean
+
+
+def one_line(text: str) -> str:
+    """Line breaks become spaces, other control characters go."""
+    return _CONTROL.sub("", re.sub(r"[\r\n\t]+", " ", text)).strip()
 
 
 def checked_url(url: str) -> str:

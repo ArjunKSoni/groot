@@ -36,6 +36,12 @@ class NewFact(BaseModel):
     fact: str
 
 
+class ComingQuestion(BaseModel):
+    """Said when the user starts speaking: that a question is coming, never its words."""
+
+    in_session: bool = False
+
+
 class HistoryItem(BaseModel):
     at: datetime
     what: str
@@ -94,6 +100,14 @@ def create_app(settings: Settings, services_factory: ServicesFactory = open_serv
     async def reset_conversation(svc: Svc) -> Response:
         """Make the next question start fresh instead of following up."""
         svc.handler.forget_conversation()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.post(
+        "/conversation/prepare", dependencies=protected, status_code=status.HTTP_204_NO_CONTENT
+    )
+    async def prepare_conversation(coming: ComingQuestion, svc: Svc) -> Response:
+        """Get the model ready while the user is still speaking."""
+        svc.handler.prepare(in_session=coming.in_session)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.get("/actions", dependencies=protected)

@@ -52,7 +52,8 @@ bodies, attachments or links.
 
 The loop depends on `llm/base.py` and never imports a vendor SDK. Vendor code
 lives only in its adapter (`llm/anthropic.py`, `llm/openai.py`, `llm/chatgpt.py` with
-its sign-in in `llm/chatgpt_auth.py`, `llm/openai_compatible.py` for OCP and other Chat
+its sign-in in `llm/chatgpt_auth.py` and open connection in
+`llm/chatgpt_connection.py`, `llm/openai_compatible.py` for OCP and other Chat
 Completions servers). A new provider is a new
 adapter plus one line in `llm/registry.py`. Adapters keep the vendor-format
 transcript inside their `LLMSession` and replay assistant turns unchanged.
@@ -130,7 +131,9 @@ patches. Never execute agent output or let the model select a shell command.
 - The screen is read only by the helper: when the user presses the screen
   hotkey (or ticks the box), at the start of a task the user asked for on their
   Mac that is about what is on the screen (`looks_at_screen`, never a request
-  for Groot's own records), or after each step of such a task. A run carrying
+  for Groot's own records), or after each step of such a task. Getting the model
+  ready while the user is still speaking (`EventHandler.prepare`) sends neither
+  the screen nor anything they said. A run carrying
   it starts tainted; a step taints it. Screenshots
   never show Groot's own windows or an off-limits app, and are never stored.
 - Mail-derived rows are deleted after `retention_days` (`core/jobs/purge.py`).

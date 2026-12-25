@@ -12,7 +12,7 @@ from groot.agent.loop import AgentLoop
 from groot.config import Settings
 from groot.core.events import EventResult, UserMessage
 from groot.core.handler import EventHandler
-from groot.domain.screen import UNCHANGED
+from groot.domain.screen import NOT_SHOWN, UNCHANGED
 from groot.servers.computer.server import build_server as build_computer_server
 from groot.storage.actions import ActionStore
 from groot.storage.database import connect
@@ -340,7 +340,7 @@ async def test_the_model_is_told_what_an_instant_command_did(settings: Settings)
         await g.ask("scroll down")
 
         # Act
-        await g.ask("click the play button")
+        await g.ask("click the second video")
 
     # Assert
     assert "“scroll down”; Groot did it without you" in g.provider.user_texts[0]
@@ -351,7 +351,7 @@ async def test_the_model_is_told_what_an_instant_command_did(settings: Settings)
 async def test_a_task_on_the_screen_starts_with_a_screenshot(settings: Settings) -> None:
     async with groot(settings) as g:
         # Act
-        await g.ask("click the play button")
+        await g.ask("click the second video")
 
     # Assert
     assert g.helper.commands[0] == {"action": "screenshot"}
@@ -404,3 +404,209 @@ def test_a_word_inside_an_app_name_opens_nothing(said: str) -> None:
 
     # Assert
     assert command is None
+
+
+# Clicking and typing by name
+
+
+@pytest.mark.parametrize(
+    ("said", "element"),
+    [
+        ("click Reply", "Reply"),
+        ("Click on the reply button.", "reply"),
+        ("tap the settings icon", "settings"),
+        ("press play", "play"),
+        ("hit the Subscribe button", "Subscribe"),
+        ("click next", "next"),
+        ("click sign in", "sign in"),
+        ("Hey Groot, click compose please", "compose"),
+        ("press the button New chat", "New chat"),
+    ],
+)
+def test_a_control_is_clicked_by_its_name(said: str, element: str) -> None:
+    # Act
+    command = instant.match(said)
+
+    # Assert
+    assert command is not None
+    assert command.steps == (instant.Step("click", {"element": element}),)
+    assert command.done == f"Clicked “{element}”."
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "click it",
+        "click here",
+        "click the second link",
+        "click the last one",
+        "click the red button",
+        "click the link at the bottom",
+        "click next to the search box",
+        "click reply and say thanks",
+        "click reply, then type hi",
+        "click the button",
+        "click the reply button on the message from Ariel about lunch",
+        "press command s",
+        "press f5",
+        "press the enter key",
+        "press escape",
+        "press page down twice",
+        "did you click reply?",
+        "click reply?",
+    ],
+)
+def test_a_click_that_needs_a_look_at_the_screen_goes_to_the_model(said: str) -> None:
+    # Act
+    command = instant.match(said)
+
+    # Assert
+    assert command is None
+
+
+@pytest.mark.parametrize(
+    ("said", "text", "field", "submits"),
+    [
+        ("type hello world", "hello world", None, False),
+        ("Type Hello there.", "Hello there", None, False),
+        ("type I'll be there by five.", "I'll be there by five.", None, False),
+        ("please type 42", "42", None, False),
+        ("type “in the end”", "in the end", None, False),
+        ('type "a lot of milk"', "a lot of milk", None, False),
+        ("type lo-fi beats in the search box", "lo-fi beats", "search", False),
+        ("type Milk into the item name field and press enter", "Milk", "item name", True),
+        ("type thanks for the help and hit return", "thanks for the help", None, True),
+    ],
+)
+def test_the_exact_words_after_type_are_typed(
+    said: str, text: str, field: str | None, submits: bool
+) -> None:
+    # Arrange
+    typed: dict[str, object] = {"text": text}
+    if field is not None:
+        typed["field"] = field
+    pressed = (instant.Step("press_key", {"key": "return", "modifiers": []}),) if submits else ()
+
+    # Act
+    command = instant.match(said)
+
+    # Assert
+    assert command is not None
+    assert command.steps == (instant.Step("type_text", typed), *pressed)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "type",
+        "type a reply to Ariel",
+        "type my email address",
+        "type it again",
+        "type something nice",
+        "type out the summary",
+        "type notes for the meeting",
+        "type list of animals",
+        "type hello in WhatsApp",
+        "type hi to mom",
+        "type hello and send it",
+        "type hello then press tab",
+        "type hello, then press tab",
+        "type yes please",
+        "what should I type",
+        "type hello?",
+    ],
+)
+def test_text_that_is_not_plainly_literal_goes_to_the_model(said: str) -> None:
+    # Act
+    command = instant.match(said)
+
+    # Assert
+    assert command is None
+
+
+@pytest.mark.anyio
+async def test_a_click_by_name_runs_at_once_without_the_model(settings: Settings) -> None:
+    async with groot(settings) as g:
+        # Act
+        result = await g.ask("Click Reply.")
+
+    # Assert
+    assert g.helper.commands == [
+        {"action": "click", "element": "Reply", "button": "left", "clicks": 1}
+    ]
+    assert result.answer == "Clicked “Reply”."
+    assert not result.speak
+    assert g.provider.systems == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("said", "refusal"),
+    [
+        ("click reply", "There is no control named “reply” in that window."),
+        ("click reply", "Several controls are named “reply” in that window."),
+        ("click reply", "The control named “reply” is covered or off screen."),
+        ("type hello", "Nothing is focused in Notes. Click the field first."),
+    ],
+)
+async def test_the_model_takes_over_when_the_mac_cannot_tell_what_was_meant(
+    settings: Settings, said: str, refusal: str
+) -> None:
+    async with groot(settings, FakeHelper(refusal)) as g:
+        # Act
+        result = await g.ask(said)
+
+    # Assert
+    assert result.answer == "From the model."
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        "The user said no to: Click “Send” in Mail. Stop and tell them.",
+        "The user stopped the task with Esc. Stop and say so.",
+        "Groot doesn't type into password fields.",
+        "The typing target changed.",
+    ],
+)
+async def test_a_no_or_a_refusal_is_never_handed_to_the_model(
+    settings: Settings, refusal: str
+) -> None:
+    async with groot(settings, FakeHelper(refusal)) as g:
+        # Act
+        result = await g.ask("type hello")
+
+    # Assert
+    assert g.provider.systems == []
+    assert result.speak
+    assert refusal in result.answer
+
+
+@pytest.mark.anyio
+async def test_return_is_not_pressed_when_the_text_did_not_land(settings: Settings) -> None:
+    # Arrange
+    helper = FakeHelper(note=f"Typed. {NOT_SHOWN}: check before going on.")
+
+    async with groot(settings, helper) as g:
+        # Act
+        result = await g.ask("type hello and press enter")
+
+    # Assert
+    assert [c["action"] for c in helper.commands] == ["type"]
+    assert result.speak
+    assert result.answer == "I typed it, but the field doesn't show it."
+
+
+@pytest.mark.anyio
+async def test_again_never_types_the_same_text_twice(settings: Settings) -> None:
+    async with groot(settings) as g:
+        # Arrange
+        await g.ask("type hello")
+
+        # Act
+        result = await g.ask("again")
+
+    # Assert
+    assert [c["action"] for c in g.helper.commands].count("type") == 1
+    assert result.answer == "From the model."
