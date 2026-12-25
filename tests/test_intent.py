@@ -112,6 +112,7 @@ def test_the_end_of_turn_pause_follows_the_words(partial: str, scale: float) -> 
     ("said", "meant"),
     [
         ("open Slack", True),
+        ("submit it", True),
         ("search YouTube for lofi beats", True),
         ("can you show me the weather", True),
         # A question over a running task may be anyone's: say "Groot, ..." to ask it.
@@ -149,6 +150,18 @@ CARD = "Should I send 'See you Friday at the office' to Ariel in Slack?"
         ("hmm okay", False),
         ("", False),
         ("send " + "and then he told me about it " * 6, False),  # someone's story
+        ("is that the right Ariel?", True),
+        ("can you make it shorter", True),
+        ("don't send it to that channel", True),
+        ("I want it to say Monday", True),
+        # Sharing a word with the card, or being put as a request, isn't enough.
+        ("did you send the invoice to Bob yet", False),
+        ("did you call Ariel back", False),
+        ("Ariel said she would be late so we moved the whole thing to the week after", False),
+        ("he is at the office on Friday", False),
+        ("let's get some lunch", False),
+        ("I need a coffee", False),
+        ("can you believe this weather", False),
     ],
 )
 def test_an_answer_to_a_card_is_told_from_talk_around_the_user(said: str, meant: bool) -> None:
@@ -212,6 +225,10 @@ def test_a_fact_made_of_the_users_words_is_theirs(fact: str, said: str) -> None:
         ("Ariel is my manager", "is Ariel my manager?"),
         ("Ariel", "remember Ariel"),
         ("", "remember this"),
+        # What someone else says, or a question about it, isn't their word for it.
+        ("I owe Ariel money", "Sam says I owe Ariel money"),
+        ("I owe Ariel money", "the letter claims I owe Ariel money"),
+        ("I owe Ariel money", "I owe Ariel money, is that right?"),
     ],
 )
 def test_a_fact_the_user_never_said_is_not_theirs(fact: str, said: str) -> None:

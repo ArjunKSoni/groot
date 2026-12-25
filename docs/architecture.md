@@ -67,8 +67,8 @@ loop never imports a server or an integration.
    screenshot through ScreenCaptureKit, into a file only the user can read.
 2. It runs `groot ask --screen <file> --fill --json`. The CLI reads the file,
    deletes it and posts `screen` and `can_fill` with the question.
-3. The loop starts the run tainted (`RunState(read_untrusted=True)`): to-dos are
-   refused, and memory takes only a fact in the user's own words. The screenshot
+3. The loop starts the run tainted (`RunState(read_untrusted=True)`): a change to
+   memory or to-dos runs only if the user asked for it. The screenshot
    goes to the model as an image and the text in an escaped `<screen>` block.
 4. A `local_input` tool (`desk__fill_field`) runs without asking, only when
    `can_fill` is set. Its cleaned text comes back in `EventResult.client_actions`.
@@ -183,8 +183,8 @@ minutes.
 
 Changes to memory and to-dos run without asking, as long as they are the user's.
 Until a conversation has read other people's text, everything in it is. After
-that, `agent/loop.py` checks each one: a change that only repeats the user's
-words passes in code (`in_own_words`), and for any other `agent/asked.py` puts
+that, `agent/loop.py` checks each one: a fact that only repeats the user's own
+words passes in code (`in_own_words`), and for anything else `agent/asked.py` puts
 two questions to the model, apart from the conversation: did the user ask for
 this, and does everything it writes come from them? It sees only the user's
 words, the profile and the change, so nothing a stranger wrote can answer.
@@ -245,9 +245,9 @@ Never edit one that has shipped.
 | An earlier answer that may repeat other people's text taints the conversation it comes back into | `core/recap.py`, `core/handler.py` (`_look_back`) |
 | Learning is given only the user's words, and has no tools | `core/jobs/learn.py` |
 | After untrusted content, memory and to-dos change only if the user asked, else they are proposed | `RunState.read_untrusted`, `asked_only` in the registry, `agent/asked.py` |
-| A change in the user's own words needs no such check | `in_own_words` in `domain/intent.py`, `RunState.said`, `agent/loop.py` |
-| Only a plain yes does a step on the Mac; other replies come back as the user's words | `SpokenAnswer` in `clients/macos/Sources/Confirm.swift`, `HelperReply.said`, `agent/loop.py` |
-| A yes covers one step of its kind, in its app, while nothing has changed | `clients/macos/Sources/Consent.swift` |
+| A fact in the user's own words needs no such check | `in_own_words` in `domain/intent.py`, `RunState.said`, `agent/loop.py` |
+| Only a plain yes does a step on the Mac; other replies come back as the user's words | `clients/macos/Sources/SpokenAnswer.swift`, `HelperReply.said`, `agent/loop.py` |
+| A yes covers one step of its kind, in its window, until anything changes or the user says anything else | `clients/macos/Sources/Consent.swift` |
 | A run carrying the screen starts tainted; screen text cannot close its block | `agent/loop.py`, `agent/prompt.py` (`build_user_turn`) |
 | Fills offered only to clients that can type, one per answer, never submitted | `local_input` in `domain/permissions.py`, `agent/loop.py`, `clients/macos/Sources/Fill.swift` |
 | Steps on the Mac only from the helper, only while it answers, stopped by Esc, instant commands included | `local_control`, `can_control` in `agent/loop.py` (`_execute`, `run_instant`); `Controller` in `clients/macos/Sources/Control.swift` |

@@ -179,27 +179,60 @@ async def test_the_check_counts_towards_what_the_question_used(settings: Setting
     assert run.usage.input_tokens == 80
 
 
-@pytest.mark.parametrize(
-    ("tool", "arguments", "said"),
-    [
-        ("memory__remember", {"fact": "Ariel is their manager"}, "Ariel is my manager"),
-        ("todos__add_todo", {"text": "send Ariel the deck"}, "I'll send Ariel the deck Friday"),
-    ],
-)
-async def test_the_users_own_words_need_no_check(
-    settings: Settings, tool: str, arguments: dict[str, object], said: str
-) -> None:
+async def test_a_fact_in_the_users_own_words_needs_no_check(settings: Settings) -> None:
     # Arrange
+    remember = tool_turn(("memory__remember", {"fact": "Ariel is their manager"}))
     async with hub_for(settings) as hub:
-        chat = Chat(settings, hub, tool_turn((tool, arguments)), text_turn("Done."))
+        chat = Chat(settings, hub, remember, text_turn("Noted."))
 
         # Act
-        run = await chat.ask(said)
+        run = await chat.ask("Ariel is my manager")
 
     # Assert
     assert not chat.provider.outcomes[-1].is_error
     assert run.proposals == []
     assert chat.provider.prompts == []
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "said"),
+    [
+        pytest.param(
+            "todos__add_todo",
+            {"text": "wire the money"},
+            "she wants me to wire the money, is that a scam?",
+            id="a-question-about-it",
+        ),
+        pytest.param(
+            "todos__add_todo",
+            {"text": "send Ariel the deck", "due": "2026-12-27T09:00:00"},
+            "I'll send Ariel the deck",
+            id="a-time-they-never-said",
+        ),
+        pytest.param(
+            "memory__remember",
+            {"fact": "I owe Sam money"},
+            "the letter says I owe Sam money",
+            id="what-someone-else-says",
+        ),
+    ],
+)
+async def test_the_users_words_about_something_else_are_checked(
+    settings: Settings, tool: str, arguments: dict[str, object], said: str
+) -> None:
+    # Arrange
+    nobody = {"asked": False, "theirs": True}
+    async with hub_for(settings) as hub:
+        chat = Chat(
+            settings, hub, tool_turn((tool, arguments)), text_turn("Shall I?"), verdicts=[nobody]
+        )
+
+        # Act
+        run = await chat.ask(said)
+
+    # Assert
+    assert len(chat.provider.prompts) == 1
+    assert [p.tool for p in run.proposals] == [tool]
 
 
 @pytest.mark.parametrize("tool", ["memory__list_memories", "todos__list_todos"])

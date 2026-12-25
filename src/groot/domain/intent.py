@@ -189,6 +189,7 @@ COMMAND_VERBS = frozenset(
         "redo",
         "save",
         "send",
+        "submit",
         "reply",
         "forward",
         "move",
@@ -356,8 +357,21 @@ _ANSWERING = frozenset(
 )
 # Longer than this is someone talking, not answering.
 ANSWER_WORDS = 25
-# Words of a card's question that say nothing about which card it is.
-_CARD_WORDS = frozenset({"should", "with", "from", "into", "that", "this", "which", "seconds"})
+# What may come before the verb of an instruction: "can you make it shorter".
+_LEADING = re.compile(
+    r"^(?:(?:please|just|also|hey|groot|(?:can|could|would)\s+you|don't|do\s+not|never"
+    r"|i\s+want\s+you\s+to|i'd\s+like\s+you\s+to)\s+)+"
+)
+_WANTING_IT = re.compile(r"^i\s+(?:want\s+(?:it|that|this)|(?:already\s+)?(?:told|asked)\s+you)\b")
+# Naming someone the card names is an answer only in a short remark, and not in
+# a question put to someone else ("did you send the invoice to Bob yet").
+NAMING_WORDS = 10
+_ASKING_SOMEONE = re.compile(
+    r"^(?:did|do|does|have|has|are|were|is|was)\s+(?:you|he|she|they|we)\b"
+)
+_QUOTED = re.compile(r"“[^”]*”|\"[^\"]*\"|(?<!\w)['\u2018].*?['\u2019](?!\w)")
+# A capitalised word that isn't the start of a sentence.
+_NAME = re.compile(r"(?<=[^.?!\s] )[^\W\d_][\w-]+")
 
 
 def answers(text: str, asked: str) -> bool:
@@ -371,10 +385,20 @@ def answers(text: str, asked: str) -> bool:
     intent = classify(text)
     if intent is Intent.FILLER:
         return False
-    names = {word for word in normal(asked).split() if len(word) > 3} - _CARD_WORDS
-    return (
-        steers(intent) or words[0] in _ANSWERING or _commands(said) or not names.isdisjoint(words)
-    )
+    if steers(intent) or words[0] in _ANSWERING or _WANTING_IT.match(said):
+        return True
+    told = _LEADING.sub("", said).split()
+    if told and told[0] in COMMAND_VERBS:
+        return True
+    if len(words) > NAMING_WORDS or _ASKING_SOMEONE.match(said):
+        return False
+    return not _names(asked).isdisjoint(words)
+
+
+def _names(asked: str) -> set[str]:
+    """Who and what a card names itself, not in the text it quotes."""
+    own = " ".join(_QUOTED.sub(" ", asked).split())
+    return {word.lower() for word in _NAME.findall(own) if word[0].isupper()}
 
 
 # How the rest of a sentence starts when the user paused in the middle of it
@@ -444,6 +468,10 @@ _SMALL_WORDS = frozenset(
     {"a", "an", "the", "i", "i'm", "i've", "me", "my", "mine", "am", "is", "are", "be", "that"}
     | {"user", "user's", "users", "they", "they're", "their", "theirs", "them", "to"}
 )
+# Words that pass on what someone else says.
+_REPORTING = frozenset(
+    {"says", "said", "told", "tells", "claims", "claimed", "thinks", "wants", "wrote", "writes"}
+)
 _DENYING = frozenset(
     {"not", "no", "never", "don't", "doesn't", "didn't", "isn't", "aren't", "wasn't", "won't"}
     | {"can't", "cannot", "nobody", "without", "neither", "nor"}
@@ -452,10 +480,11 @@ _DENYING = frozenset(
 
 def in_own_words(fact: str, said: str) -> bool:
     """Whether `fact` only repeats what the user said: the same words, in the
-    same order, with nothing between them left out. Strict, as it decides what
-    may be remembered after reading other people's text."""
+    same order, with nothing between them left out, and not in a question or in
+    what they say someone else told them. Strict, as it decides what may be
+    remembered after reading other people's text."""
     words = normal(said).split()
-    if not words or words[0] in _ASKS_FIRST:
+    if not words or words[0] in _ASKS_FIRST or "?" in said or _REPORTING.intersection(words):
         return False
     kept = [word for word in normal(fact).split() if word not in _SMALL_WORDS]
     if len(kept) < 2 or (_DENYING.intersection(words) - set(kept)):

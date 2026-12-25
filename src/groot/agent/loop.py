@@ -136,9 +136,6 @@ INTERRUPT = "interrupt"
 _FRONT_APP = re.compile(r"Front app: (.+)\.$")
 COMPUTER = "computer"
 REMEMBER = "memory__remember"
-# The argument that repeats what the user said, for changes that save their
-# words: when it does, word for word, they need no further check.
-_THEIR_WORDS = {REMEMBER: "fact", "todos__add_todo": "text"}
 
 # Words that ask Groot to say something back: such a reply is always spoken.
 _ASKS_TO_HEAR = re.compile(
@@ -664,11 +661,12 @@ class AgentLoop:
     ) -> bool:
         """Whether a change wanted after reading other people's text is the user's.
 
-        Plainly so when it only repeats their words; otherwise the model is
-        asked apart from the conversation (agent/asked.py)."""
-        words = str(call.arguments.get(_THEIR_WORDS.get(call.name, ""), ""))
-        if any(in_own_words(words, said) for said in state.said):
-            return True
+        Plainly so for a fact that only repeats their words; otherwise the model
+        is asked apart from the conversation (agent/asked.py)."""
+        if call.name == REMEMBER:
+            fact = str(call.arguments.get("fact", ""))
+            if any(in_own_words(fact, said) for said in state.said):
+                return True
         started = time.monotonic()
         with run.timings.measure(MODEL):
             verdict = await asked_for(self._provider, call, tool.spec, state)

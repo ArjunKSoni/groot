@@ -12,7 +12,9 @@ from groot.voice.endpoint import Endpointer
 from groot.voice.steer import SteerListener
 
 
-def listener(steered: list[tuple[str, Intent]]) -> SteerListener:
+def listener(
+    steered: list[tuple[str, Intent]], told: list[dict[str, object]] | None = None
+) -> SteerListener:
     return SteerListener(
         microphone=cast(Microphone, None),
         transcriber=cast(Transcriber, None),
@@ -21,7 +23,7 @@ def listener(steered: list[tuple[str, Intent]]) -> SteerListener:
         pause=1.2,
         wake=[["hey", "groot"], ["groot"]],
         steer=lambda text, intent: steered.append((text, intent)),
-        emit=lambda event: None,
+        emit=(told if told is not None else []).append,
     )
 
 
@@ -49,6 +51,24 @@ def test_only_what_is_said_to_the_task_steers_it(
 
     # Assert
     assert steered == expected
+
+
+@pytest.mark.parametrize(
+    ("said", "overhearing"),
+    [("Groot, submit it", False), ("No, the other one.", True)],
+)
+def test_the_helper_is_told_what_was_said_to_the_task_and_whether_by_name(
+    said: str, overhearing: bool
+) -> None:
+    # Arrange
+    told: list[dict[str, object]] = []
+    hearing = listener([], told)
+
+    # Act
+    hearing.heard(said)
+
+    # Assert
+    assert [(event["event"], event["overhearing"]) for event in told] == [("steer", overhearing)]
 
 
 def test_a_confirmation_card_takes_the_microphone_from_the_listener() -> None:

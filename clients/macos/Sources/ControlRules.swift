@@ -16,7 +16,7 @@ enum Commit: Equatable {
     /// The Mac itself, or being signed in.
     case system
 
-    /// Words on a button, or first in a card, that commit to this kind.
+    /// Words on a button that commit to this kind.
     private var pattern: String {
         let words = switch self {
         case .send: "send|submit|post|publish|tweet"
@@ -37,33 +37,71 @@ enum Commit: Equatable {
         }
     }
 
-    static let allVerbs = [Commit.send, .remove, .pay, .system].reduce(into: Set<String>()) { $0.formUnion($1.verbs) }
-
-    private func first(in text: String) -> String.Index? {
-        text.range(of: pattern, options: [.regularExpression, .caseInsensitive])?.lowerBound
+    private func named(in label: String) -> Bool {
+        label.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     /// What pressing a button labelled `label` commits to: the gravest thing it names.
     init?(label: String) {
-        guard let found = [Commit.pay, .system, .remove, .send].first(where: { $0.first(in: label) != nil })
+        guard let found = [Commit.pay, .system, .remove, .send].first(where: { $0.named(in: label) })
         else { return nil }
         self = found.weighed(by: label)
     }
 
     /// What a card the model wrote ("Send 'Delete the old one' to Ariel") asks
-    /// about: the first thing it does, whatever it quotes.
+    /// about: what it starts by doing, never something it only names ("Go to
+    /// checkout", "Save the post as a draft"). Nil leaves the step's own check to ask.
     init?(card: String) {
-        let own = card.replacingOccurrences(
+        if let label = Self.pressed(by: card) {
+            self.init(label: label)
+            return
+        }
+        let own = Self.unquoted(card)
+        let starts = { (does: String) in
+            own.range(of: #"^\W*(?:"# + does + #")\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        // "The order", but not "the order number" or "the order form".
+        let money =
+            #"(?:send|submit|make|confirm|complete|finish) (?:(?:the|my|your|this|an?) )?"#
+            + #"(?:payments?|orders?|purchase|money|funds|donation|booking)"#
+            + #"(?=\W*$|\s*[,.;]|\s+(?:to|on|in|for|with|from|of|via|at|now|and)\b)"#
+        if starts(money + #"|pay|buy|purchase|book|order|subscribe|transfer|donate|check ?out|place (?:\w+ ){0,3}orders?"#) {
+            self = .pay
+        } else if starts("sign out|log out|shut down|restart|force quit") {
+            self = .system
+        } else if starts("delete|remove|erase|trash|empty") {
+            self = .remove
+        } else if starts("send|submit|post|publish|tweet|reply|respond|message|email|text|forward")
+            || starts(#"(?:press|hit) (?:return|enter)\b.*\b(?:send|submit|post)"#)
+        {
+            self = .send
+        } else {
+            return nil
+        }
+    }
+
+    /// The button a card says it presses: "Click “Send” in Mail", "Click Send",
+    /// "Press the buy button".
+    private static func pressed(by card: String) -> String? {
+        let acts = #/^\s*(?:click|press|tap|hit|choose|select)\s+(?!return\b|enter\b)(?:on\s+)?(?:the\s+)?/#
+        guard let act = card.firstMatch(of: acts.ignoresCase())
+        else { return nil }
+        let rest = card[act.range.upperBound...]
+        if let quoted = rest.prefixMatch(of: #/[“"'‘]([^”"'’]+)[”"'’]/#) { return String(quoted.1) }
+        if let button = rest.prefixMatch(of: #/(\w+(?: \w+){0,2}) button\b/#) { return String(button.1) }
+        return rest.prefixMatch(of: #/([A-Z]\w*(?: \w+){0,2}?)(?=\W*$| in | on | at |[,.])/#).map { String($0.1) }
+    }
+
+    /// A card without the text it quotes.
+    static func unquoted(_ card: String) -> String {
+        card.replacingOccurrences(
             of: #"“[^”]*”|"[^"]*"|(?<!\w)['‘].*?['’](?!\w)"#, with: " ", options: .regularExpression)
-        let named = [Commit.send, .remove, .pay, .system].compactMap { kind in kind.first(in: own).map { (kind, $0) } }
-        guard let found = named.min(by: { $0.1 < $1.1 }) else { return nil }
-        self = found.0.weighed(by: own)
     }
 
     /// Sending money or an order is paying: "Submit payment", "Submit the order".
-    private func weighed(by text: String) -> Commit {
+    private func weighed(by label: String) -> Commit {
         let money = #"\b(?:payments?|orders?|money|funds|donation)\b"#
-        return self == .send && text.range(of: money, options: [.regularExpression, .caseInsensitive]) != nil ? .pay : self
+        return self == .send && label.range(of: money, options: [.regularExpression, .caseInsensitive]) != nil ? .pay : self
     }
 }
 
@@ -245,6 +283,27 @@ enum ControlRules {
             ("Delete “Send later” from the list", .remove),
             ("Buy the ticket and send it to Ariel", .pay),
             ("Rename the file to Q3 budget", nil),
+            ("Reply to Ariel with 'On my way'", .send),
+            ("Message Ariel that the deck is ready", .send),
+            ("Place the order on Amazon", .pay),
+            ("Send the payment to Ariel", .pay),
+            ("Send Ariel the order number", .send),
+            ("Submit the order form", .send),
+            ("Complete the purchase", .pay),
+            ("Click “Send” in Mail", .send),
+            ("Click “Buy now” in Safari", .pay),
+            ("Press Return to send the message", .send),
+            ("Press Return in Slack, which may send a message", .send),
+            ("Press Return to search", nil),
+            ("Empty the Bin in Finder", .remove),
+            ("Shut down the Mac", .system),
+            ("ask Ariel to send the deck", nil),
+            // Harmless steps that name what another step would commit to.
+            ("Go to checkout on Amazon", nil),
+            ("Add the book to the cart", nil),
+            ("Confirm the cookie settings", nil),
+            ("Save the post as a draft", nil),
+            ("Open the page to buy tickets", nil),
         ]
         let kinds = labels.map { ("label", $0.0, Commit(label: $0.0), $0.1) } + cards.map { ("card", $0.0, Commit(card: $0.0), $0.1) }
         var passed = true
