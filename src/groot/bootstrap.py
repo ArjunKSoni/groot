@@ -144,7 +144,6 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                     max_rounds=settings.max_tool_rounds,
                     control_rounds=settings.control_max_steps,
                     trace=trace,
-                    read_first=settings.read_first,
                     learns=settings.learns and settings.scheduler_enabled,
                 )
                 request_log = RequestLog(conn)

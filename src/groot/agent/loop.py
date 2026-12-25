@@ -16,7 +16,6 @@ from groot.agent.prompt import (
     QUIET_MARK,
     SCREEN_NOW,
     build_correction_turn,
-    build_read_results,
     build_system_prompt,
     build_user_turn,
 )
@@ -39,7 +38,7 @@ from groot.llm.base import (
 from groot.storage.actions import ActionStore, PendingAction
 from groot.storage.trace import NO_TRACE, Trace
 from groot.storage.writes import Write, WriteLog, ref_of
-from groot.tools.hub import SEPARATOR, RegisteredTool, ToolHub
+from groot.tools.hub import SEPARATOR, ToolHub
 
 log = logging.getLogger(__name__)
 
@@ -143,24 +142,6 @@ _ASKS_TO_HEAR = re.compile(
     r"\b(tell|say|speak|read|aloud|out loud|let me know|announce|confirm)\b", re.IGNORECASE
 )
 
-# Read first: the whole question, give or take case and spacing, must be one of
-# these commands. A mention, a negation, quotes or any other words around it
-# leave the question to the model.
-READ_FIRST_TOOL = "workspace__performance_backlog"
-READ_FIRST_COMMANDS = frozenset(
-    {
-        "use workspace__performance_backlog",
-        "show performance backlog",
-        "show the performance backlog",
-    }
-)
-
-
-def read_first_command(question: str) -> str | None:
-    """The tool `question` asks for as exactly one read-first command, or None."""
-    said = " ".join(question.split()).lower()
-    return READ_FIRST_TOOL if said in READ_FIRST_COMMANDS else None
-
 
 class AgentLoop:
     def __init__(
@@ -173,13 +154,10 @@ class AgentLoop:
         max_rounds: int,
         control_rounds: int | None = None,
         trace: Trace = NO_TRACE,
-        read_first: bool = False,
         learns: bool = False,
     ) -> None:
         """`control_rounds` is the budget once a run starts a task on the Mac,
         one round per step; without it a task gets `max_rounds` like a question.
-        `read_first` (off unless set) calls the backlog read before the model's
-        first turn when the question is exactly a read-first command (see `run`).
         `learns` says lasting facts are saved from the user's words afterwards."""
         self._provider = provider
         self._hub = hub
@@ -188,7 +166,6 @@ class AgentLoop:
         self._max_rounds = max_rounds
         self._control_rounds = max(max_rounds, control_rounds or max_rounds)
         self._trace = trace
-        self._read_first = read_first
         self._learns = learns
 
     @property
@@ -235,11 +212,6 @@ class AgentLoop:
         a time while the model writes it, so speaking starts with the first.
         `overhearing` says the words were heard without Groot's name: when they
         weren't meant for it, the run ends as OVERHEARD.
-
-        With `read_first` on, a question that is exactly one of
-        `READ_FIRST_COMMANDS` ("use workspace__performance_backlog") has that
-        read called the same way, through every check: the model then answers
-        from its result in one round instead of two, and no screenshot is taken.
         """
         image = None
         if screen is not None and screen.image_base64:
@@ -267,26 +239,7 @@ class AgentLoop:
             recap=recap,
             overhearing=overhearing,
         )
-        tool = self._read_first_tool(question) if self._read_first and not steer.stopped else None
-        if tool is not None:
-            # A command for that tool's data: no screenshot. A stop while it
-            # reads ends the run before the model is asked.
-            read = await steer.unless_stopped(
-                self._execute(
-                    ToolCall("read-first", tool.spec.name, {}),
-                    state,
-                    run,
-                    can_fill=False,
-                    can_control=False,
-                    now=now,
-                    request_id=request_id,
-                )
-            )
-            if isinstance(read, ToolOutcome):
-                result = (tool.spec.name, read.content, read.is_error)
-                asked += f"\n\n{build_read_results([result])}"
-                run.must_speak = run.must_speak or read.is_error
-        elif look_first and can_control and image is None:
+        if look_first and can_control and image is None:
             seen = await self._execute(
                 ToolCall("look-first", f"{COMPUTER}{SEPARATOR}screenshot", {}),
                 state,
@@ -458,19 +411,6 @@ class AgentLoop:
     def _is_mac_step(self, call: ToolCall) -> bool:
         tool = self._hub.get(call.name)
         return tool is not None and tool.permission is PermissionLevel.LOCAL_CONTROL
-
-    def _read_first_tool(self, question: str) -> RegisteredTool | None:
-        """The tool a read-first command asks for, when the model may call it,
-        the registry has it at `read` and it takes no arguments; else None."""
-        name = read_first_command(question)
-        tool = self._hub.get(name) if name is not None else None
-        if (
-            tool is None
-            or tool.permission is not PermissionLevel.READ
-            or tool.spec.input_schema.get("properties")
-        ):
-            return None
-        return tool
 
     async def _release(
         self, run: AgentRun, state: RunState, now: datetime, request_id: str

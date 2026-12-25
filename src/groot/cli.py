@@ -375,13 +375,6 @@ def cmd_run_job(settings: Settings, args: argparse.Namespace) -> None:
 
 
 def cmd_voice(settings: Settings, args: argparse.Namespace) -> None:
-    if args.realtime_wav is not None:
-        from groot.voice.realtime import trial
-
-        if args.stdio or args.fill or args.control:
-            raise GrootError("--realtime-wav is a one-turn trial: no --stdio, --fill or --control")
-        print(trial(settings, args.realtime_wav))
-        return
     from groot.voice.chimes import build_chimes
     from groot.voice.link import both, log_emitter, serve, stdout_emitter
     from groot.voice.models import setup
@@ -860,12 +853,6 @@ def _parser() -> argparse.ArgumentParser:
     voice.add_argument("--client", default="voice", help="who is asking, for the request log")
     voice.add_argument("--fill", action="store_true", help="the client can type into a field")
     voice.add_argument("--control", action="store_true", help="the client can do steps on a Mac")
-    voice.add_argument(
-        "--realtime-wav",
-        type=Path,
-        metavar="PATH",
-        help="trial: say a 16 kHz mono WAV to Gemini Live and play its spoken answer",
-    )
     voice_ctl = sub.add_parser("voice-ctl", help="arm, disarm or stop the running voice runtime")
     voice_ctl.add_argument("action", choices=["arm", "disarm", "toggle", "stop", "status"])
     sub.add_parser("voice-setup", help="download the speech models your settings name")

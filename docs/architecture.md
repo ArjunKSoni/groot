@@ -155,19 +155,6 @@ goes to the model; a refusal, a "no" or Esc never does. "Go back" and the other 
 take a screenshot step to check that a browser is in front, and otherwise
 hand the question to the model.
 
-With `GROOT_READ_FIRST=true` (off by default), one exact command saves a round
-the same way: a question that is, as a whole, `use
-workspace__performance_backlog`, `show performance backlog` or `show the
-performance backlog` (`READ_FIRST_COMMANDS` in `agent/loop.py`, matched after
-lower-casing and collapsing spaces). When the registry has that tool at `read`
-and it takes no arguments, `AgentLoop.run` calls it through `_execute` before
-the model's first turn (registry level, `decide`, taint, trace, timings) and
-adds the escaped result to the question. The model then answers at once
-instead of first asking for it, and no screenshot is taken. A stop during the
-read ends the run before the model is asked. A mention, a negation, quotes,
-punctuation or any other words leave the question to the model, as does every
-other tool.
-
 ## A timer, end to end
 
 `core/scheduler.py` fires `TimerEvent`s into the same `handle(event)`. Jobs

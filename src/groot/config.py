@@ -169,13 +169,6 @@ class Settings(BaseSettings):
         group="General",
         help="Scroll, switch tabs, go back and move a window at once, without the model.",
     )
-    # A question that is exactly "use workspace__performance_backlog" (or "show
-    # performance backlog") has that read called before the model, saving a round.
-    read_first: bool = setting(
-        False,
-        group="General",
-        help="Read the performance backlog first for its exact command, saving a model round.",
-    )
     # A question within this many minutes of the last answer follows up on it.
     # 0 makes every question start fresh.
     conversation_minutes: int = setting(
