@@ -89,7 +89,7 @@ Done = Annotated[
         min_length=1,
         max_length=200,
         description="Only on the task's last step: the closing line, such as "
-        '"Playing it." If the step works, the task ends with it.',
+        '"Opened Notes." If the step works, the task ends with it.',
     ),
 ]
 
