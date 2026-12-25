@@ -17,6 +17,7 @@ import uuid
 from collections.abc import Coroutine, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import Any
 
 from groot.agent import instant
 from groot.agent.loop import AgentLoop, AgentRun, Conversation, Outcome
@@ -72,10 +73,15 @@ log = logging.getLogger(__name__)
 @dataclass
 class _Queued:
     """A request said while a run worked, to do once it is done. Queued at
-    once; its task on the board is filled in when it has one."""
+    once; its task on the board is opened in the background."""
 
     request: str
-    task_id: str | None = None
+    opening: asyncio.Task[str | None]
+
+    async def task_id(self) -> str | None:
+        """Its task, once the board has it: closed without waiting, it would
+        stay queued there for good."""
+        return await self.opening
 
 
 @dataclass
@@ -149,7 +155,7 @@ class EventHandler:
         self._active: list[_Active] = []
         # Tasks on the Mac take turns: there is one pointer.
         self._lane = asyncio.Lock()
-        self._pending: set[asyncio.Future[None]] = set()
+        self._pending: set[asyncio.Future[Any]] = set()
 
     async def handle(self, event: Event, say: Say | None = None) -> EventResult:
         """`say`, from a voice client, gets a spoken reply a sentence at a
@@ -314,11 +320,10 @@ class EventHandler:
                     )
                 request = without_queue_words(said)
                 answer = f"Next: {truncate(request, TITLE_LIMIT)}"
-                entry = _Queued(request)
                 # Queued now, so a run finishing meanwhile still sees it.
-                active.queued.append(entry)
+                opening = self._background(self._open_task(request, queued=True))
+                active.queued.append(_Queued(request, opening))
                 steering.followed = True
-                self._background(self._track_queued(entry))
                 return EventResult(
                     request_id=trace.id, answer=answer, outcome="queued", speak=False
                 )
@@ -329,9 +334,6 @@ class EventHandler:
         return EventResult(
             request_id=trace.id, answer=_STEERED[intent], outcome="steered", speak=False
         )
-
-    async def _track_queued(self, entry: _Queued) -> None:
-        entry.task_id = await self._open_task(entry.request, queued=True)
 
     async def _run_task(
         self,
@@ -364,11 +366,12 @@ class EventHandler:
             total = _combined(total, run)
             while run.outcome is Outcome.OK and active.queued and not active.steering.stopped:
                 entry = active.queued.pop(0)
-                task_id, asked = entry.task_id, entry.request
+                asked = entry.request
                 self._trace.step(trace.id, "queued", "next request", detail={"text": asked})
-                active.steering = Steering()
-                active.task_id = task_id
-                await self._set_task(task_id, "active")
+                # What the user says from here on is about this request.
+                active.steering, active.task_id = Steering(), None
+                active.task_id = await entry.task_id()
+                await self._set_task(active.task_id, "active")
                 # Normally the replies wait for each other. If the queue arrived
                 # after speech began, send only the new answer over that stream.
                 run = await self._ask(trace, event, asked, conversation, active, queued=True)
@@ -381,7 +384,7 @@ class EventHandler:
         finally:
             self._active.remove(active)
             for entry in active.queued:
-                await self._set_task(entry.task_id, "stopped")
+                await self._set_task(await entry.task_id(), "stopped")
         timings = self._record(trace, total, total.outcome)
         if total.outcome is Outcome.STOPPED:
             # Kept, so the next request knows what came before: its transcript
@@ -513,11 +516,12 @@ class EventHandler:
         with contextlib.suppress(GrootError):
             await self._board.set(task_id, status)
 
-    def _background(self, work: Coroutine[object, object, None]) -> None:
+    def _background[T](self, work: Coroutine[object, object, T]) -> asyncio.Task[T]:
         """Bookkeeping that must not delay the answer to a steer."""
-        task = asyncio.ensure_future(work)
+        task = asyncio.create_task(work)
         self._pending.add(task)
         task.add_done_callback(self._pending.discard)
+        return task
 
     async def _instant(self, trace: _Trace, question: str, *, session: bool) -> EventResult | None:
         """Scrolling, tabs and the like, done without the model (agent/instant.py);

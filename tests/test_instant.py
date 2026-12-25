@@ -601,13 +601,14 @@ async def test_return_is_not_pressed_when_the_text_did_not_land(settings: Settin
 
 
 @pytest.mark.anyio
+@pytest.mark.usefixtures("apps")
 async def test_an_opened_app_that_shows_no_window_is_said_so(settings: Settings) -> None:
     # Arrange
-    helper = FakeHelper(note=f"Opened Zed. {NO_WINDOW}: what is on the screen is not Zed.")
+    helper = FakeHelper(note=f"Opened Slack. {NO_WINDOW}: what is on the screen is not Slack.")
 
     async with groot(settings, helper) as g:
         # Act
-        result = await g.ask("open zed", in_session=True)
+        result = await g.ask("open slack", in_session=True)
 
     # Assert
     assert result.speak

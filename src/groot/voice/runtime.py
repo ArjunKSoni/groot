@@ -110,6 +110,7 @@ class Spoken:
         self._said: list[str] = []
         # Something to say has come, or the reply has ended.
         self.ready = threading.Event()
+        # The service has finished the run: there is nothing left to stop there.
         self.ended = False
 
     @property
@@ -743,6 +744,7 @@ class VoiceRuntime:
                     # Part of the reply is being said: say what went wrong too.
                     self._emit({"event": "error", "message": f"Groot could not answer. {exc}"})
             else:
+                spoken.ended = True
                 if self._inflight is spoken and not self._stop_answer.is_set():
                     self._needs_reset = False
                     self._overheard = reply.get("outcome") == "overheard"

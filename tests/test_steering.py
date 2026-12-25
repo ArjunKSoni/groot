@@ -342,6 +342,35 @@ async def test_something_for_afterwards_runs_once_the_task_is_done(settings: Set
     assert titles == {"open notes": "done", "open my calendar": "done"}
 
 
+async def test_a_queued_task_slow_to_reach_the_board_is_still_closed(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    gate = asyncio.Event()
+    steps: list[Step] = [after(gate, text_turn("Opened Notes.")), text_turn("Calendar open.")]
+    open_task = TaskBoard.open
+
+    async def slowly(self: TaskBoard, title: str, *, queued: bool) -> str | None:
+        if queued:
+            await asyncio.sleep(0.1)
+        return await open_task(self, title, queued=queued)
+
+    monkeypatch.setattr(TaskBoard, "open", slowly)
+    async with rig(settings, steps) as r:
+        task = asyncio.ensure_future(r.say("open notes"))
+        await thinking(r)
+
+        # Act
+        await r.say("then open my calendar", steer=True)
+        gate.set()
+        await task
+        await asyncio.sleep(0.15)
+
+    # Assert
+    titles = {t.title: t.status.value for t in r.store.recent(finished=5)}
+    assert titles == {"open notes": "done", "open my calendar": "done"}
+
+
 async def test_replies_wait_for_each_other_when_something_is_queued(settings: Settings) -> None:
     """Speaking the first would close the microphone the second is steered with."""
     # Arrange

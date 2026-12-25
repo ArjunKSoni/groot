@@ -643,6 +643,33 @@ def test_silence_requires_wake_again_and_disarming_closes_the_mic(device: Device
     assert device.resets == 2
 
 
+def test_disarming_as_the_reply_arrives_stops_nothing(
+    device: Device, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    emit = device.runtime._emit
+    replied, go_on = threading.Event(), threading.Event()
+
+    def emit_slowly(event: dict[str, Any]) -> None:
+        emit(event)
+        if event["event"] == "reply":
+            replied.set()
+            go_on.wait(2)
+
+    monkeypatch.setattr(device.runtime, "_emit", emit_slowly)
+    device.mic.say("Hey Groot, hello")
+    device.command("arm")
+    replied.wait(3)
+
+    # Act
+    device.command("disarm")
+    go_on.set()
+    time.sleep(0.05)
+
+    # Assert
+    assert [request["text"] for request in device.requests] == ["hello"]
+
+
 def test_short_hold_is_discarded(device: Device) -> None:
     # Arrange
     device.mic.say("not a question")
