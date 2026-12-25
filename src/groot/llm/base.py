@@ -116,6 +116,15 @@ class LLMSession(ABC):
         `on_text` receives the reply's text as it is written, from adapters that
         stream; the others never call it."""
 
+    def prepare(self) -> bool:
+        """Start getting ready for the next turn, without waiting. True if the
+        session is ready or getting there, False if it can do nothing ahead.
+
+        A question is on its way: an adapter that can shorten the wait for its
+        answer does so here, sending nothing the transcript doesn't already hold.
+        """
+        return False
+
 
 @dataclass(frozen=True)
 class StructuredResult:

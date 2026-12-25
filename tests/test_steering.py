@@ -519,3 +519,28 @@ async def test_a_stop_before_a_queued_request_cancels_it_too(settings: Settings)
     # Assert
     assert result.outcome == "stopped"
     assert all("open my calendar" not in text for text in r.provider.user_texts)
+
+
+async def test_a_correction_during_the_last_step_keeps_the_task_going(settings: Settings) -> None:
+    # Arrange
+    steering = Steering()
+
+    class Corrected(FakeHelper):
+        async def send(self, command: dict[str, Any]) -> HelperReply:
+            steering.correct("no, the other one")
+            return await super().send(command)
+
+    done = ("computer__click", {"x": 10, "y": 20, "done": "Playing it."})
+    provider = ScriptedProvider(settings, [tool_turn(done), text_turn("[quiet] Playing that.")])
+
+    # Act
+    async with ToolHub([(shipped_spec("computer"), build_computer_server(Corrected()))]) as hub:
+        conn = connect(None)
+        loop = AgentLoop(provider, hub, ActionStore(conn), writes=WriteLog(conn), max_rounds=4)
+        result = await loop.run(
+            "play it", loop.start(""), now=NOW, request_id="r", can_control=True, steering=steering
+        )
+
+    # Assert
+    assert result.answer == "Playing that."
+    assert "no, the other one" in provider.user_texts[-1]

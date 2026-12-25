@@ -67,7 +67,8 @@ Say = Callable[[str], None]
 
 
 class Service(Protocol):
-    """What the runtime needs from Groot: asking, and starting a conversation afresh."""
+    """What the runtime needs from Groot: asking, starting a conversation afresh,
+    and saying that a question is on its way."""
 
     def ask(self, event: dict[str, object], say: Say | None = None) -> dict[str, Any]:
         """The whole result. `say`, when given, gets each sentence of a spoken
@@ -75,6 +76,8 @@ class Service(Protocol):
         ...
 
     def reset(self) -> None: ...
+
+    def prepare(self, *, in_session: bool) -> None: ...
 
 
 class HttpService:
@@ -88,6 +91,11 @@ class HttpService:
 
     def reset(self) -> None:
         client.request(self._settings, "POST", "/conversation/reset", timeout=3)
+
+    def prepare(self, *, in_session: bool) -> None:
+        client.request(
+            self._settings, "POST", "/conversation/prepare", {"in_session": in_session}, timeout=3
+        )
 
 
 class Spoken:
@@ -348,9 +356,21 @@ class VoiceRuntime:
 
         threading.Thread(target=run, daemon=True).start()
 
+    def _question_coming(self, *, in_session: bool) -> None:
+        """The user has started speaking: the service gets the model ready
+        meanwhile. It is told only that, never what was said."""
+
+        def tell() -> None:
+            # Only a head start: if the service is down, asking will say so.
+            with contextlib.suppress(GrootError):
+                self._service.prepare(in_session=in_session)
+
+        self._background(tell)
+
     # Hold to talk
 
     def _hold(self) -> None:
+        self._question_coming(in_session=False)
         self._engines.chimes.play(Cue.LISTEN)
         self._set("listening")
         with self._microphone() as source:
@@ -548,6 +568,7 @@ class VoiceRuntime:
         stream = live or self._engines.transcriber.open()
         endpointer = Endpointer(self._settings.voice_pause_seconds)
         at = 0.0
+        coming = False
         try:
             for frame in preroll:
                 at += FRAME_SECONDS
@@ -559,6 +580,9 @@ class VoiceRuntime:
                 # transcript and time the pause from the detected wake word.
                 endpointer.heard(at)
             while True:
+                if endpointer.started and not coming:
+                    coming = True
+                    self._question_coming(in_session=True)
                 fresh = self._read(source)
                 if fresh is None:
                     continue

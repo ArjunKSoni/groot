@@ -21,7 +21,7 @@ from groot.agent import instant
 from groot.agent.loop import AgentLoop, AgentRun, Conversation, Outcome
 from groot.agent.speech import Say
 from groot.agent.steering import Steering
-from groot.config import Settings
+from groot.config import Effort, Settings
 from groot.core.conversations import Conversations, fresh_start
 from groot.core.events import (
     ClientAction,
@@ -103,6 +103,15 @@ class _Trace:
     timings: Timings = field(default_factory=Timings)
 
 
+@dataclass(frozen=True)
+class _Ready:
+    """A conversation started before its first question, and what it was started with."""
+
+    conversation: Conversation
+    profile: str
+    effort: Effort | None
+
+
 class EventHandler:
     def __init__(
         self,
@@ -120,6 +129,8 @@ class EventHandler:
         self._jobs = jobs
         self._trace = trace
         self._conversations = Conversations(timedelta(minutes=settings.conversation_minutes))
+        # A new conversation got ready while the user was speaking.
+        self._ready: _Ready | None = None
         self._latest_question: str | None = None
         # The last instant command that worked, and when, for "again".
         self._last_instant: instant.Instant | None = None
@@ -194,6 +205,32 @@ class EventHandler:
         """Make the next question start fresh."""
         self._latest_question = None
         self._conversations.forget()
+
+    def prepare(self, *, in_session: bool) -> None:
+        """The user has started speaking: get the model ready for the question,
+        so its first turn starts sooner. Nothing they said is part of this, and
+        their screen isn't looked at: that waits for the question."""
+        if self._active:
+            return
+        conversation = self._conversations.current(
+            datetime.now(self._settings.tz), in_session=in_session
+        )
+        if conversation is not None:
+            conversation.session.prepare()
+            return
+        ready = self._start(in_session=in_session)
+        if ready.conversation.session.prepare():
+            self._ready = ready
+
+    def _start(self, *, in_session: bool) -> _Ready:
+        """A new conversation: the one got ready for this, if there is one."""
+        # Read for every new conversation, so edits to profile.md apply at once.
+        profile = load_profile(self._settings.profile_path)
+        effort = self._settings.session_effort if in_session else None
+        ready, self._ready = self._ready, None
+        if ready is not None and (ready.profile, ready.effort) == (profile, effort):
+            return ready
+        return _Ready(self._agent.start(profile, effort=effort), profile, effort)
 
     async def _on_user_message(
         self, event: UserMessage, trace: _Trace, say: Say | None
@@ -291,11 +328,7 @@ class EventHandler:
         conversation = self._conversations.take(trace.now, in_session=event.in_session)
         trace.followup = conversation is not None
         if conversation is None:
-            # Read for every new conversation, so edits to profile.md apply at once.
-            conversation = self._agent.start(
-                load_profile(self._settings.profile_path),
-                effort=self._settings.session_effort if event.in_session else None,
-            )
+            conversation = self._start(in_session=event.in_session).conversation
         conversation.notes.extend(
             self._conversations.take_notes(trace.now, in_session=event.in_session)
         )

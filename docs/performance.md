@@ -65,7 +65,8 @@ git worktree add /tmp/groot-base <commit>
 PYTHONPATH=/tmp/groot-base/src uv run --no-sync python benchmarks/control_latency.py
 ```
 
-Results for commit 7d99e78 against this change are in `benchmarks/results/`:
+Results are in `benchmarks/results/`: commit 7d99e78, then `fast-control`, then `one-round`
+(the row about steps that open pages):
 
 | Measure | Before | After |
 | --- | --- | --- |
@@ -73,7 +74,34 @@ Results for commit 7d99e78 against this change are in `benchmarks/results/`:
 | "Stop" said while the model works out the next step | 2.86 s (the helper refused the next step) | 0.05 s |
 | Three independent reads of 0.3 s in one turn | 0.91 s | 0.35 s |
 | Groot's own time per Mac step (MCP + helper link) | 0.62 ms | 0.21 ms |
+| The same task since steps can open pages and end the task themselves | 6.11 s, 3 rounds, 2 screenshots | 3.11 s, 1 round, 1 screenshot |
 | Voice wait after the last word: "stop", "hold on" / "Scroll down." / "open the" | 1.2 s each | 0.42 s / 0.72 s / 1.92 s |
+
+With a real model (gpt-6.1-terra on a ChatGPT plan, low effort) and a
+simulated Mac at 0.45 s a step, the mean of three runs each:
+
+| Task | Before | After |
+| --- | --- | --- |
+| Make a new note that says something | 10.3 s, 4 rounds | 4.1 s, 1 round |
+| Search the page in front | 7.5 s, 3 rounds | 5.1 s, 2 rounds |
+| "Open the third video" | 4.8 s, 2 rounds | 2.6 s, 1 round |
+
+Finding a control by name in a window of 2,000 elements went from 0.37 s to
+0.18 s, and finding that there is none from 3.7 s to 0.2 to 0.7 s.
+
+## The ChatGPT connection
+
+On a ChatGPT plan a conversation keeps a connection open
+(`llm/chatgpt_connection.py`): OpenAI remembers the conversation while it is
+open, so a round sends only the new step and its screenshot instead of
+everything so far. In a five-click test a round took 2.1 s over it and 2.9 s
+without. Nothing is stored on OpenAI's side either way, and the connection is
+closed after two minutes without a question. If it can't be opened or breaks,
+that round goes as a plain request with the whole conversation. Turn it off
+with `groot settings set chatgpt_keep_connection false`.
+
+Getting ready while you speak sends the instructions and tools once more for
+each new conversation. That request isn't in Groot's token counts.
 
 The helper's fixed waits that became readiness checks (after bringing an app
 forward 300 ms, raising a window 150 ms, clicking into a named field 150 ms,

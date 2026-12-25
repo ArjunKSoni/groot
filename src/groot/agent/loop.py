@@ -6,7 +6,7 @@ import logging
 import re
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import StrEnum
 
@@ -23,7 +23,7 @@ from groot.agent.speech import QUIET, Say, SpokenReply
 from groot.agent.steering import Steering
 from groot.config import Effort
 from groot.domain.permissions import Decision, PermissionLevel, RunState, decide
-from groot.domain.screen import UNCHANGED, ScreenCapture
+from groot.domain.screen import NOT_SHOWN, UNCHANGED, UNCLEAR, ScreenCapture
 from groot.domain.timing import MODEL, PAUSED, TOOL, Timings
 from groot.errors import ToolError
 from groot.llm.base import (
@@ -66,6 +66,9 @@ class AgentRun:
     controlled: bool = False
     # A tool failed or asked the user for a yes: the reply is then always spoken.
     must_speak: bool = False
+    # The closing line the latest tool call carried, if it was a step on the Mac
+    # that worked: when no other call follows it, the task ends there.
+    finished: str | None = None
     # Whether a voice client reads the answer aloud (see `_keep_quiet`).
     speak: bool = True
     # Whether the answer already went to the voice client sentence by sentence
@@ -273,6 +276,8 @@ class AgentLoop:
         session.add_user_text(asked, image)
         conversation.questions += 1
 
+        # Everything the user has asked for in this run: corrections join it.
+        wanted = question
         rounds = 0
         while rounds < (self._control_rounds if run.controlled else self._max_rounds):
             rounds += 1
@@ -283,9 +288,10 @@ class AgentLoop:
                 return await self._stop(run, state, now, request_id, can_control=can_control)
             if corrections := steer.take_corrections():
                 session.add_user_text(build_correction_turn(corrections, now))
+                wanted = "\n".join([wanted, *corrections])
             started = time.monotonic()
             spoken = (
-                SpokenReply(say, may_stay_quiet=_may_stay_quiet(run, question))
+                SpokenReply(say, may_stay_quiet=_may_stay_quiet(run, wanted))
                 if say is not None
                 else None
             )
@@ -327,8 +333,16 @@ class AgentLoop:
                     now=now,
                     request_id=request_id,
                 )
-                run.must_speak = run.must_speak or any(o.is_error for o in outcomes)
+                failed = any(o.is_error for o in outcomes)
+                run.must_speak = run.must_speak or failed
+                closing = None if failed or not _ends_here(run, steer, wanted) else run.finished
+                if closing is not None:
+                    outcomes[-1] = replace(
+                        outcomes[-1], content=f"{outcomes[-1].content}\n{_ended(closing)}"
+                    )
                 session.add_tool_outcomes(outcomes)
+                if closing is not None:
+                    return self._finish(run, Outcome.OK, QUIET_MARK + closing, wanted)
                 continue
 
             if steer.corrected and not steer.stopped:
@@ -338,12 +352,12 @@ class AgentLoop:
                 continue
             run.streamed = spoken is not None and spoken.finish(turn.text)
             if turn.stop is StopReason.REFUSAL:
-                return self._finish(run, Outcome.REFUSED, turn.text, question)
+                return self._finish(run, Outcome.REFUSED, turn.text, wanted)
             if turn.stop is StopReason.MAX_TOKENS:
-                return self._finish(run, Outcome.TRUNCATED, turn.text, question)
-            return self._finish(run, Outcome.OK, turn.text, question)
+                return self._finish(run, Outcome.TRUNCATED, turn.text, wanted)
+            return self._finish(run, Outcome.OK, turn.text, wanted)
 
-        return self._finish(run, Outcome.MAX_ROUNDS, "", question)
+        return self._finish(run, Outcome.MAX_ROUNDS, "", wanted)
 
     async def _run_calls(
         self,
@@ -549,6 +563,7 @@ class AgentLoop:
         request_id: str,
     ) -> ToolOutcome:
         run.tools_called.append(call.name)
+        run.finished = None
         tool = self._hub.get(call.name)
         if tool is None:
             return ToolOutcome(call.id, f"Unknown tool {call.name!r}.", is_error=True)
@@ -626,6 +641,7 @@ class AgentLoop:
             # Clicks and keys change nothing Groot keeps: the request log
             # counts them by tool name, and there is nothing for history.
             run.controlled = run.controlled or not result.is_error
+            run.finished = None if result.is_error else result.finished
         elif tool.permission is not PermissionLevel.READ and not result.is_error:
             # Ran without asking: kept for `groot history`, by kind and id only.
             self._writes.record(
@@ -648,8 +664,8 @@ class AgentLoop:
     ) -> AgentRun | None:
         """Do an instant command's steps without the model, through the same
         checks as the model's own steps. None when it can't run here (no
-        computer server, or a browser-only key outside a browser): the
-        question then goes to the model."""
+        computer server, or a browser-only key outside a browser) or the helper
+        couldn't tell what was meant: the question then goes to the model."""
         calls = [
             ToolCall(f"instant-{index}", f"{COMPUTER}{SEPARATOR}{step.tool}", step.arguments)
             for index, step in enumerate(instant.steps)
@@ -672,12 +688,23 @@ class AgentLoop:
         moved = False
         for index, call in enumerate(calls):
             outcome = await step(call)
-            if outcome.is_error and instant.fallback and index == 0:
-                # Nothing was done ("open the second link" is no app): ask the model.
+            if (
+                outcome.is_error
+                and instant.fallback
+                and index == 0
+                and any(said in outcome.content for said in UNCLEAR)
+            ):
+                # Nothing was done, so nothing is done twice: the model can look.
                 return None
             if outcome.is_error:
                 run.must_speak = True
                 return self._finish(run, Outcome.OK, f"Couldn't do that. {outcome.content}", "")
+            if NOT_SHOWN in outcome.content:
+                # Never go on to press Return on text that isn't there.
+                run.controlled = run.must_speak = True
+                return self._finish(
+                    run, Outcome.OK, "I typed it, but the field doesn't show it.", ""
+                )
             moved = moved or UNCHANGED not in outcome.content
         run.controlled = True
         if not moved:
@@ -705,6 +732,25 @@ def _may_stay_quiet(run: AgentRun, question: str) -> bool:
         and not run.fills
         and _ASKS_TO_HEAR.search(question) is None
     )
+
+
+def _ends_here(run: AgentRun, steer: Steering, wanted: str) -> bool:
+    """Whether the closing line the turn's last step carried ends the task.
+
+    Not while the user is steering it, not with something waiting for their yes,
+    and never in place of an answer they asked to hear.
+    """
+    return (
+        run.finished is not None
+        and not (steer.stopped or steer.corrected or steer.paused)
+        and not run.proposals
+        and _ASKS_TO_HEAR.search(wanted) is None
+    )
+
+
+def _ended(closing: str) -> str:
+    """What the model reads in the transcript, if the user follows up."""
+    return f"The task ended here: the user was shown “{closing}”."
 
 
 def _keep_quiet(run: AgentRun, question: str) -> bool:

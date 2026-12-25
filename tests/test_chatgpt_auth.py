@@ -1,3 +1,4 @@
+import asyncio
 import json
 import stat
 import time
@@ -235,6 +236,50 @@ async def test_an_expiring_token_is_refreshed_and_the_refresh_token_rotated(
     assert (data["access_token"], data["refresh_token"]) == ("new-access", "new-refresh")
     assert data["expires_at"] > time.time() + 3000
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+async def test_a_renewal_nobody_waits_for_any_more_is_still_saved(tmp_path: Path) -> None:
+    # Arrange
+    path = signed_in(tmp_path / "a.json", expires_at=0)
+    asked, answer = asyncio.Event(), asyncio.Event()
+    spent: list[str] = []
+
+    async def renew(request: httpx2.Request) -> httpx2.Response:
+        spent.append(parse_qs(request.content.decode())["refresh_token"][0])
+        asked.set()
+        await answer.wait()
+        reply = {"access_token": "new-access", "refresh_token": "new-refresh"}
+        return httpx2.Response(200, json=reply)
+
+    tokens = ChatGPTTokens(path, transport=httpx2.MockTransport(renew))
+    stopped = asyncio.create_task(tokens.access_token())
+    await asked.wait()
+
+    # Act
+    stopped.cancel()
+    await asyncio.wait({stopped})
+    answer.set()
+    token = await tokens.access_token()
+
+    # Assert
+    assert token == "new-access"
+    assert spent == ["old-refresh"]
+    assert stored(path)["refresh_token"] == "new-refresh"
+
+
+async def test_a_renewal_without_a_network_says_so_and_keeps_the_sign_in(tmp_path: Path) -> None:
+    # Arrange
+    path = signed_in(tmp_path / "a.json", expires_at=0)
+
+    def offline(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("no route to host")
+
+    tokens = ChatGPTTokens(path, transport=httpx2.MockTransport(offline))
+
+    # Act & Assert
+    with pytest.raises(AuthError, match="could not reach ChatGPT"):
+        await tokens.access_token()
+    assert stored(path)["refresh_token"] == "old-refresh"
 
 
 async def test_an_ended_sign_in_clears_the_tokens(tmp_path: Path) -> None:

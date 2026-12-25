@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from groot.config import Settings
-from groot.errors import VoiceError
+from groot.errors import GrootError, VoiceError
 from groot.voice import runtime
 from groot.voice.audio import FRAME_SECONDS, FrameSource
 from groot.voice.barge import after_interrupt, talks_over
@@ -136,6 +136,11 @@ class Device:
         self.speaker = Speaker(settings, self.mic)
         self.requests: list[dict[str, object]] = []
         self.resets = 0
+        # Each time the service was told a question is on its way, and whether
+        # it had been asked anything by then.
+        self.prepares: list[tuple[bool, int]] = []
+        self.prepared = threading.Event()
+        self.unreachable = False
         self.delay = threading.Event()
         self.delay.set()
         self.sent = threading.Event()
@@ -173,6 +178,12 @@ class Device:
 
     def reset(self) -> None:
         self.resets += 1
+
+    def prepare(self, *, in_session: bool) -> None:
+        self.prepares.append((in_session, len(self.requests)))
+        self.prepared.set()
+        if self.unreachable:
+            raise GrootError("the service is not running")
 
     def command(self, command: str, **fields: object) -> None:
         self.runtime.handle({"command": command, **fields})
@@ -638,6 +649,50 @@ def hold_and_ask(device: Device, question: str) -> list[dict[str, Any]]:
     while not events or events[-1].get("state") != "idle":
         events.append(device.events.get(timeout=3))
     return events
+
+
+def test_the_service_gets_ready_while_a_held_question_is_spoken(device: Device) -> None:
+    # Arrange
+    device.mic.say("open spotify")
+    device.command("hold_start")
+    device.wait("level")
+
+    # Act
+    ready = device.prepared.wait(3)
+    device.command("hold_end")
+    device.wait("reply")
+
+    # Assert
+    assert ready
+    assert device.prepares == [(False, 0)]
+
+
+def test_the_service_gets_ready_once_for_each_thing_said_in_a_conversation(
+    device: Device,
+) -> None:
+    # Arrange
+    device.mic.say("Hey Groot, what is on tomorrow?")
+    device.mic.after_answer("And Friday?")
+
+    # Act
+    device.command("arm")
+    device.wait("reply")
+    device.wait("reply")
+
+    # Assert
+    assert device.prepares == [(True, 0), (True, 1)]
+
+
+def test_a_service_that_cannot_get_ready_costs_nothing(device: Device) -> None:
+    # Arrange
+    device.unreachable = True
+
+    # Act
+    events = hold_and_ask(device, "open spotify")
+
+    # Assert
+    assert [request["text"] for request in device.requests] == ["open spotify"]
+    assert all(event["event"] != "error" for event in events)
 
 
 def test_a_quiet_reply_is_shown_but_never_starts_speaking(device: Device) -> None:

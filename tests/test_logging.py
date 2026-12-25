@@ -18,7 +18,7 @@ from groot.storage.writes import WriteLog
 from groot.tools.hub import ToolHub
 from tests.conftest import FakeHelper, ScriptedProvider, shipped_spec, text_turn, tool_turn
 
-QUESTION = "click the secret button"
+QUESTION = "click the second secret button"
 ANSWER = "Clicked the secret button."
 
 

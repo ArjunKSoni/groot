@@ -2,20 +2,27 @@
 
 Signed in with `groot chatgpt-login` (llm/chatgpt_auth.py). Requests go to the
 public Responses API with the plan's access token, under the plan rules: every
-request streams, nothing is stored on OpenAI's side (`store: false`), so there
-is no `previous_response_id` and the session keeps the whole transcript itself,
-replaying the model's output items unchanged (reasoning included, encrypted).
-Holding the transcript also lets old step screenshots go in batches, as the
-OpenAI-compatible adapter does.
+request streams and nothing is stored on OpenAI's side (`store: false`), so the
+session keeps the whole transcript itself, replaying the model's output items
+unchanged (reasoning included, encrypted). Holding the transcript also lets old
+step screenshots go in batches, as the OpenAI-compatible adapter does.
+
+A conversation keeps a connection open (llm/chatgpt_connection.py), over which
+each turn sends only what is new. When that can't be used, the turn goes as a
+plain request with the whole transcript.
 """
 
+import asyncio
 import hashlib
 import json
+import logging
+import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any, cast
 
 import openai
+from openai.resources.responses.responses import AsyncResponsesConnection
 from openai.types.responses import (
     FunctionToolParam,
     Response,
@@ -25,7 +32,9 @@ from openai.types.responses import (
     ResponseInputMessageContentListParam,
     ResponseTextConfigParam,
 )
+from openai.types.responses.responses_client_event_param import ResponseCreate
 from openai.types.shared_params import Reasoning
+from websockets.exceptions import WebSocketException
 
 from groot.config import Effort, Settings
 from groot.errors import AuthError, LLMError
@@ -43,7 +52,10 @@ from groot.llm.base import (
     ToolSpec,
 )
 from groot.llm.chatgpt_auth import LOGIN_HINT, RESOURCE, ChatGPTTokens
+from groot.llm.chatgpt_connection import OPEN_SECONDS, ConnectionLost, KeptConnection
 from groot.llm.openai import mapped_errors, response_usage, to_model_turn, to_tool_param
+
+log = logging.getLogger(__name__)
 
 SERVICE = "ChatGPT"
 PLAN_LIMIT_CODE = "subscription_sharing_usage_limit_exceeded"
@@ -53,6 +65,11 @@ PLAN_LIMIT = (
 )
 # Reasoning comes back encrypted so it can be replayed without being stored.
 INCLUDE: list[ResponseIncludable] = ["reasoning.encrypted_content"]
+# After a connection couldn't be opened (a network that blocks WebSockets),
+# plain requests only for this long.
+RECONNECT_SECONDS = 120.0
+# The most a question waits for `prepare` to finish before it goes without.
+PREPARE_SECONDS = 2.0
 
 
 class ChatGPTProvider(BaseLLMProvider):
@@ -77,6 +94,7 @@ class ChatGPTProvider(BaseLLMProvider):
         super().__init__(settings)
         self._client = client
         self._tokens = tokens or ChatGPTTokens(settings.chatgpt_auth_path)
+        self._connect_after = 0.0
 
     @property
     def model(self) -> str:
@@ -90,6 +108,22 @@ class ChatGPTProvider(BaseLLMProvider):
                 api_key=self._tokens.access_token, base_url=RESOURCE, max_retries=0
             )
         return self._client
+
+    async def connect(self, key: str) -> AsyncResponsesConnection:
+        """An open connection for one conversation; `key` as in `cache_key`."""
+        if time.monotonic() < self._connect_after:
+            raise ConnectionLost("it could not be opened a moment ago")
+        # Renewing the hourly token can take seconds, which say nothing about
+        # whether connections work here: done first, outside the time limit.
+        await self._tokens.access_token()
+        try:
+            async with asyncio.timeout(OPEN_SECONDS):
+                return await (
+                    self.client().responses.connect(extra_headers={"session_id": key}).enter()
+                )
+        except (OSError, WebSocketException, openai.OpenAIError):
+            self._connect_after = time.monotonic() + RECONNECT_SECONDS
+            raise
 
     async def plan_models(self) -> list[str]:
         """The plan's catalog at /models names each model by `slug`. Only those
@@ -226,6 +260,23 @@ class ChatGPTSession(LLMSession):
         # One callable per image still in the transcript, oldest first: each
         # turns its image into a short note.
         self._images: list[Callable[[], None]] = []
+        key = cache_key(system, tools)
+        self._request: ResponseCreate = {
+            "type": "response.create",
+            "model": provider.model,
+            "instructions": system,
+            "tools": tools,
+            "reasoning": {"effort": effort or provider.settings.effort},
+            "include": INCLUDE,
+            "store": False,
+            "prompt_cache_key": key,
+        }
+        self._connection = (
+            KeptConnection(lambda: provider.connect(key))
+            if provider.settings.chatgpt_keep_connection
+            else None
+        )
+        self._preparing: asyncio.Task[None] | None = None
 
     def add_user_text(self, text: str, image: ImageInput | None = None) -> None:
         if image is None:
@@ -263,14 +314,68 @@ class ChatGPTSession(LLMSession):
             for clear in self._images[:count]:
                 clear()
             del self._images[:count]
+            if self._connection is not None:
+                self._connection.forget()
+
+    def prepare(self) -> bool:
+        """Opens the connection and has the service take in the instructions,
+        the tools and the conversation so far, so only the question is left to
+        send."""
+        if self._connection is None:
+            return False
+        if self._connection.holds_conversation:
+            return True
+        if self._preparing is None or self._preparing.done():
+            self._preparing = asyncio.create_task(
+                self._prepare(self._connection, tuple(self._input))
+            )
+        return True
+
+    async def _prepare(
+        self, connection: KeptConnection, transcript: Sequence[ResponseInputItemParam]
+    ) -> None:
+        try:
+            await connection.respond(self._request, transcript, generate=False)
+        except ConnectionLost as exc:
+            _log_lost("could not get ready over a connection", exc)
+
+    async def _prepared(self) -> None:
+        """Waits for `prepare`, if it is still at it: not for long."""
+        preparing, self._preparing = self._preparing, None
+        if preparing is not None:
+            _, late = await asyncio.wait({preparing}, timeout=PREPARE_SECONDS)
+            if late:
+                preparing.cancel()
+                await asyncio.wait({preparing})
+
+    async def _over_connection(self, on_text: TextSink) -> Response | None:
+        """The reply over the open connection, or None when it can't give one."""
+        if self._connection is None:
+            return None
+        await self._prepared()
+        try:
+            return await self._connection.respond(self._request, self._input, on_text=on_text)
+        except ConnectionLost as exc:
+            _log_lost("no reply over the open connection", exc)
+            return None
 
     async def complete(self, on_text: TextSink | None = None) -> ModelTurn:
-        response = await self._provider.create(
+        written = False
+
+        def write(delta: str) -> None:
+            nonlocal written
+            written = True
+            if on_text is not None:
+                on_text(delta)
+
+        # A reply cut off half way is written again from the start: only as a
+        # whole, so its text never follows on from the half already passed on.
+        response = await self._over_connection(write) or await self._provider.create(
             instructions=self._system,
             input=self._input,
             tools=self._tools,
             effort=self._effort,
-            on_text=on_text,
+            on_text=None if written else on_text,
         )
         # Replayed unchanged next turn: messages, tool calls and reasoning.
         self._input.extend(
@@ -278,6 +383,11 @@ class ChatGPTSession(LLMSession):
             for item in response.output
         )
         return to_model_turn(response)
+
+
+def _log_lost(what: str, lost: ConnectionLost) -> None:
+    """Why, never what was being said: the service's message can quote it."""
+    log.info("%s (%s)", what, type(lost.__cause__).__name__)
 
 
 def _clearer(parts: list[Any], index: int) -> Callable[[], None]:

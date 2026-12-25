@@ -454,3 +454,100 @@ def test_an_unfinished_answer_is_not_followed_up(settings: Settings) -> None:
     # Assert
     assert first["outcome"] == "max_rounds"
     assert len(provider.systems) == 2
+
+
+# Getting ready while the user speaks
+
+
+def prepare(client: TestClient, settings: Settings, **extra: Any) -> None:
+    response = client.post("/conversation/prepare", json=extra, headers=auth(settings))
+    assert response.status_code == 204
+
+
+def test_the_question_uses_the_conversation_got_ready_for_it(
+    chat: tuple[TestClient, ScriptedProvider], settings: Settings
+) -> None:
+    # Arrange
+    client, provider = chat
+    prepare(client, settings, in_session=True)
+    prepare(client, settings, in_session=True)
+
+    # Act
+    body = ask(client, settings, "first?", in_session=True)
+
+    # Assert
+    assert body["answer"] == "One."
+    assert provider.efforts == [settings.session_effort]
+    assert len(provider.prepared) == 2
+
+
+def test_a_follow_up_gets_the_kept_conversation_ready(
+    chat: tuple[TestClient, ScriptedProvider], settings: Settings
+) -> None:
+    # Arrange
+    client, provider = chat
+    ask(client, settings, "first?")
+
+    # Act
+    prepare(client, settings)
+    ask(client, settings, "and then?")
+
+    # Assert
+    assert len(provider.systems) == 1
+    assert len(provider.prepared) == 1
+
+
+def test_a_profile_edited_meanwhile_still_applies(
+    chat: tuple[TestClient, ScriptedProvider], settings: Settings
+) -> None:
+    # Arrange
+    client, provider = chat
+    prepare(client, settings)
+    settings.profile_path.write_text("Prefers metric units.")
+
+    # Act
+    ask(client, settings, "first?")
+
+    # Assert
+    assert len(provider.systems) == 2
+    assert "metric units" in provider.systems[1]
+
+
+def test_a_conversation_got_ready_for_another_kind_of_question_is_not_used(
+    chat: tuple[TestClient, ScriptedProvider], settings: Settings
+) -> None:
+    # Arrange
+    client, provider = chat
+    prepare(client, settings, in_session=True)
+
+    # Act
+    ask(client, settings, "first?")
+
+    # Assert
+    assert provider.efforts == [settings.session_effort, None]
+
+
+def test_each_new_conversation_starts_on_its_own_even_when_got_ready(
+    chat: tuple[TestClient, ScriptedProvider], settings: Settings
+) -> None:
+    # Arrange
+    client, provider = chat
+    prepare(client, settings)
+    ask(client, settings, "first?")
+
+    # Act
+    ask(client, settings, "second?", new_conversation=True)
+
+    # Assert
+    assert len(provider.systems) == 2
+
+
+def test_getting_ready_needs_the_token(chat: tuple[TestClient, ScriptedProvider]) -> None:
+    # Arrange
+    client, _ = chat
+
+    # Act
+    response = client.post("/conversation/prepare", json={})
+
+    # Assert
+    assert response.status_code == 401

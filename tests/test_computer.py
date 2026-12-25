@@ -11,6 +11,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from groot.agent.loop import AgentLoop, AgentRun, Outcome
 from groot.agent.prompt import build_user_turn
 from groot.config import Settings
+from groot.domain.screen import NOT_SHOWN, UNCHANGED
 from groot.llm.base import ImageInput, ModelTurn
 from groot.servers.computer.helper import (
     NOT_RUNNING,
@@ -713,7 +714,7 @@ async def test_steps_in_a_row_stop_at_the_first_that_fails_and_show_the_screen()
 
 async def test_steps_in_a_row_refuse_an_action_that_is_not_a_step() -> None:
     # Act
-    result = await call(FakeHelper(), "do_steps", {"steps": [{"action": "open_app", "name": "X"}]})
+    result = await call(FakeHelper(), "do_steps", {"steps": [{"action": "confirm", "text": "X"}]})
 
     # Assert
     assert result.is_error
@@ -924,3 +925,273 @@ async def test_the_helper_link_keeps_one_client_for_every_step(tmp_path: Path) -
 
     # Assert
     assert helper._client() is first
+
+
+# Ending a task with its last step
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("click", {"x": 10, "y": 20}),
+        ("type_text", {"text": "milk"}),
+        ("press_key", {"key": "return"}),
+        ("scroll", {"direction": "down"}),
+        ("drag", {"points": [[1, 2], [3, 4]]}),
+        ("open_app", {"name": "Notes"}),
+        ("open_url", {"url": "https://example.com"}),
+        ("move_window", {"display": 2}),
+        ("focus_window", {"app": "Notes"}),
+        ("do_steps", {"steps": [{"action": "press_key", "key": "tab"}]}),
+    ],
+)
+async def test_a_step_that_worked_ends_the_task_with_its_done_line(
+    tool: str, arguments: dict[str, object]
+) -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    result = await call(helper, tool, {**arguments, "done": "Playing it."})
+
+    # Assert
+    assert result.finished == "Playing it."
+    assert "Playing it." not in result.content
+    assert all("done" not in command for command in helper.commands)
+
+
+@pytest.mark.parametrize(
+    "note", [f"Clicked. {UNCHANGED}", f"Typed. {NOT_SHOWN}: check before going on."]
+)
+async def test_a_step_that_did_not_visibly_work_does_not_end_the_task(note: str) -> None:
+    # Act
+    result = await call(FakeHelper(note=note), "click", {"x": 1, "y": 2, "done": "Playing it."})
+
+    # Assert
+    assert result.finished is None
+
+
+async def test_a_step_without_a_done_line_does_not_end_the_task() -> None:
+    # Act
+    result = await call(FakeHelper(), "click", {"x": 1, "y": 2})
+
+    # Assert
+    assert result.finished is None
+
+
+async def test_a_blank_closing_line_never_makes_a_step_that_worked_look_failed() -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    result = await call(helper, "click", {"x": 1, "y": 2, "done": " \n"})
+
+    # Assert
+    assert len(helper.commands) == 1
+    assert not result.is_error
+    assert result.finished is None
+
+
+async def test_a_done_line_saves_the_round_that_only_says_so(
+    settings: Settings, tmp_path: Path
+) -> None:
+    # Arrange
+    turns = [tool_turn(("computer__open_app", {"name": "Spotify", "done": "Opened Spotify."}))]
+
+    # Act
+    provider, result, _ = await run(
+        settings, tmp_path, turns, can_control=True, question="open spotify"
+    )
+
+    # Assert
+    assert (result.outcome, result.answer) == (Outcome.OK, "Opened Spotify.")
+    assert not result.speak
+    assert "the user was shown “Opened Spotify.”" in provider.outcomes[0].content
+
+
+async def test_an_unchanged_screen_sends_the_task_back_to_the_model(
+    settings: Settings, tmp_path: Path
+) -> None:
+    # Arrange
+    helper = FakeHelper(note=f"Clicked. {UNCHANGED}")
+    click = tool_turn(("computer__click", {"x": 1, "y": 2, "done": "Playing it."}))
+
+    # Act
+    provider, result, _ = await run(
+        settings, tmp_path, [click, text_turn("It won't play.")], can_control=True, helper=helper
+    )
+
+    # Assert
+    assert result.answer == "It won't play."
+    assert "the user was shown" not in provider.outcomes[0].content
+
+
+async def test_a_done_line_never_stands_in_for_something_the_user_wants_to_hear(
+    settings: Settings, tmp_path: Path
+) -> None:
+    # Arrange
+    step = tool_turn(("computer__open_app", {"name": "Spotify", "done": "Opened Spotify."}))
+
+    # Act
+    _, result, _ = await run(
+        settings,
+        tmp_path,
+        [step, text_turn("Lofi Girl radio.")],
+        can_control=True,
+        question="open spotify and tell me what is playing",
+    )
+
+    # Assert
+    assert result.answer == "Lofi Girl radio."
+    assert result.speak
+
+
+async def test_only_the_last_step_of_a_turn_can_end_the_task(
+    settings: Settings, tmp_path: Path
+) -> None:
+    # Arrange
+    turns = [
+        tool_turn(
+            ("computer__open_app", {"name": "Spotify", "done": "Opened Spotify."}),
+            ("computer__press_key", {"key": "space"}),
+        ),
+        text_turn("[quiet] Playing."),
+    ]
+
+    # Act
+    _, result, _ = await run(settings, tmp_path, turns, can_control=True)
+
+    # Assert
+    assert result.answer == "Playing."
+
+
+async def test_a_step_that_needed_a_yes_is_still_said_aloud(
+    settings: Settings, tmp_path: Path
+) -> None:
+    # Arrange
+    turns = [
+        tool_turn(("computer__confirm", {"action": "Send 'hi' to Ariel"})),
+        tool_turn(("computer__press_key", {"key": "return", "done": "Sent."})),
+    ]
+
+    # Act
+    _, result, _ = await run(settings, tmp_path, turns, can_control=True, question="send hi")
+
+    # Assert
+    assert (result.answer, result.speak) == ("Sent.", True)
+
+
+# Clicking by name alone, and longer batches
+
+
+async def test_a_click_can_name_a_control_without_a_position() -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    await call(helper, "click", {"element": "Reply"})
+
+    # Assert
+    assert helper.commands == [
+        {"action": "click", "element": "Reply", "button": "left", "clicks": 1}
+    ]
+
+
+@pytest.mark.parametrize("arguments", [{}, {"x": 1}, {"y": 1, "element": "Reply"}])
+async def test_a_click_needs_a_whole_position_or_a_name(arguments: dict[str, object]) -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    result = await call(helper, "click", arguments)
+
+    # Assert
+    assert result.is_error
+    assert helper.commands == []
+
+
+async def test_a_batch_can_open_a_page_and_work_in_it_by_name() -> None:
+    # Arrange
+    helper = FakeHelper()
+    steps = [
+        {"action": "open_url", "url": "https://example.com", "app": "Safari"},
+        {"action": "wait_for", "element": "Search", "seconds": 5},
+        {"action": "type_text", "text": "lo-fi", "field": "Search"},
+        {"action": "press_key", "key": "return"},
+    ]
+
+    # Act
+    result = await call(helper, "do_steps", {"steps": steps})
+
+    # Assert
+    assert not result.is_error
+    assert [c["action"] for c in helper.commands] == ["open_url", "wait_for", "type", "key"]
+    assert helper.commands[0]["url"] == "https://example.com"
+    assert [c.get("observe") for c in helper.commands] == [False, False, False, None]
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        {"action": "open_url", "url": "https://example.com"},
+        {"action": "open_app", "name": "Notes"},
+        {"action": "focus_window", "app": "Notes"},
+    ],
+)
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"action": "click", "x": 1, "y": 2, "element": "Search"},
+        {"action": "scroll", "direction": "down", "x": 1, "y": 2},
+        {"action": "move_pointer", "x": 1, "y": 2},
+        {"action": "mouse_down", "x": 1, "y": 2},
+    ],
+)
+async def test_a_batch_never_uses_old_positions_on_a_screen_it_just_opened(
+    opening: dict[str, object], step: dict[str, object]
+) -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    result = await call(helper, "do_steps", {"steps": [opening, step]})
+
+    # Assert
+    assert result.is_error
+    assert "by name" in result.content
+    assert helper.commands == []
+
+
+async def test_a_batch_refuses_addresses_that_are_not_web_pages() -> None:
+    # Arrange
+    helper = FakeHelper()
+    steps = [
+        {"action": "press_key", "key": "tab"},
+        {"action": "open_url", "url": "file:///etc/passwd"},
+    ]
+
+    # Act
+    result = await call(helper, "do_steps", {"steps": steps})
+
+    # Assert
+    assert result.is_error
+    assert helper.commands == []
+
+
+async def test_a_failed_step_earlier_in_the_turn_keeps_the_task_going(
+    settings: Settings, tmp_path: Path
+) -> None:
+    # Arrange
+    turns = [
+        tool_turn(
+            ("computer__click", {"x": 1}),
+            ("computer__press_key", {"key": "return", "done": "Searched."}),
+        ),
+        text_turn("The search box is missing."),
+    ]
+
+    # Act
+    _, result, _ = await run(settings, tmp_path, turns, can_control=True)
+
+    # Assert
+    assert result.answer == "The search box is missing."

@@ -1,4 +1,4 @@
-"""Instant commands: scrolling, tabs, going back and moving a window, done without the model.
+"""Instant commands: scrolling, tabs, clicking and typing by name, done without the model.
 
 A question that is exactly one of these phrases, and nothing more, becomes one
 or two steps of the computer server, run through the loop's usual checks.
@@ -10,7 +10,15 @@ task for the model, so a phrase only matches as a whole:
     next tab, previous tab
     go back, go forward, reload, new tab, tab 1-9     (a web browser only)
     move this to the other | main | second screen, move it to display N
+    click Reply, press play, tap the settings icon
+    type hello world, type milk in the search box and press enter
     again, more, keep going, a little more            (within 15 s of the last one)
+
+A click by name lands only when exactly one control on the task app's front
+window has that label, and typing needs a focused (or named) field: otherwise
+the helper does nothing and the question goes to the model. So does anything
+that needs a look at the screen ("click the second link") or isn't plainly the
+words to type ("type a reply to Ariel").
 
 In a conversation (armed, ⌥⇧/), where Groot should act the moment it is
 asked, a few more run without the model too:
@@ -54,8 +62,8 @@ class Instant:
     # Keys that mean something else outside a browser (cmd+[ outdents code,
     # cmd+r replies in Mail): these run only when the app in front is one.
     browser_only: bool = False
-    # When the first step fails having done nothing (no app by that name),
-    # the question goes to the model instead of failing.
+    # When the first step did nothing because it wasn't clear what was meant
+    # (no such app, two buttons with that name), the question goes to the model.
     fallback: bool = False
 
     def describe(self) -> str:
@@ -111,11 +119,19 @@ def _scroll(direction: str, lines: int) -> Step:
     return Step("scroll", {"direction": direction, "amount": lines})
 
 
+def _said(text: str) -> str:
+    """The question without what comes before the command: "please", "Groot"."""
+    return _POLITE_START.sub("", " ".join(text.replace("\u2019", "'").split()))
+
+
+def _command(text: str) -> str:
+    """The question as a bare command, without politeness or a final stop."""
+    return _POLITE_END.sub("", _said(text).rstrip(" .!")).strip(" ,.!")
+
+
 def phrase(text: str) -> str:
-    """The question as a bare command: lower case, without politeness or a final stop."""
-    words = " ".join(text.replace("\u2019", "'").split()).lower().rstrip(" .!")
-    words = _POLITE_START.sub("", words)
-    return _POLITE_END.sub("", words).strip(" ,.!")
+    """The question as a bare command, in lower case."""
+    return _command(text).lower()
 
 
 def match(text: str) -> Instant | None:
@@ -150,7 +166,111 @@ def match(text: str) -> Instant | None:
         display = _DISPLAYS[m[1]] if m[1] else int(m[2])
         where = "the other display" if display == "next" else f"display {display}"
         return Instant((Step("move_window", {"display": display}),), f"Moved it to {where}.")
-    return None
+    return _click(_command(text)) or _type(_said(text))
+
+
+_KINDS = r"(?:button|link|tab|icon|menu|option|checkbox|field|box)"
+_CLICK = re.compile(
+    rf"^(click|tap|press|hit)\s+(?:on\s+)?(?:the\s+)?(?:{_KINDS}\s+)?(.+?)(?:\s+{_KINDS})?$",
+    re.IGNORECASE,
+)
+NAME_WORDS = 5
+# "press enter", "hit command s": a key, not a control.
+_KEY_WORD = re.compile(
+    r"^(?:enter|return|esc|escape|tab|space|spacebar|delete|backspace|up|down|left|right|home"
+    r"|end|page|arrow|command|cmd|control|ctrl|option|alt|shift|fn|caps|f\d{1,2}|\S)\b",
+    re.IGNORECASE,
+)
+# Said about a control instead of its label ("the second link", "the red one"),
+# or more than one step: someone has to look at the screen.
+_NOT_A_LABEL = re.compile(
+    rf"^{_KINDS}$|,|\?|\b(?:it|this|that|these|those|here|there|them|one|first|second|third"
+    r"|fourth|fifth|last|other|same|red|green|blue|yellow|orange|purple|pink|black|white|gr[ae]y"
+    r"|big|small|top|bottom|left|right|middle|center|centre|upper|lower|above|below|under|near"
+    r"|beside|next\s+to|and|or|then|until|while|twice|times)\b",
+    re.IGNORECASE,
+)
+
+
+def _click(said: str) -> Instant | None:
+    m = _CLICK.match(said)
+    if m is None:
+        return None
+    verb, name = m[1].lower(), m[2]
+    if verb in ("press", "hit") and _KEY_WORD.match(name):
+        return None
+    if _NOT_A_LABEL.search(name) or len(name.split()) > NAME_WORDS:
+        return None
+    return Instant((Step("click", {"element": name}),), f"Clicked “{name}”.", fallback=True)
+
+
+_TYPE = re.compile(r"^type\s*:?\s+(.+)$", re.IGNORECASE)
+_THEN_RETURN = re.compile(
+    r"[\s,]+and\s+(?:then\s+)?(?:press|hit)\s+(?:the\s+)?(?:enter|return)(?:\s+key)?[\s.!]*$",
+    re.IGNORECASE,
+)
+_INTO_FIELD = re.compile(
+    r"\s+in(?:to)?\s+the\s+(\S+(?:\s+\S+){0,3})\s+(?:field|box|bar)[\s.!]*$", re.IGNORECASE
+)
+_QUOTED = re.compile(r"^[\"“](.+)[\"”][.!]?$")
+TYPED_WORDS = 40
+# How a request for the model to write something starts: "type a reply", "type it again".
+_NOT_LITERAL = re.compile(
+    r"^(?:a|an|the|my|your|his|her|our|their|this|that|these|those|it|some|something|anything"
+    r"|what|whatever|in|out|up|as|reply|email|message|letter|notes?|summary)\b",
+    re.IGNORECASE,
+)
+# How words meant to be typed as they are often start, whatever follows.
+_SPEECH = re.compile(
+    r"^(?:i|we|hi|hey|hello|thanks|thank|yes|no|ok|okay|sorry|sure|see|let's|good)\b",
+    re.IGNORECASE,
+)
+_ANOTHER_STEP = re.compile(
+    r"\b(?:and|then)\s+(?:then\s+)?(?:press|hit|click|tap|send|submit|select|search|enter|open|go"
+    r"|close|save|delete|scroll|move|copy|paste|type|add|make|tell)\b",
+    re.IGNORECASE,
+)
+# "… in WhatsApp", "… to mom": where it goes, or part of the text?
+_AIMED = re.compile(r"\b(?:in|into|inside|on|onto|to)\s+\S+(?:\s+\S+)?$", re.IGNORECASE)
+# "notes for the meeting", "list of animals": something to write, not the words.
+_DESCRIBED = re.compile(r"\b(?:for|about|of|from|as|like|with|in|into|on|using)\b", re.IGNORECASE)
+
+
+def _type(said: str) -> Instant | None:
+    m = _TYPE.match(said)
+    if m is None:
+        return None
+    rest, field_name = m[1], None
+    submits = _THEN_RETURN.search(rest) is not None
+    rest = _THEN_RETURN.sub("", rest)
+    if into := _INTO_FIELD.search(rest):
+        rest, field_name = rest[: into.start()], into[1]
+    text = quoted[1] if (quoted := _QUOTED.match(rest)) else _literal(rest)
+    if text is None:
+        return None
+    typed: dict[str, object] = {"text": text}
+    if field_name is not None:
+        typed["field"] = field_name
+    steps = (Step("type_text", typed),)
+    if submits:
+        return Instant((*steps, _key("return")), "Typed it and pressed return.", fallback=True)
+    return Instant(steps, "Typed it.", fallback=True)
+
+
+def _literal(text: str) -> str | None:
+    """`text` when it is plainly the words to type, or None when it may be a
+    description of them, or more than typing."""
+    words = len(text.split())
+    if words > TYPED_WORDS or "?" in text or _NOT_LITERAL.match(text):
+        return None
+    if _POLITE_END.search(text.rstrip(" .!")) or _ANOTHER_STEP.search(text):
+        return None
+    if _AIMED.search(text.rstrip(" .!")):
+        return None
+    if _DESCRIBED.search(text) and not _SPEECH.match(text):
+        return None
+    # Dictation ends everything with a full stop: a few words rarely want it.
+    return (text.rstrip(".") if words <= 3 else text).strip() or None
 
 
 # Sites people open by name, as an address: not apps on the Mac.
@@ -319,6 +439,9 @@ def repeat(text: str, last: Instant | None, *, since: float) -> Instant | None:
     more (a scroll, half as far), or None when that isn't what was said."""
     m = _REPEAT.match(phrase(text))
     if m is None or last is None or not 0 <= since <= REPEAT_SECONDS:
+        return None
+    if any(step.tool == "type_text" for step in last.steps):
+        # The same words twice is rarely what "again" means.
         return None
     if not m[2]:
         return last

@@ -661,12 +661,13 @@ enum Main {
             let confirm = SpokenAnswer.selfTest()
             let input = ControlInputTests.run()
             let held = ControlHeldTests.run()
+            let names = SpokenName.selfTest()
             let annotate = AnnotationTests.run()
             let review = ReviewCountdown.selfTest()
             let geometry = MainActor.assumeIsolated { GeometryTests.run() }
             let buddy = MainActor.assumeIsolated { BuddyTests.run() }
             let logs = LogParserTests.run()
-            exit(fill && control && confirm && input && held && annotate && review && geometry && logs && buddy ? 0 : 1)
+            exit(fill && control && confirm && input && held && names && annotate && review && geometry && logs && buddy ? 0 : 1)
         }
         if arguments.count >= 3, arguments[1] == "--listen" {
             Task {
