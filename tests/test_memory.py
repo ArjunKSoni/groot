@@ -114,3 +114,39 @@ async def test_list_memories(tmp_path: Path) -> None:
     (fact,) = json.loads(content)["facts"]
     assert fact["fact"] == "I like tea"
     assert len(fact["id"]) == 10
+
+
+async def test_each_fact_says_since_when_and_how_it_is_known(tmp_path: Path) -> None:
+    # Arrange
+    profile = tmp_path / "profile.md"
+    today = date.today().isoformat()
+    append_fact(profile, "I take the train on Fridays", date(2026, 12, 9), how="learned")
+    # Written by an older Groot, which kept no "how", and by hand.
+    profile.write_text(profile.read_text() + "- I like tea (added 2026-12-01)\n- I own a cat\n")
+
+    # Act
+    await call(profile, "remember", fact="Ariel is my manager")
+    content, _ = await call(profile, "list_memories")
+
+    # Assert
+    known = [
+        {key: value for key, value in fact.items() if key != "id"}
+        for fact in json.loads(content)["facts"]
+    ]
+    assert known == [
+        {"fact": "I take the train on Fridays", "since": "2026-12-09", "how": "learned"},
+        {"fact": "I like tea", "since": "2026-12-01"},
+        {"fact": "I own a cat"},
+        {"fact": "Ariel is my manager", "since": today, "how": "asked"},
+    ]
+
+
+async def test_only_groots_own_job_can_say_a_fact_was_picked_up(tmp_path: Path) -> None:
+    # Act
+    async with ToolHub([(shipped_spec("memory"), build_server(tmp_path / "profile.md"))]) as hub:
+        offered = hub.get("memory__learn")
+        registered = hub.lookup("memory__learn")
+
+    # Assert
+    assert offered is None
+    assert registered is not None

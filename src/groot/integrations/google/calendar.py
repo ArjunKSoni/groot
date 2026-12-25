@@ -80,6 +80,11 @@ class GoogleCalendarWriter:
             created = await session.call("create_event", arguments)
         return parse_event(created, self._tz, calendar)
 
+    async def get_event(self, calendar: str, event_id: str) -> CalendarEvent:
+        async with self._mcp.session() as session:
+            found = await session.call("get_event", {"calendarId": calendar, "eventId": event_id})
+        return parse_event(found, self._tz, calendar)
+
     async def update_event(
         self,
         calendar: str,
@@ -137,14 +142,19 @@ class GoogleHoldCalendar:
             )
         return parse_event(created, self._tz)
 
-    async def delete_hold(self, event_id: str) -> None:
+    async def get_hold(self, event_id: str) -> CalendarEvent:
         async with self._mcp.session() as session:
             event = await session.call(
                 "get_event", {"calendarId": self._calendar_id, "eventId": event_id}
             )
-            # Only ever delete what Groot created.
-            if HOLD_MARKER not in (event.get("description") or ""):
-                raise ToolError(f"event {event_id} is not a Groot hold")
+        if HOLD_MARKER not in (event.get("description") or ""):
+            raise ToolError(f"event {event_id} is not a Groot hold")
+        return parse_event(event, self._tz)
+
+    async def delete_hold(self, event_id: str) -> None:
+        # Only ever delete what Groot created.
+        await self.get_hold(event_id)
+        async with self._mcp.session() as session:
             await session.call(
                 "delete_event",
                 {"calendarId": self._calendar_id, "eventId": event_id, "notificationLevel": "NONE"},

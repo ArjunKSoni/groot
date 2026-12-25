@@ -33,7 +33,7 @@ module = "groot.servers.rules"
 permission = "read"
 # Invite titles and mail are written by other people.
 untrusted_content = true
-internal_tools = ["mail_scan", "mail_lookup"]
+internal_tools = ["mail_scan", "mail_lookup", "calendar_watch"]
 # Writes: each is proposed, shown in full and runs only once you confirm it.
 # Deleting an event and sending mail can't be taken back once they reach people.
 tool_permissions = { create_hold = "reversible_write", remove_hold = "reversible_write", create_event = "reversible_write", update_event = "reversible_write", delete_event = "irreversible_write", send_email = "irreversible_write" }
@@ -62,6 +62,8 @@ module = "groot.servers.memory"
 permission = "private_write"
 clean_run_only = true
 tool_permissions = { list_memories = "read" }
+# How the learning job saves what it picked up, so each fact says how it is known.
+internal_tools = ["learn"]
 
 [servers.recall]
 module = "groot.servers.recall"
@@ -84,7 +86,7 @@ permission = "read"
 # text other people wrote (mail, invites, the screen).
 clean_run_only = true
 tool_permissions = { add_todo = "private_write", complete_todo = "private_write", remove_todo = "private_write", mark_nudged = "private_write" }
-internal_tools = ["due_todos", "mark_nudged"]
+internal_tools = ["due_todos", "mark_nudged", "dated_todos"]
 
 [servers.tasks]
 module = "groot.servers.tasks"
@@ -101,7 +103,8 @@ untrusted_content = true
 module = "groot.servers.workspace"
 permission = "irreversible_write"
 untrusted_content = true
-tool_permissions = { performance_backlog = "read", find = "read", read = "read", edit = "private_write", runs = "read", start_run = "irreversible_write", cancel_run = "irreversible_write" }
+tool_permissions = { performance_backlog = "read", find = "read", read = "read", edit = "private_write", runs = "read", start_run = "irreversible_write", cancel_run = "irreversible_write", untold_runs = "read", mark_runs_told = "private_write" }
+internal_tools = ["untold_runs", "mark_runs_told"]
 
 [servers.desk]
 module = "groot.servers.desk"

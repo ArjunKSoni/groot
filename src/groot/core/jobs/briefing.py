@@ -1,4 +1,5 @@
-"""The morning briefing: today's calendar and the mail that matters, sent to your phone.
+"""The morning briefing: today's calendar, the mail that matters and what is due, sent to
+your phone.
 
 The run reads untrusted mail and then sends a message, so the model gets no
 tools at all here: code gathers the data, the model only writes text, and code
@@ -11,6 +12,7 @@ from pathlib import Path
 
 from groot.agent.prompt import BRIEFING_INSTRUCTIONS, time_context, with_profile
 from groot.agent.triage import triage
+from groot.core.deadlines import deadlines
 from groot.core.jobs.base import JobResult, local_iso
 from groot.llm.base import BaseLLMProvider
 from groot.memory.profile import load_profile
@@ -21,6 +23,7 @@ from groot.tools.hub import ToolHub
 SCHEDULE_TOOL = "rules__schedule"
 MAIL_SCAN_TOOL = "rules__mail_scan"
 MAX_MAIL_LOOKBACK = timedelta(days=13)
+MAX_DUE = 10
 
 
 class BriefingJob:
@@ -71,12 +74,24 @@ class BriefingJob:
                 else:
                     judged_surfaced += 1
 
+        due = [
+            deadline
+            for deadline in await deadlines(self._hub, now, result.tools_called)
+            if deadline.due.date() <= now.date()
+        ]
+        due_lines = [deadline.line(now) for deadline in due[-MAX_DUE:]]
+        if len(due) > MAX_DUE:
+            due_lines.append(f"…and {len(due) - MAX_DUE} more that are older")
+
         session = self._provider.open_session(
             system=with_profile(BRIEFING_INSTRUCTIONS, profile), tools=[]
         )
         session.add_user_text(
             f"<context>\n{time_context(now)}\n</context>\n\n"
-            + json.dumps({"events_today": events, "mail_that_matters": mail}, ensure_ascii=False)
+            + json.dumps(
+                {"events_today": events, "due": due_lines, "mail_that_matters": mail},
+                ensure_ascii=False,
+            )
         )
         turn = await session.complete()
         result.usage += turn.usage
@@ -84,6 +99,8 @@ class BriefingJob:
         sent = self._notifier.enabled
         if sent:
             await self._notifier.send(f"Briefing, {now:%a %d %b}", turn.text)
+            # The heads-ups leave out what the briefing covered.
+            self._log.mark_told([deadline.key(now) for deadline in due], now, in_briefing=True)
         self._log.record_briefing(
             BriefingRecord(
                 created_at=now,

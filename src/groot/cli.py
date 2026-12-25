@@ -13,7 +13,7 @@ import shutil
 import signal
 import sys
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, get_args
 from urllib.parse import urlsplit
@@ -238,7 +238,11 @@ def cmd_history(settings: Settings, args: argparse.Namespace) -> None:
         print(f"Groot changed nothing in the last {args.days} day(s).")
     for entry in entries:
         at = datetime.fromisoformat(entry["at"]).astimezone(settings.tz)
-        what = entry["what"] + (" (you confirmed)" if entry["confirmed"] else "")
+        what = entry["what"]
+        if entry.get("failed"):
+            what += " (you confirmed, but it failed)"
+        elif entry["confirmed"]:
+            what += " (you confirmed)"
         detail = f": {entry['detail']}" if entry["detail"] else ""
         print(f"{at:%a %d %b %H:%M}  {what}{detail}")
 
@@ -329,7 +333,7 @@ def cmd_tasks(settings: Settings, args: argparse.Namespace) -> None:
     if not board["tasks"]:
         print("No tasks yet.")
     for task in board["tasks"]:
-        print(f"[{task['id']}] {task['status']:<8} {task['title']}  ({task['updated']})")
+        print(f"[{task['id']}] {task['status']:<11} {task['title']}  ({task['updated']})")
         for note in task["notes"]:
             print(f"    {note['kind']}: {note['text']}")
     for context in board["context"]:
@@ -363,7 +367,14 @@ def cmd_memory(settings: Settings, args: argparse.Namespace) -> None:
     if not facts:
         print("Groot hasn't learned anything about you yet.")
     for fact in facts:
-        print(f"[{fact['id']}] {fact['fact']}")
+        print(f"[{fact['id']}] {fact['fact']}{_known_since(fact)}")
+
+
+def _known_since(fact: dict[str, str]) -> str:
+    if "since" not in fact:
+        return ""
+    how = {"asked": "you asked, ", "learned": "picked up, "}.get(fact.get("how", ""), "")
+    return f"  ({how}{date.fromisoformat(fact['since']):%d %b %Y})"
 
 
 def cmd_run_job(settings: Settings, args: argparse.Namespace) -> None:

@@ -25,9 +25,13 @@ class RecordingNotifier(Notifier):
 
     def __init__(self) -> None:
         self.sent: list[tuple[str, str]] = []
+        self.spoken: list[str] = []
 
     async def _deliver(self, title: str, body: str) -> None:
         self.sent.append((title, body))
+
+    async def _speak(self, text: str) -> None:
+        self.spoken.append(text)
 
 
 def nine_am() -> datetime:

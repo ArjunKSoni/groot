@@ -1,19 +1,23 @@
 """Tasks on disk: one SQLite file, owned by the tasks server.
 
 A task is one thing the user asked Groot to do: its title, where it stands
-(queued, active, paused, done, failed, stopped), the corrections the user made
+(queued, active, paused, done, failed, stopped by the user, or interrupted when
+Groot went away), the corrections the user made
 while it ran and the progress notes the model left. Context notes belong to no
 task: facts about the work that later tasks can reuse. Kept apart from the
 request log, which never holds what was asked, and dropped after the
 retention period. Migrations are append-only, as in storage/database.py.
 """
 
+import os
 import secrets
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
+
+from groot.servers.process import is_elsewhere
 
 MIGRATIONS: tuple[str, ...] = (
     # 1: tasks and their notes. Times are UTC, so text order is time order.
@@ -34,6 +38,8 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX notes_task ON notes (task_id, created_at);
     """,
+    # 2: the server process that opened a task, to tell when nobody is on it any more.
+    "ALTER TABLE tasks ADD COLUMN owner INTEGER;",
 )
 
 
@@ -43,7 +49,10 @@ class Status(StrEnum):
     PAUSED = "paused"
     DONE = "done"
     FAILED = "failed"
+    # The user stopped it.
     STOPPED = "stopped"
+    # Groot went away while it was open.
+    INTERRUPTED = "interrupted"
 
 
 OPEN = (Status.QUEUED, Status.ACTIVE, Status.PAUSED)
@@ -77,7 +86,8 @@ class Task:
 
 
 class TaskStore:
-    def __init__(self, path: Path | None) -> None:
+    def __init__(self, path: Path | None, *, owner: int | None = None) -> None:
+        self._owner = os.getpid() if owner is None else owner
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(path or ":memory:", check_same_thread=False)
@@ -93,8 +103,9 @@ class TaskStore:
         task = Task(f"t{secrets.token_hex(3)}", title, status, now, now)
         with self._conn:
             self._conn.execute(
-                "INSERT INTO tasks (id, title, status, created_at, updated_at) VALUES (?,?,?,?,?)",
-                (task.id, title, status.value, _utc(now), _utc(now)),
+                "INSERT INTO tasks (id, title, status, created_at, updated_at, owner) "
+                "VALUES (?,?,?,?,?,?)",
+                (task.id, title, status.value, _utc(now), _utc(now), self._owner),
             )
         return task
 
@@ -148,17 +159,24 @@ class TaskStore:
         return [_note(r) for r in rows]
 
     def close_open(self, now: datetime, *, idle: timedelta = STALE_AFTER) -> int:
-        """Tasks left open by a service that stopped: untouched for `idle`,
-        they can't still be running. Newer ones may belong to the service that
-        is running while a CLI command starts its own copy of this server."""
+        """Tasks left open by a service that has gone were cut off, and so was
+        any untouched for `idle`. The rest belong to the service that is running
+        while a CLI command starts its own copy of this server."""
         marks = ",".join("?" * len(OPEN))
+        rows = self._conn.execute(
+            f"SELECT id, owner, updated_at FROM tasks WHERE status IN ({marks})", OPEN
+        ).fetchall()
+        left = [
+            row["id"]
+            for row in rows
+            if row["updated_at"] < _utc(now - idle) or not is_elsewhere(row["owner"])
+        ]
         with self._conn:
-            cursor = self._conn.execute(
-                f"UPDATE tasks SET status = ?, updated_at = ? "
-                f"WHERE status IN ({marks}) AND updated_at < ?",
-                (Status.STOPPED.value, _utc(now), *OPEN, _utc(now - idle)),
+            self._conn.executemany(
+                "UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?",
+                [(Status.INTERRUPTED.value, _utc(now), task_id) for task_id in left],
             )
-        return cursor.rowcount
+        return len(left)
 
     def purge(self, before: datetime) -> None:
         """Drops finished tasks and context notes last touched before `before`."""

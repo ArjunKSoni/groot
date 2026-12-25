@@ -14,6 +14,7 @@ from groot.core.handler import EventHandler
 from groot.core.history import History
 from groot.core.jobs.base import Job
 from groot.core.jobs.briefing import BriefingJob
+from groot.core.jobs.heads_up import HeadsUpJob
 from groot.core.jobs.learn import LearnJob
 from groot.core.jobs.mail_alerts import MailAlertJob
 from groot.core.jobs.purge import PurgeJob
@@ -105,6 +106,7 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                 writes = WriteLog(conn)
                 notifier = build_notifier(settings)
                 memories = Memories(hub)
+                request_log = RequestLog(conn)
                 jobs: dict[JobName, Job] = {
                     "morning_briefing": BriefingJob(
                         hub=hub,
@@ -116,6 +118,14 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                     "mail_alerts": MailAlertJob(hub=hub, notifier=notifier, log=proactive),
                     "reminders": ReminderJob(
                         hub=hub, notifier=notifier, aloud=settings.reminders_aloud
+                    ),
+                    "heads_up": HeadsUpJob(
+                        hub=hub,
+                        notifier=notifier,
+                        log=proactive,
+                        requests=request_log,
+                        per_day=settings.heads_ups_per_day,
+                        quiet_hours=settings.quiet_window,
                     ),
                     "purge": PurgeJob(
                         log=proactive,
@@ -146,7 +156,6 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                     trace=trace,
                     learns=settings.learns and settings.scheduler_enabled,
                 )
-                request_log = RequestLog(conn)
                 board = TaskBoard(hub)
                 yield Services(
                     handler=EventHandler(settings, agent, request_log, jobs, board, trace, journal),

@@ -95,6 +95,16 @@ MIGRATIONS: tuple[str, ...] = (
         PRIMARY KEY (request_id, stage)
     );
     """,
+    # 9: what a heads-up or the briefing already told you, so it is said once.
+    # Keys are ids and dates, never text.
+    """
+    CREATE TABLE told (
+        key          TEXT PRIMARY KEY,
+        told_at      TEXT NOT NULL,
+        in_briefing  INTEGER NOT NULL
+    );
+    CREATE INDEX told_told_at ON told (told_at);
+    """,
 )
 
 

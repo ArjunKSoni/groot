@@ -21,7 +21,7 @@ from groot.llm.base import (
 from groot.llm.chatgpt import ChatGPTProvider
 from groot.llm.chatgpt_auth import ChatGPTTokens
 from groot.llm.registry import build_provider
-from tests.conftest import openai_message, openai_response
+from tests.conftest import openai_message, openai_response, sse
 
 pytestmark = pytest.mark.anyio
 
@@ -34,16 +34,6 @@ CALL = {
     "arguments": '{"start": "2026-12-20T00:00:00"}',
     "status": "completed",
 }
-
-
-def sse(*events: dict[str, Any]) -> httpx2.Response:
-    body = "".join(
-        f"event: {event['type']}\ndata: {json.dumps(event | {'sequence_number': n})}\n\n"
-        for n, event in enumerate(events)
-    )
-    return httpx2.Response(
-        200, content=body.encode(), headers={"content-type": "text/event-stream"}
-    )
 
 
 def finished(output: list[dict[str, Any]], *, status: str = "completed") -> httpx2.Response:

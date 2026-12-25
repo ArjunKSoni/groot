@@ -120,6 +120,8 @@ patches. Never execute agent output or let the model select a shell command.
   sending is on. Each is asked for only while its setting is on.
 - Event changes go only to the calendars in `google_calendar_id`, and every one
   is a proposal: create and update `reversible_write`, delete `irreversible_write`.
+  Changing, cancelling or removing one carries its current title and start, and
+  runs only if they still match (`servers/rules/shown.py`).
 - Never `gmail.modify` or `gmail.compose`: Groot never changes, drafts or deletes mail.
 - The request log and the service's log files store counts, ids, names and
   times, never questions, answers, bodies, screen contents or fills.
@@ -148,6 +150,8 @@ patches. Never execute agent output or let the model select a shell command.
   it starts tainted; a step taints it. Screenshots
   never show Groot's own windows or an off-limits app, and are never stored.
 - Mail-derived rows are deleted after `retention_days` (`core/jobs/purge.py`).
+- Heads-ups (`core/jobs/heads_up.py`) use no model, say each thing once, keep to
+  the daily limit and quiet hours, and store only ids and dates of what they said.
 
 ### Reuse Before Creating, No Patch Fixes
 

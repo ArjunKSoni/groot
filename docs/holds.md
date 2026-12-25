@@ -32,7 +32,7 @@ executed: {"created": {...}}
 
 - What runs is exactly what you saw: the model isn't asked again.
 - Proposals expire after `GROOT_ACTION_TTL_MINUTES` (30).
-- Holds are titled `Hold: ...`, last at most 12 hours, can't start in the past, and carry a marker. `remove_hold` refuses any event without that marker, so it can only delete Groot's own holds.
+- Holds are titled `Hold: ...`, last at most 12 hours, can't start in the past, and carry a marker. `remove_hold` refuses any event without that marker, so it can only delete Groot's own holds, and its proposal shows the hold's title and start, which must still match when you confirm.
 - A run that read mail may still propose a hold (mail is often why you want one), but never runs it unconfirmed.
 - `groot actions` lists everything pending; the helper's menu lists them, and choosing one shows it in full in the Groot panel, with Run and Reject.
 
@@ -43,7 +43,7 @@ it by itself, a few minutes later. Ask it to remember something and it does so a
 once. In a run that read mail, calendar invites or your screen it saves only what
 you said yourself, word for word, and learning reads only your own words, so
 nothing other people wrote can become memory. Facts land under "Learned" in
-`profile.md`, where you can edit or delete them, or say "forget that…".
+`profile.md`, each with the day and whether you asked for it or it was picked up, where you can edit or delete them, or say "forget that…".
 
 ## Not here: mail drafts
 

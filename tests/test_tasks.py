@@ -1,8 +1,10 @@
 """The task board: queued, running and finished tasks, their notes and context."""
 
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -101,7 +103,7 @@ async def test_tasks_left_open_by_a_stopped_service_are_closed_on_start() -> Non
         listing = await tasks.listing()
 
     # Assert
-    assert [t["status"] for t in listing["tasks"]] == ["stopped"]
+    assert [t["status"] for t in listing["tasks"]] == ["interrupted"]
 
 
 async def test_without_the_tasks_server_the_board_does_nothing() -> None:
@@ -118,16 +120,20 @@ async def test_without_the_tasks_server_the_board_does_nothing() -> None:
     assert listing == {"tasks": [], "context": []}
 
 
-def test_starting_again_stops_only_tasks_left_open_long_ago() -> None:
+def test_starting_again_closes_only_tasks_nobody_is_working_on(tmp_path: Path) -> None:
     # Arrange
-    store = TaskStore(None)
+    path = tmp_path / "tasks.db"
     now = datetime(2026, 12, 23, 10, 0, tzinfo=IST)
-    old = store.add("open notes", Status.ACTIVE, now - timedelta(hours=1))
-    live = store.add("open mail", Status.ACTIVE, now - timedelta(minutes=1))
+    just_now = now - timedelta(minutes=1)
+    # The service, still running, and one that has gone (this process has only just started).
+    service, gone = TaskStore(path, owner=os.getppid()), TaskStore(path)
+    idle = service.add("open notes", Status.ACTIVE, now - timedelta(hours=1))
+    live = service.add("open mail", Status.ACTIVE, just_now)
+    cut_off = gone.add("fill the sheet", Status.ACTIVE, just_now)
 
     # Act
-    store.close_open(now)
+    gone.close_open(now)
 
     # Assert
-    statuses = [found.status for t in (old, live) if (found := store.get(t.id))]
-    assert statuses == [Status.STOPPED, Status.ACTIVE]
+    statuses = [found.status for t in (idle, live, cut_off) if (found := gone.get(t.id))]
+    assert statuses == [Status.INTERRUPTED, Status.ACTIVE, Status.INTERRUPTED]

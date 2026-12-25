@@ -144,13 +144,16 @@ def build_server(book: Notebook, root: Path | None = None) -> MCPServer:
         web: bool = False,
         directory: str = ".",
         files: Annotated[list[str], Field(max_length=40)] | None = None,
+        resumes: WorkspaceRef | None = None,
     ) -> dict[str, str]:
         """Propose a potentially billable background run. Confirmation sends the brief and
         named UTF-8 files (256 KB total, relative to directory under GROOT_AGENT_ROOT) to
         the agent. Set web for public search only. No repository edits, returns a report
         or patch in the given space id. Name the goal, evidence, constraints and deliverable.
+        To take up a run that was cut off, pass its id as resumes with the inputs that
+        runs(run_id) gives, unchanged: it starts again from the beginning.
         """
-        return await workers.start(agent, title, space, brief, web, directory, files or [])
+        return await workers.start(agent, title, space, brief, web, directory, files or [], resumes)
 
     @server.tool()
     async def runs(
@@ -159,8 +162,22 @@ def build_server(book: Notebook, root: Path | None = None) -> MCPServer:
         limit: Page = 10,
         offset: Offset = 0,
     ) -> dict[str, Any]:
-        """List recent runs or check one by id. Use read(ref=report) for completed output."""
+        """List recent runs or check one by id. Use read(ref=report) for completed output.
+        A running one says how many minutes it has taken of its limit. One that was cut
+        off, asked for by id, comes with the inputs to start it again.
+        """
         return workers.list(run_id, space, limit, offset)
+
+    @server.tool()
+    async def untold_runs() -> dict[str, Any]:
+        """Internal: runs that ended since the user last heard about them."""
+        return {"runs": workers.untold()}
+
+    @server.tool()
+    async def mark_runs_told(run_ids: list[str]) -> dict[str, Any]:
+        """Internal: record that the user was told how these runs ended."""
+        workers.mark_told(run_ids)
+        return {"told": run_ids}
 
     @server.tool()
     async def cancel_run(run_id: WorkspaceRef) -> dict[str, str]:

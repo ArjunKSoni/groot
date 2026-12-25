@@ -255,8 +255,12 @@ corrections. If the request arrives after playback begins, Groot speaks the
 new answer once and shows both answers together. Esc, disarming, or interrupting
 Groot while it speaks stops unfinished work for that specific voice turn.
 
-Only the ChatGPT plan provider streams today. With the others the whole answer
-comes at once and is spoken as before.
+The ChatGPT plan and OpenAI providers stream, because their models mark which
+text is the final answer. Claude and OpenAI-compatible servers don't say until a
+turn ends whether its text was the answer or a remark before a tool call, so with
+them the whole answer comes at once and is spoken as before. So does an OpenAI
+answer from an older model that marks nothing, or on an account OpenAI doesn't
+let stream.
 
 ## Indian English recognition
 

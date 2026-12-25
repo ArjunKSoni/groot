@@ -2,12 +2,13 @@
 
 A sleeping laptop can't brief you at 7:30. This guide moves the service to a
 small always-on machine at home (a mini PC or a Raspberry Pi 5 running Linux),
-adds a timer as a second event source, and sends you two kinds of message:
+adds a timer as a second event source, and sends you three kinds of message:
 
-- **The morning briefing**: today's calendar and the mail that matters since the last one. Code gathers the data; the model writes the text with no tools; code sends it, stripped of links.
+- **The morning briefing**: today's calendar, what is due and the mail that matters since the last one. Code gathers the data; the model writes the text with no tools; code sends it, stripped of links.
 - **Alerts**: sender and subject, when one of your `alert` rules fires. No model is involved. Each message alerts once.
+- **Heads-ups**: deadlines coming up, events that clash and things that failed, each said once, a few times a day at most. No model is involved.
 
-Both go to your selected channels. Each service has one fixed destination
+All go to your selected channels. Each service has one fixed destination
 you own. Only Groot's jobs post automatically, with links removed and previews off.
 
 Telegram and Discord are free, but their servers see the text. Briefings
@@ -94,10 +95,13 @@ Never use `tailscale funnel`: that publishes to the internet.
 groot notify-test                  # inside the container
 groot run-job morning_briefing     # or from the laptop, once step 5 is done
 groot run-job mail_alerts
+groot run-job heads_up             # says nothing in your quiet hours
 ```
 
 The schedule is in `.env`: `GROOT_BRIEFING_TIME` (local, default 07:30) and
-`GROOT_ALERT_INTERVAL_MINUTES` (default 10). A purge runs at 03:00 and deletes
+`GROOT_ALERT_INTERVAL_MINUTES` (default 10). Heads-ups are checked every 15
+minutes, at most `GROOT_HEADS_UPS_PER_DAY` (3) sent a day and none in
+`GROOT_QUIET_HOURS` (22:00-08:00). A purge runs at 03:00 and deletes
 alert records and proposed actions older than `GROOT_RETENTION_DAYS` (30). A
 run missed while the box was down fires once when it comes back.
 
