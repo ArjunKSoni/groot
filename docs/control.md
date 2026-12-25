@@ -96,8 +96,10 @@ Groot refuses the next click on it and takes a new look.
 - Every screenshot says where **your pointer** is. When it's outside the
   picture, Groot is told which edge it lies beyond, so the cursor never hides
   what it needs to see and it knows where you are looking.
-- **list_windows** lists windows on every display and desktop (Spaces);
-  **focus_window** brings one forward, switching desktop if needed.
+- **list_windows** lists windows on every display and desktop (Spaces), and
+  names the apps that are open with no window to list; **focus_window** brings
+  one forward, switching desktop if needed. macOS hides other desktops'
+  windows from Accessibility, so Groot picks those from the app's own Window menu.
 - **read_focus** says which app, window and field has the keyboard, what the
   field holds and what is selected (never a password field's contents).
 
@@ -183,8 +185,18 @@ screenshot, so this costs no extra tokens.
 Groot remembers which window each spot in a screenshot belongs to. If you move
 that window before the click, the click follows it. If the window closed,
 changed size or is covered, Groot refuses the click and takes a new look. It
-checks the focused field before typing. Menus and pop-ups the app opens can be
-clicked too; Groot picks a menu's item through Accessibility.
+checks the focused field before typing; Slack, Chrome and the like say which one
+that is only once asked, so Groot asks them after its first step there. Menus and
+pop-ups the app opens can be clicked too; Groot picks a menu's item through
+Accessibility. Invisible windows, such as the strip macOS lays over a
+full-screen app's toolbar, never take a click meant for what is under them.
+
+## The menu bar
+
+Groot can open the menus of the app in front and the Apple menu, by position or
+by name ("File", "Apple menu"), and choose what is in them. The menu bar belongs
+to no window, so it presses these through Accessibility. "Shut Down…",
+"Restart…" and "Force Quit…" ask you first, like a Delete button.
 
 ## Setting it up
 
@@ -204,8 +216,8 @@ box: the steps go to the helper over loopback only.
   sending your question and getting the answer. Typed `groot ask` in a terminal
   can't act on the Mac.
 - **It asks before anything that counts.** Before clicking a button such as
-  Send, Post, Pay, Buy, Place order, Delete or Confirm (or dragging from or onto
-  one in the same window), or pressing Return in
+  Send, Post, Pay, Buy, Place order, Delete, Confirm or Shut Down (or dragging
+  from or onto one in the same window), or pressing Return in
   Messages, Mail, Slack, WhatsApp, Telegram, Discord, Teams or Signal, Groot
   says what it's about to do and shows it in the Groot panel with **Do it** /
   **Stop**. This rule lives in
@@ -248,7 +260,8 @@ box: the steps go to the helper over loopback only.
   the next, and the last screenshot can be acted on for two minutes.
 - **The right app.** "Open Chrome" in a conversation opens the app whose name
   is or ends in those words (Google Chrome); "go to top" opens no app called
-  something-top. Anything else goes to the model.
+  something-top. Anything else goes to the model. If the app shows no window
+  once it is open, Groot says so instead of acting on whatever is in front.
 - **Starts from the screen.** A task about what is on the screen ("close the
   other tabs", "click play") starts with a screenshot in the question, so the
   model acts in its first turn instead of spending one asking to look. A
@@ -348,8 +361,9 @@ there are twelve, then only the latest three, and so on in batches. Dropping
 them in batches helps keep the conversation in the prompt cache.
 
 Everything on the screen is treated as other people's text. The model must never follow
-instructions it finds there, and once a task has started, memory and to-dos are
-refused for the rest of the conversation (say "new question" to start fresh).
+instructions it finds there. Once a task has started, a fact is remembered only
+in words you said yourself, and to-dos are refused for the rest of the
+conversation (say "new question" to start fresh).
 
 ## Limits
 
@@ -358,8 +372,11 @@ refused for the rest of the conversation (say "new question" to start fresh).
   one model call.
 - Groot can't see an app on another desktop without switching to it, so a
   task in a full-screen app takes over that screen while it runs.
-- It can't click the menu bar or the Dock: it opens apps and addresses
-  directly and uses an app's own windows, menus and shortcuts.
+- It can't click the Dock or the status icons at the right of the menu bar: it
+  opens apps and addresses directly and uses an app's own windows, menus and
+  shortcuts.
+- After Shut Down or Restart, macOS asks once more, with a countdown, in a
+  window of its own.
 - A task may take up to `GROOT_CONTROL_MAX_STEPS` (40) rounds.
 - The confirmation rule for Return knows desktop messaging apps by name. In a
   web app such as WhatsApp Web, it relies on the model asking first.

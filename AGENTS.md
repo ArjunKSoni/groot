@@ -72,8 +72,10 @@ decided by the service.
 A tool above `local_control` never runs inside the loop. `private_write` is
 only for changes to Groot's own local data that nobody else sees and one call
 undoes (reminders, to-dos, memory in `profile.md`); memory and to-dos are also
-`clean_run_only`, so they come only from the user's own words. The learning job
-(`core/jobs/learn.py`) saves facts too: it is a model session with no tools that
+`clean_run_only`, so they come only from the user's own words. The one exception
+is `memory__remember` with a fact the user said word for word in that
+conversation (`in_own_words` in `domain/intent.py`), whatever else it read. The
+learning job (`core/jobs/learn.py`) saves facts too: it is a model session with no tools that
 is given only what the user said, never an answer or a tool's result. `local_input` is
 only text the client types into the field the user had focused: it never
 submits or presses a key, and is offered only when the event says `can_fill`.
@@ -83,9 +85,9 @@ web address) that the helper does while the user watches a
 task they asked for, offered only when the event says `can_control`. The
 helper is its guard, in Swift (`ControlRules`): it acts only while answering a
 question it sent, stops for good at Esc, refuses terminals, password managers
-and password fields, and asks the user before a Send/Buy/Delete-style click or
-a Return that sends a message. Anything that reaches another system or other people is at least
-`reversible_write`. Such a tool becomes a `PendingAction`, shown in full, and
+and password fields, and asks the user before a Send/Buy/Delete/Shut Down-style
+click or a Return that sends a message. Anything that reaches another system or
+other people is at least `reversible_write`. Such a tool becomes a `PendingAction`, shown in full, and
 runs only through `core/actions.py` after the user confirms it, exactly as
 stored.
 
@@ -134,7 +136,8 @@ patches. Never execute agent output or let the model select a shell command.
   Recording only queues: redaction and writing happen on its own thread,
   never on the path of an answer.
 - Nothing read from mail, calendar or the screen is ever written to `profile.md`
-  or the to-do list: the memory and to-dos servers are `clean_run_only`.
+  or the to-do list: the memory and to-dos servers are `clean_run_only`, and the
+  loop's one exception checks the fact against the user's own words.
 - The screen is read only by the helper: when the user presses the screen
   hotkey (or ticks the box), at the start of a task the user asked for on their
   Mac that is about what is on the screen (`looks_at_screen`, never a request

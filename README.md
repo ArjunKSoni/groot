@@ -150,8 +150,9 @@ Use **Settings…** in the menu or `groot settings` to choose voice engines. See
 - **Memory** grows as you talk: lasting facts you mention are saved under
   "Learned" in `profile.md`, where you can edit them. Groot also remembers what
   you asked and what it answered, so a new conversation picks up where you left off.
-- Memory and to-dos are **refused in any conversation that read mail, calendar
-  or your screen**, so nothing other people wrote can become one.
+- In a conversation that read mail, calendar or your screen, to-dos are
+  **refused** and memory saves **only what you said yourself**, so nothing other
+  people wrote can become one.
 
 Reminders and nudges need `GROOT_SCHEDULER_ENABLED=true`.
 

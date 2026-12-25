@@ -2,9 +2,10 @@
 
 Facts the user states about themselves are saved straight away (private_write)
 and the answer says what was noted. The registry marks the server
-clean_run_only, so the loop refuses every memory tool once a run has read mail,
-invites or the screen: nothing other people wrote can become memory. Only the
-"Learned" section is ever changed; what the user wrote by hand is never touched.
+clean_run_only, so once a run has read mail, invites or the screen the loop
+refuses every memory tool, except to remember what the user said word for word:
+nothing other people wrote can become memory. Only the "Learned" section is
+ever changed; what the user wrote by hand is never touched.
 """
 
 import difflib

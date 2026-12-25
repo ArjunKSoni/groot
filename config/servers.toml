@@ -56,8 +56,9 @@ untrusted_content = true
 
 [servers.memory]
 module = "groot.servers.memory"
-# Facts you state are saved straight away and named in the answer, but only in
-# a run that never read text other people wrote (mail, invites, the screen).
+# Facts you state are saved straight away and named in the answer. In a run
+# that read text other people wrote (mail, invites, the screen), only those you
+# said word for word.
 permission = "private_write"
 clean_run_only = true
 tool_permissions = { list_memories = "read" }

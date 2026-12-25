@@ -67,9 +67,9 @@ loop never imports a server or an integration.
    screenshot through ScreenCaptureKit, into a file only the user can read.
 2. It runs `groot ask --screen <file> --fill --json`. The CLI reads the file,
    deletes it and posts `screen` and `can_fill` with the question.
-3. The loop starts the run tainted (`RunState(read_untrusted=True)`): memory and
-   to-dos are refused. The screenshot goes to the model as an image and the text
-   in an escaped `<screen>` block.
+3. The loop starts the run tainted (`RunState(read_untrusted=True)`): to-dos are
+   refused, and memory takes only a fact in the user's own words. The screenshot
+   goes to the model as an image and the text in an escaped `<screen>` block.
 4. A `local_input` tool (`desk__fill_field`) runs without asking, only when
    `can_fill` is set. Its cleaned text comes back in `EventResult.client_actions`.
 5. The CLI prints the result as one line before speaking; the helper types the
@@ -233,6 +233,7 @@ Never edit one that has shipped.
 | An earlier answer that may repeat other people's text taints the conversation it comes back into | `core/recap.py`, `core/handler.py` (`_look_back`) |
 | Learning is given only the user's words, and has no tools | `core/jobs/learn.py` |
 | Memory, to-dos and physical tools refused after untrusted content | `RunState.read_untrusted`, `clean_run_only` in the registry |
+| The one exception: a fact the user said word for word is still remembered | `in_own_words` in `domain/intent.py`, `RunState.said`, `agent/loop.py` |
 | A run carrying the screen starts tainted; screen text cannot close its block | `agent/loop.py`, `agent/prompt.py` (`build_user_turn`) |
 | Fills offered only to clients that can type, one per answer, never submitted | `local_input` in `domain/permissions.py`, `agent/loop.py`, `clients/macos/Sources/Fill.swift` |
 | Steps on the Mac only from the helper, only while it answers, stopped by Esc, instant commands included | `local_control`, `can_control` in `agent/loop.py` (`_execute`, `run_instant`); `Controller` in `clients/macos/Sources/Control.swift` |
