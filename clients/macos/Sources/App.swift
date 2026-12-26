@@ -77,7 +77,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             onPress: { [weak self] key in MainActor.assumeIsolated { self?.pressed(key) } },
             onRelease: { [weak self] key in MainActor.assumeIsolated { self?.released(key) } })
         control.voice = voice
-        control.board = board
         control.start()
         buddy.visibilityChanged = { [weak self] place in self?.control.buddyMoved(to: place) }
         voice.receive = { [weak self] event in self?.voiceEvent(event) }
@@ -306,6 +305,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard voiceAnswering, let reply = event.reply else { return }
             control.end()
             voiceGoesOn = reply.goesOn
+            // Only beside the buddy: never worth a panel.
+            if let reaction = reply.reaction { buddy.say(reaction) }
             if let text = reply.fill, let target = focus {
                 Task {
                     let result = await fill(text, into: target)
