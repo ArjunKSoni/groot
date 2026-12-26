@@ -141,6 +141,7 @@ private struct Section: Identifiable {
         Section(title: "Holds", symbol: "calendar.badge.clock", about: "Time Groot proposes to keep free on your calendar."),
         Section(title: "Schedule", symbol: "clock", about: "When briefings and mail alerts happen."),
         Section(title: "Notifications", symbol: "bell", about: "Where briefings, alerts and reminders reach you."),
+        Section(title: "Discord", symbol: "bubble.left.and.bubble.right", about: "Talk to Groot in Discord, and get every notification there."),
         Section(title: "Voice", symbol: "waveform", about: "How Groot listens and speaks."),
         Section(title: MCPPane.title, symbol: "puzzlepiece.extension", about: MCPPane.about),
         Section(title: PrivacyPane.title, symbol: "hand.raised", about: PrivacyPane.about),
@@ -309,7 +310,7 @@ private final class Preferences: ObservableObject {
         }
         message = "\(entry.title) saved."
         // An earlier result says nothing about the new destination.
-        if entry.group == "Notifications" { channelTests = [:] }
+        if ["Notifications", "Discord"].contains(entry.group) { channelTests = [:] }
         await apply(entry.scope, entry.name)
         await reload()
         if entry.name == "voice_tts" {
@@ -730,25 +731,37 @@ private struct PaneHeader<Trailing: View>: View {
     }
 }
 
-/// A test for each selected channel, with how its last one went.
+/// A test for each place notifications go to, with how its last one went.
 private struct ChannelTests: View {
-    let channels: Setting?
+    let catalog: Catalog
+    /// Only this one; nil for every one in use.
+    var only: String?
     @ObservedObject var preferences: Preferences
 
+    private static let discord = "discord"
+
+    private var banners: Setting? { catalog.settings.first { $0.name == "notify_channel" } }
+
+    /// The banners that are ticked, and Discord once it has its bot.
     private var selected: [String] {
-        guard let channels else { return [] }
-        let on = channels.value.text.split(separator: ",").map(String.init)
-        return channels.choices.filter(on.contains)
+        let on = banners?.value.text.split(separator: ",").map(String.init) ?? []
+        let connected = catalog.settings.first { $0.name == "discord_bot_token" }?.value.text == "true"
+        return ((banners?.choices.filter(on.contains) ?? []) + (connected ? [Self.discord] : []))
+            .filter { only == nil || $0 == only }
+    }
+
+    private func title(_ channel: String) -> String {
+        channel == Self.discord ? "Discord" : banners?.label(for: channel) ?? channel
     }
 
     var body: some View {
-        if let channels, !selected.isEmpty {
+        if !selected.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                CardTitle("Test each channel")
+                CardTitle(only == nil ? "Test each channel" : "Test the connection")
                 Card {
                     ForEach(selected, id: \.self) { channel in
                         if channel != selected.first { Divider().padding(.leading, 14) }
-                        row(channel, title: channels.label(for: channel))
+                        row(channel, title: title(channel))
                     }
                 }
                 if selected.count > 1 {
@@ -775,6 +788,8 @@ private struct ChannelTests: View {
                     .font(Typeface.detail)
                     .foregroundStyle(result?.ok == false ? Palette.problem : Color.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                    // What to do about it can hold an address to open.
+                    .textSelection(.enabled)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Button("Test") { preferences.testNotifications(channel) }
@@ -1050,8 +1065,11 @@ private struct SettingsView: View {
             }
         }
         if group == "Notifications" {
-            ChannelTests(channels: catalog.settings.first { $0.name == "notify_channel" }, preferences: preferences)
+            ChannelTests(catalog: catalog, preferences: preferences)
             QuietHours(preview: catalog.quiet_hours)
+        }
+        if group == "Discord" {
+            ChannelTests(catalog: catalog, only: "discord", preferences: preferences)
         }
     }
 

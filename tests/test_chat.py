@@ -258,6 +258,24 @@ async def test_stop_holds_even_before_the_work_has_begun(settings: Settings) -> 
     assert rig.room.said == ["Stopped."]
 
 
+async def test_stop_reaches_work_that_went_on_in_the_background(settings: Settings) -> None:
+    # Arrange
+    slow = Slow(text_turn("It is 92."))
+    async with rigged(settings, [slow, text_turn("Tuesday.")]) as rig:
+        first = asyncio.create_task(rig.chat.heard("Work out the long thing"))
+        await slow.begun()
+        await rig.chat.heard("What day is it, by the way?")
+        await first
+
+        # Act
+        await rig.chat.heard("stop")
+        slow.let_go()
+        await asyncio.sleep(0.1)
+
+    # Assert
+    assert rig.room.said == ["Tuesday.", "Stopped “Work out the long thing”."]
+
+
 async def test_a_write_is_offered_in_full_and_has_not_run(settings: Settings) -> None:
     # Arrange
     async with rigged(settings, [SEND, text_turn("Waits for your OK.")]) as rig:

@@ -562,8 +562,8 @@ class Settings(BaseSettings):
     discord_bot_token: SecretStr = setting(
         SecretStr(""),
         group="Discord",
-        help="Your bot's token. Groot answers only whoever made the bot, in direct messages, "
-        "and sends them every notification.",
+        help="The token of a bot you make at discord.com/developers (docs/discord.md). Groot "
+        "answers only whoever made it, in direct messages, and sends them every notification.",
     )
 
     # The calendars to read, comma separated: your own address once it is
