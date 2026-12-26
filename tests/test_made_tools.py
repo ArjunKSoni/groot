@@ -21,6 +21,7 @@ from groot.bootstrap import made_tools, open_sandbox
 from groot.config import Settings
 from groot.core.actions import ActionExecutor
 from groot.core.events import UserMessage
+from groot.core.finished import Finished
 from groot.core.handler import EventHandler
 from groot.core.history import History
 from groot.core.jobs.base import JobResult
@@ -542,6 +543,68 @@ class StuckWriter(ScriptedProvider):
         raise AssertionError("never gets here")
 
 
+class SlowWriter(ScriptedProvider):
+    """Takes its time, until `go`."""
+
+    go: asyncio.Event
+
+    async def complete_structured(
+        self, *, system: str, prompt: str, schema: dict[str, Any]
+    ) -> StructuredResult:
+        await self.go.wait()
+        return await super().complete_structured(system=system, prompt=prompt, schema=schema)
+
+
+async def test_the_user_can_talk_to_groot_while_it_writes_a_tool(rig: Rig) -> None:
+    # Arrange
+    writer = SlowWriter(rig.settings, [])
+    writer.go = asyncio.Event()
+    writer.structured.append(reply(ADD))
+    rig.made = MadeTools(rig.hub, rig.sandbox, lambda: writer, IST)
+    making = tool_turn((MAKE_TOOL, {"task": "Add two and one."}))
+    turns = making, text_turn("Tuesday."), text_turn("Three. I kept it as add_up.")
+    loop, provider = rig.loop(*turns)
+    finished, device = Finished(), "a" * 32
+    handler = EventHandler(rig.settings, loop, RequestLog(connect(None)), {}, finished=finished)
+    await finished.next(device, after=None, wait=0)
+
+    # Act
+    asked = await handler.handle(UserMessage(text="Add two and one", client="voice", device=device))
+    meanwhile = await handler.handle(UserMessage(text="What day is it?", client="voice"))
+    unmade = rig.store.tools()
+    writer.go.set()
+    told = await finished.next(device, after=None, wait=5)
+
+    # Assert
+    assert asked.answer == "I'm writing a tool for that. I'll tell you when it's ready."
+    assert (asked.outcome, asked.speak) == ("background", True)
+    assert meanwhile.answer == "Tuesday."
+    assert unmade == []
+    assert told is not None
+    assert told.result.answer == "Three. I kept it as add_up."
+    assert [tool.plan.name for tool in rig.store.tools()] == ["add_up"]
+    assert "It returned:\n3" in said(provider)
+
+
+async def test_a_tool_made_in_the_background_still_waits_for_a_yes(rig: Rig) -> None:
+    # Arrange
+    loop, _ = rig.loop(rig.make(RATE), text_turn("It would read api.example.com. Press Run."))
+    finished, device = Finished(), "a" * 32
+    handler = EventHandler(rig.settings, loop, RequestLog(connect(None)), {}, finished=finished)
+    await finished.next(device, after=None, wait=0)
+
+    # Act
+    asked = await handler.handle(UserMessage(text="The rate?", client="voice", device=device))
+    told = await finished.next(device, after=None, wait=5)
+
+    # Assert
+    assert asked.proposals == []
+    assert told is not None
+    (proposal,) = told.result.proposals
+    assert proposal.tool == "toolbox__save_tool_with_access"
+    assert (rig.store.tools(), rig.web.asked) == ([], [])
+
+
 async def test_a_stop_gives_up_on_the_writer(rig: Rig) -> None:
     # Arrange
     writer, steer = StuckWriter(rig.settings), Steering()
@@ -578,7 +641,7 @@ async def test_a_writer_that_takes_too_long_is_given_up_on(
     assert writer.given_up
 
 
-async def test_in_voice_the_user_hears_that_a_tool_is_being_written(rig: Rig) -> None:
+async def test_a_user_who_has_to_wait_hears_that_a_tool_is_being_written(rig: Rig) -> None:
     # Arrange
     heard: list[str] = []
     loop, _ = rig.loop(rig.make(ADD), text_turn("Three."))

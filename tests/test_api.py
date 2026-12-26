@@ -425,6 +425,57 @@ def test_a_streamed_event_needs_the_token(client: TestClient) -> None:
     assert response.status_code == 401
 
 
+DEVICE = "a" * 32
+
+
+def test_work_that_finished_is_handed_over_until_it_was_told(settings: Settings) -> None:
+    # Arrange
+    turns = [tool_turn(("clock__ping", {})), text_turn("pong!")]
+    asking = {"text": "Ping it in the background", "client": "voice", "device": DEVICE}
+
+    # Act
+    with build_client(settings, ScriptedProvider(settings, turns)) as test_client:
+        headers = auth(settings)
+        nothing = test_client.get(f"/finished?device={DEVICE}", headers=headers)
+        asked = test_client.post("/events", json=asking, headers=headers)
+        told = test_client.get(f"/finished?device={DEVICE}&wait=5", headers=headers).json()
+        after = test_client.get(f"/finished?device={DEVICE}&after={told['id']}", headers=headers)
+
+    # Assert
+    assert nothing.json() is None
+    assert asked.json()["outcome"] == "background"
+    assert (told["question"], told["client"]) == ("Ping it in the background", "voice")
+    assert told["result"]["answer"] == "pong!"
+    assert after.json() is None
+
+
+@pytest.mark.parametrize(
+    ("path", "with_token", "code"),
+    [
+        (f"/finished?device={DEVICE}", False, 401),
+        ("/finished?device=../etc", True, 422),
+    ],
+)
+def test_finished_work_needs_the_token_and_a_device(
+    client: TestClient, settings: Settings, path: str, with_token: bool, code: int
+) -> None:
+    # Act
+    response = client.get(path, headers=auth(settings) if with_token else {})
+
+    # Assert
+    assert response.status_code == code
+
+
+def test_only_work_that_goes_on_can_be_stopped(client: TestClient, settings: Settings) -> None:
+    # Act
+    unknown = client.post("/tasks/t000000/stop", headers=auth(settings))
+    unauthenticated = client.post("/tasks/t000000/stop")
+
+    # Assert
+    assert unknown.status_code == 404
+    assert unauthenticated.status_code == 401
+
+
 def _made(settings: Settings, name: str) -> None:
     """A made tool kept from before, as the service finds it when it starts."""
     plan = plan_from(

@@ -110,9 +110,14 @@ struct Reply: Decodable {
     let clientActions: [ClientAction]
     /// False when a task on this Mac plainly worked: shown, not read aloud.
     let speak: Bool
+    let outcome: String?
+
+    /// The work goes on without the user: how it ended comes later, through
+    /// the voice runtime (`finished`).
+    var goesOn: Bool { outcome == "background" }
 
     enum CodingKeys: String, CodingKey {
-        case answer, proposals, speak
+        case answer, proposals, speak, outcome
         case clientActions = "client_actions"
     }
 
@@ -122,6 +127,7 @@ struct Reply: Decodable {
         proposals = try values.decode([Proposal].self, forKey: .proposals)
         clientActions = try values.decode([ClientAction].self, forKey: .clientActions)
         speak = try values.decodeIfPresent(Bool.self, forKey: .speak) ?? true
+        outcome = try values.decodeIfPresent(String.self, forKey: .outcome)
     }
 
     var fill: String? { clientActions.first { $0.kind == "fill" }?.text }
