@@ -41,6 +41,7 @@ from typing import Any, Protocol
 from groot import client
 from groot.config import Settings
 from groot.domain.intent import Intent, answers, classify, pause_scale
+from groot.domain.text import truncate
 from groot.errors import GrootError, VoiceError
 from groot.voice.audio import FRAME_SECONDS, FrameSource, loudness
 from groot.voice.barge import after_interrupt, listen_over
@@ -67,6 +68,8 @@ WAKE_RETRY_DELAYS = (0.25, 1.0, 2.0)
 JOIN_SECONDS = 5.0
 # Between two tries to hear of finished work while the service is away.
 RETRY_SECONDS = 3.0
+# How much of a question is said again before its answer.
+ABOUT_LIMIT = 60
 
 Emit = Callable[[dict[str, Any]], None]
 
@@ -422,7 +425,9 @@ class VoiceRuntime:
             self._emit({"event": "finished", "text": work["question"], "reply": reply})
             spoken = client.spoken_reply(reply)
             if spoken and work["client"] in ("", self._abilities.name):
-                self._news.append(spoken)
+                # It comes out of the blue: say what it is about, unless it does so itself.
+                about = f"About “{truncate(work['question'], ABOUT_LIMIT)}”: "
+                self._news.append(spoken if reply["outcome"] == "error" else about + spoken)
                 self._background(self._tell_when_quiet)
 
     def _tell_when_quiet(self) -> None:

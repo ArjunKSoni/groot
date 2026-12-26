@@ -65,12 +65,35 @@ When a confirmation card is up, the microphone answers the card only.
 
 From a terminal, `groot ask --steer "stop"` does the same.
 
+## Work in the background
+
+Groot can do several things at once, and you can go on talking to it meanwhile.
+A question leaves for the background:
+
+- **at once** when Groot makes a tool for it, or when you say "in the background";
+- **after 10 seconds** without an answer (`GROOT_BACKGROUND_AFTER_SECONDS`);
+- **when you ask something else** before it is answered.
+
+Groot says that it goes on, and is free for the next question. Once it is done, the
+answer shows beside your cursor, and is said aloud if you had asked aloud, when
+nobody is talking. A change that needs your yes comes as a card, as always.
+
+- **Say "stop"** when nothing else is running and it stops what goes on in the
+  background. With several, say which ("stop the report"), or press **Stop** in
+  the Tasks window (`groot tasks stop <id>`).
+- **Add to it**: "for the report, leave out March" is passed on in your words.
+- **Your Mac stays yours.** Work in the background never clicks, types or fills:
+  if it needs to, it tells you what is left. A task that has already acted on your
+  Mac stays in front, and ends when you ask for something else.
+- Up to three go on at once; one more keeps you waiting as before.
+- If Groot restarts meanwhile, it tells you what was cut off.
+
 ## Tasks
 
 Every request is a task on Groot's task board: queued, running, paused, done,
 stopped or failed, with its title, the corrections you made and any progress
-notes. Tasks on the Mac run one at a time (there is one pointer): a typed
-request that arrives while another runs waits its turn. The model can give a
+notes. Tasks on the Mac run one at a time (there is one pointer); anything else
+can go on [in the background](#work-in-the-background). The model can give a
 task a better title, leave progress notes on a long one so it can be picked
 up again, and keep context notes for later tasks ("the budget is the Q3
 tab"). See them with `groot tasks`. They live in `tasks.db`, only on your

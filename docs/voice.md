@@ -48,7 +48,7 @@ Apps opened at login get a bare `PATH`, so `build.sh` records where `node` and
 | **⌥⇧Space** | Type a question in the Groot panel. Tick "Include the … window" to send the window you were in. |
 | **⌥⇧T** | Show your to-do list. |
 | **⌥⇧B** | Turn the buddy, the seedling by your cursor, off or on. |
-| **Esc** | Stop an answer. Taken only while Groot is answering. |
+| **Esc** | Stop an answer. Taken only while Groot is answering or telling you what it finished. |
 
 If another app already owns a shortcut, the helper adds ⌃ to it (⌃⌥/ for ⌥/); its
 menu shows the real keys.
@@ -134,7 +134,8 @@ An armed session is built to keep up with you:
   YouTube, show a place on the map, directions, pictures, press a key, close
   the tab, zoom. An app name Groot can't open goes to the model instead.
 - **A new command replaces the task.** Say "open Slack instead" while Groot
-  is busy and it stops the current task straight away and does the new one.
+  is busy and it does the new one straight away. What it was doing goes on [in the
+  background](control.md#work-in-the-background), unless it was acting on your Mac: that stops.
   "Stop", "wait", "no, the other one" and "then …" still steer the task as
   before. Only short requests put as commands ("open…", "can you…") count:
   questions and longer talk around you ("what do you want for dinner?") are

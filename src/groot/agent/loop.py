@@ -176,7 +176,8 @@ _TOO_MANY = (
     f"Not proposed: at most {CODE_PROPOSALS} changes at once. Ask the user before proposing more."
 )
 _NOBODY_THERE = "Not run: this runs on a timer, and nobody is there to say yes to a change."
-# How long making a tool may take in all, so that the client is still waiting.
+# How long making a tool may take in all. Where it can't go on in the background, the
+# client still waits (client.py, ASK_TIMEOUT).
 WRITING_SECONDS = 300.0
 _WRITING = "I'm writing a tool for that."
 _TOO_SLOW = (

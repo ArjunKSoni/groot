@@ -208,7 +208,7 @@ class Device:
 
     def finish(self, answer: str, *, client: str = "voice") -> None:
         """Work that was asked for from `client` ends in the background."""
-        result = {"answer": answer, "proposals": [], "speak": True}
+        result = {"answer": answer, "proposals": [], "speak": True, "outcome": "ok"}
         self.ended.put({"id": answer, "question": "Q", "client": client, "result": result})
 
     def command(self, command: str, **fields: object) -> None:
@@ -1418,7 +1418,7 @@ def test_finished_work_is_shown_and_said_when_nobody_is_talking(device: Device) 
 
     # Assert
     assert shown["reply"]["answer"] == "It is 92."
-    assert device.speaker.said("It is 92.")
+    assert device.speaker.said("About “Q”: It is 92.")
     assert device.wait("idle")
 
 
@@ -1432,7 +1432,7 @@ def test_the_answer_to_a_typed_question_is_shown_and_not_said(device: Device) ->
     device.finish("Spoken.")
 
     # Assert
-    assert device.speaker.said("Spoken.")
+    assert device.speaker.said("About “Q”: Spoken.")
 
 
 def test_finished_work_is_never_said_over_the_user(device: Device) -> None:
@@ -1451,7 +1451,8 @@ def test_finished_work_is_never_said_over_the_user(device: Device) -> None:
 
     # Assert
     assert while_talking == ""
-    assert device.speaker.said("Done\nNothing has run yet: it waits for your OK. It is 92.")
+    waiting = "Done\nNothing has run yet: it waits for your OK."
+    assert device.speaker.said(f"{waiting} About “Q”: It is 92.")
 
 
 def test_an_armed_groot_says_it_and_then_listens_for_a_reply(device: Device) -> None:
@@ -1466,7 +1467,7 @@ def test_an_armed_groot_says_it_and_then_listens_for_a_reply(device: Device) -> 
     device.finish("It is 92.")
 
     # Assert
-    assert device.speaker.said("It is 92. Tuesday.")
+    assert device.speaker.said("About “Q”: It is 92. Tuesday.")
     (asked,) = device.requests
     # Said out of the blue, so what follows may be to someone else.
     assert (asked["text"], asked["overhearing"]) == ("And the euro?", True)
@@ -1485,7 +1486,7 @@ def test_it_is_said_between_two_questions_of_a_conversation(device: Device) -> N
     device.finish("It is 92.")
 
     # Assert
-    assert device.speaker.said("Tuesday. It is 92.")
+    assert device.speaker.said("Tuesday. About “Q”: It is 92.")
 
 
 def test_it_waits_while_a_typed_question_is_answered(device: Device) -> None:
@@ -1502,7 +1503,7 @@ def test_it_waits_while_a_typed_question_is_answered(device: Device) -> None:
 
     # Assert
     assert meanwhile == ""
-    assert device.speaker.said("It is 92.")
+    assert device.speaker.said("About “Q”: It is 92.")
 
 
 def test_it_keeps_asking_while_the_service_is_away(
@@ -1525,7 +1526,7 @@ def test_it_keeps_asking_while_the_service_is_away(
     device.finish("It is 92.")
 
     # Assert
-    assert device.speaker.said("It is 92.")
+    assert device.speaker.said("About “Q”: It is 92.")
 
 
 def test_esc_stops_the_run_on_the_service_too(device: Device) -> None:

@@ -38,6 +38,9 @@ from groot.errors import ConfigError
 COMPUTE_SECONDS = 5.0
 TOTAL_SECONDS = 90.0
 MEMORY_BYTES = 128 * 1024 * 1024
+# Runs at once; another waits for one to end. Enough for the work in the background
+# (agent/background.py, AT_ONCE), the question in front and a timer.
+PROCESSES = 5
 CALLS_OUT = 500
 PRINTED_BYTES = 100_000
 
@@ -101,7 +104,7 @@ class Sandbox:
                     # A process never serves twice: nothing carries over between runs.
                     max_checkouts_per_worker=1,
                     pre_warm=1,
-                    max_processes=3,
+                    max_processes=PROCESSES,
                 )
             )
         except (*_BROKEN, MontyError) as exc:

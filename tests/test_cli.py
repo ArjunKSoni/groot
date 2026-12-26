@@ -1,5 +1,6 @@
 import argparse
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -8,6 +9,7 @@ import pytest
 from groot import client
 from groot.cli import (
     _parser,
+    _worth_logging,
     cmd_ask,
     cmd_client_settings,
     cmd_confirm,
@@ -172,6 +174,29 @@ def test_finished_work_is_asked_for_by_this_device_after_the_last_told(
         f"/finished?device={device}&wait=25",
         f"/finished?device={device}&wait=25&after=f1",
     ]
+
+
+@pytest.mark.parametrize(
+    ("path", "status", "logged"),
+    [
+        ("/finished?device=0f&wait=25", 200, False),
+        ("/finished?device=0f&wait=25", 500, True),
+        ("/events", 200, True),
+    ],
+)
+def test_asking_for_finished_work_is_logged_only_when_it_fails(
+    path: str, status: int, logged: bool
+) -> None:
+    # Arrange: as uvicorn logs a request.
+    args = ("127.0.0.1:50000", "GET", path, "1.1", status)
+    line = '%s - "%s %s HTTP/%s" %d'
+    request = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, line, args, None)
+
+    # Act
+    kept = _worth_logging(request)
+
+    # Assert
+    assert kept is logged
 
 
 def test_a_task_in_the_background_is_stopped(

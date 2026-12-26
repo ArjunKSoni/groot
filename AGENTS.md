@@ -103,6 +103,19 @@ speech, on the user's Mac; the question then travels like a typed one. The
 helper's screen capture and fill only move text: what to say and type is
 decided by the service.
 
+### The User Never Waits For Groot
+
+Anything that can take long goes on in the background, and the user is told once it is
+done. There is one mechanism for it, never one per feature: a run leaves its `Front`
+(`agent/background.py`), and its answer reaches the client through `core/finished.py`.
+It leaves by itself after `background_after_seconds`; code that knows it will be long
+(as `_make_tool` does) calls `front.leave`. A run may leave only when a client is there to
+tell, and never after it has acted on the Mac. In the background it has the same checks
+and fewer powers: `_may_go` refuses the Mac and fills, so never give it another way to
+them. What the user says to it passes on in their own words only. Something new they say
+makes way (`make_way`); only their stop ends it. Nothing in `handle` or in a client may
+hold up the next question, and no scheduled job another.
+
 ### Writes Are Proposals
 
 A tool above `local_control` never runs inside the loop. `private_write` is
@@ -199,6 +212,9 @@ code for one question, and the made tools kept for next time.
   the screen nor anything they said. A run carrying
   it starts tainted; a step taints it. Screenshots
   never show Groot's own windows or an off-limits app, and are never stored.
+- Answers of work in the background wait for their client in memory only, never in a
+  file or a log. `GET /finished` gives them to the device that asked: a random id in the
+  data folder (`client.device_id`), which says nothing about the machine or the user.
 - Mail-derived rows are deleted after `retention_days` (`core/jobs/purge.py`).
 - What a made tool returned on its timer is never kept: a digest tells one result
   from the next. Logs name a made tool by its id only.

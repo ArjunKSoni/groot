@@ -80,8 +80,6 @@ final class PanelModel: ObservableObject {
     @Published var includeWindow = false
     /// The app whose window a typed question can include; nil when there is none.
     @Published var frontApp: String?
-    /// A write is running: its buttons wait.
-    @Published var busy = false
     /// Bumped to put the cursor in the field.
     @Published var focusRequest = 0
     let seedling: SeedlingModel
@@ -171,6 +169,25 @@ final class Panel: NSObject, NSWindowDelegate {
 
     var isVisible: Bool { window.isVisible }
 
+    /// The user is typing in it, or it waits for them: nothing else may take its place.
+    var isInUse: Bool {
+        guard window.isVisible else { return false }
+        switch model.mode {
+        case .thinking, .problem, .result: return window.isKeyWindow
+        case .answer(let answer): return !answer.waiting.isEmpty || window.isKeyWindow
+        default: return true
+        }
+    }
+
+    /// What came while the panel was in use, oldest first.
+    private var later: [() -> Void] = []
+
+    /// Runs `show` now, or once the user is done with what the panel shows. For what
+    /// arrives by itself, such as how work in the background ended.
+    func whenFree(_ show: @escaping () -> Void) {
+        if isInUse { later.append(show) } else { show() }
+    }
+
     /// Shows `mode`, dropping the panel in if it was away. `focus` gives it the
     /// keyboard (still without bringing the helper to the front).
     func show(_ mode: PanelMode, focus: Bool = true) {
@@ -222,8 +239,14 @@ final class Panel: NSObject, NSWindowDelegate {
 
     func hide() {
         shown += 1
-        model.busy = false
         window.orderOut(nil)
+        // After whoever hid it has shown what comes next, if anything.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.window.isVisible, !self.later.isEmpty else { return }
+                self.later.removeFirst()()
+            }
+        }
     }
 
     /// Stays on screen but hands the keyboard back to the app in front, so a

@@ -33,8 +33,9 @@ so a stronger model writes it, and takes its time. Choose it in Settings → **M
 Claude Code and Codex run on this machine with your own sign-in and use that plan's allowance.
 They get no tools, no files, no settings of yours and none of Groot's keys: they only write.
 
-Writing takes 15 to 30 seconds for a small tool, and Groot says so when you are talking to it.
-Your other answers don't get slower. If the script fails its checks or its trial, the writer
+Writing takes 15 to 30 seconds for a small tool, and goes on [in the
+background](control.md#work-in-the-background): Groot says so, you carry on with something else,
+and it tells you when the tool is ready. If the script fails its checks or its trial, the writer
 hears what was wrong and writes it again, up to three times and five minutes in all.
 Say "stop" to give up on it.
 

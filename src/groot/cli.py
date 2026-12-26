@@ -72,12 +72,23 @@ def log_to_stderr() -> None:
     )
 
 
+def _worth_logging(request: logging.LogRecord) -> bool:
+    """Whether to log a request the service answered. A client asks for finished work
+    all day long: only a failure of that is worth a line."""
+    match request.args:
+        case (_, _, str(path), _, 200):
+            return not path.startswith("/finished?")
+        case _:
+            return True
+
+
 def cmd_serve(settings: Settings, _: argparse.Namespace) -> None:
     import uvicorn
 
     from groot.api.app import create_app
 
     log_to_stderr()
+    logging.getLogger("uvicorn.access").addFilter(_worth_logging)
     # No log config of uvicorn's own: its lines go through the format above.
     uvicorn.run(
         create_app(settings),
