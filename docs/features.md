@@ -290,7 +290,7 @@ destination. Groot strips links from every message. `groot notify-test`, or
 | **Read-only by default** | Calendar and Gmail read-only. Calendar write access only when holds or event changes are on; permission to send mail only when sending is on. Never permission to change, draft or delete mail. |
 | **Google's official servers** | Talks to Google's own Calendar and Gmail MCP endpoints, which are entries in the registry (`google_calendar`, `gmail`) behind the rules server: shown in Settings → MCP Servers with their sign-in, never offered to the model. |
 | **Token kept apart** | Only the rules server process holds the Google token. It is refreshed automatically and stored readable only by you. |
-| **Kill switch** | The README lists how to cut Groot off in a minute: remove the share and filters, revoke the app, delete the token. |
+| **Kill switch** | [How to cut Groot off](kill-switch.md): remove the filters and share, revoke the app, delete the token and the model's access. |
 
 ## 13. Measuring and tuning
 
@@ -372,15 +372,15 @@ Local only, and every route except `/health` needs the bearer token from
 | --- | --- |
 | **The helper (recommended on a Mac)** | Starts and keeps the service and OCP running; with Open at Login, everything starts when you log in. |
 | **Ubuntu or a Raspberry Pi** | `deploy/linux/install.sh` installs systemd user services for Groot and voice, as a host or as a voice client of another host ([docs/linux.md](linux.md)). |
-| **launchd** | `deploy/launchd/io.groot.agent.plist` runs the service as a user service without the helper. |
+| **launchd** | `deploy/launchd/io.groot.agent.plist` runs the service as a user service without the helper ([setup](setup.md#launchd)). |
 | **Always-on box** | `deploy/docker/` runs Groot in Docker on a home server, with the scheduler on ([docs/always-on.md](always-on.md)). |
 | **From your phone** | Through Tailscale (`tailscale serve`, never `funnel`) and iPhone Shortcuts: ask, and review what is waiting for your OK ([docs/always-on.md](always-on.md#5-point-your-clients-at-the-box)). |
 | **Everything in the repo** | OCP, its token and data live in `.ocp/`; the virtualenv in `.venv/`; the helper build in `clients/macos/build/`. Nothing is installed globally. |
 
 ## 17. Your data
 
-In `GROOT_DATA_DIR` (`~/.groot` by default; this repo uses `.groot/`),
-readable only by you.
+In `GROOT_DATA_DIR` (`~/.groot` by default), readable only by you. To keep it in
+the repo, set it to the full path of `.groot/` here, which git ignores.
 
 | File | What's in it |
 | --- | --- |
