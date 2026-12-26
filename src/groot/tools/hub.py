@@ -25,13 +25,15 @@ from groot.tools.connect import ClientTarget, client_target, open_client
 from groot.tools.registry import ServerSpec
 
 # Tool names the model APIs accept.
-TOOL_NAME = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+TOOL_NAME = re.compile(r"[a-zA-Z0-9_-]{1,64}")
 SEPARATOR = "__"
 # A server you added: seconds it may take to answer, and how much of its tool
 # descriptions and results reach the model.
 ADDED_TIMEOUT = 30.0
 ADDED_DESCRIPTION_LIMIT = 1000
 ADDED_RESULT_LIMIT = 20_000
+# The most a tool may return to code that sorts through it outside the model.
+WHOLE_RESULT_LIMIT = 2_000_000
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,8 @@ class RegisteredTool:
     # What the server claims (readOnlyHint): shown to you when you choose a
     # level, never used as one.
     says_read_only: bool = False
+    # What it says it returns, if it does: for code that calls it (agent/code.py).
+    output_schema: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -124,7 +128,7 @@ class ToolHub:
             page = await client.list_tools(cursor=cursor)
             for tool in page.tools:
                 qualified = f"{spec.name}{SEPARATOR}{tool.name}"
-                if not TOOL_NAME.match(qualified):
+                if not TOOL_NAME.fullmatch(qualified):
                     if spec.added:
                         self.problems[qualified] = "name not accepted by model APIs"
                         continue
@@ -145,6 +149,7 @@ class ToolHub:
                     permission=permission,
                     internal=tool.name in spec.internal_tools,
                     says_read_only=bool(tool.annotations and tool.annotations.read_only_hint),
+                    output_schema=tool.output_schema,
                 )
             cursor = page.next_cursor
             if cursor is None:
@@ -219,7 +224,11 @@ class ToolHub:
             raise ToolError(f"{qualified_name} did not return JSON") from exc
         return data
 
-    async def call(self, tool: RegisteredTool, arguments: dict[str, object]) -> CallResult:
+    async def call(
+        self, tool: RegisteredTool, arguments: dict[str, object], *, whole: bool = False
+    ) -> CallResult:
+        """`whole` is for a result the model won't read itself: as JSON when the
+        server gives it so, and never cut short, which would only mislead code."""
         client = self._clients[tool.server.name]
         try:
             result = await client.call_tool(tool.tool_name, arguments)
@@ -237,7 +246,12 @@ class ToolHub:
             else:
                 parts.append(f"[{block.type} content omitted]")
         content = "\n".join(parts)
-        if tool.server.added and len(content) > ADDED_RESULT_LIMIT:
+        if whole:
+            if result.structured_content is not None and not result.is_error:
+                content = json.dumps(result.structured_content, ensure_ascii=False)
+            if len(content) > WHOLE_RESULT_LIMIT:
+                raise ToolError(f"{tool.spec.name} returned too much: ask for less at a time")
+        elif tool.server.added and len(content) > ADDED_RESULT_LIMIT:
             content = content[:ADDED_RESULT_LIMIT] + "\n[result cut short]"
         structured = None if tool.server.added else result.structured_content
         return CallResult(

@@ -11,6 +11,7 @@ from datetime import datetime
 from enum import StrEnum
 
 from groot.agent.asked import asked_for
+from groot.agent.code import RUN_CODE, CodeMode
 from groot.agent.instant import Instant, is_browser
 from groot.agent.prompt import (
     NOT_FOR_ME,
@@ -20,6 +21,7 @@ from groot.agent.prompt import (
     build_system_prompt,
     build_user_turn,
 )
+from groot.agent.signatures import required
 from groot.agent.speech import QUIET, Say, SpokenReply
 from groot.agent.steering import Steering
 from groot.config import Effort
@@ -127,6 +129,11 @@ _NOT_RUN = {
         "have changed: look again before acting."
     ),
 }
+# How many changes one run of the model's code may put before the user.
+CODE_PROPOSALS = 10
+_TOO_MANY = (
+    f"Not proposed: at most {CODE_PROPOSALS} changes at once. Ask the user before proposing more."
+)
 _LEARNED_LATER = "It will be saved shortly, from the user's own words. Just say “Noted.”"
 RELEASE_ALL = "release_all"
 # Internal: ends whatever step the helper is doing for a run the user stopped.
@@ -134,6 +141,8 @@ INTERRUPT = "interrupt"
 
 # The computer server's step result names the app in front (`as_content`).
 _FRONT_APP = re.compile(r"Front app: (.+)\.$")
+# What the trace is handed of a result, which it redacts and cuts further.
+TRACED_CHARS = 20_000
 COMPUTER = "computer"
 REMEMBER = "memory__remember"
 
@@ -155,10 +164,12 @@ class AgentLoop:
         control_rounds: int | None = None,
         trace: Trace = NO_TRACE,
         learns: bool = False,
+        code: CodeMode | None = None,
     ) -> None:
         """`control_rounds` is the budget once a run starts a task on the Mac,
         one round per step; without it a task gets `max_rounds` like a question.
-        `learns` says lasting facts are saved from the user's words afterwards."""
+        `learns` says lasting facts are saved from the user's words afterwards.
+        `code`, when given, has the tools the model calls from code it writes."""
         self._provider = provider
         self._hub = hub
         self._actions = actions
@@ -167,6 +178,7 @@ class AgentLoop:
         self._control_rounds = max(max_rounds, control_rounds or max_rounds)
         self._trace = trace
         self._learns = learns
+        self._code = code
 
     @property
     def provider(self) -> BaseLLMProvider:
@@ -176,8 +188,10 @@ class AgentLoop:
         """Open a new conversation. The system prompt and tool list stay fixed for its
         life; `effort`, when given, replaces the setting for it."""
         session = self._provider.open_session(
-            system=build_system_prompt(profile, learns=self._learns),
-            tools=self._hub.specs(),
+            system=build_system_prompt(
+                profile, learns=self._learns, code_tools=self._code.index if self._code else ""
+            ),
+            tools=self._code.specs if self._code else self._hub.specs(),
             effort=effort,
         )
         return Conversation(session, RunState(profile=profile))
@@ -368,6 +382,10 @@ class AgentLoop:
         looked at before each one."""
 
         def execute(call: ToolCall) -> asyncio.Future[ToolOutcome]:
+            if self._code is not None and call.name == RUN_CODE:
+                return asyncio.ensure_future(
+                    self._run_code(self._code, call, state, run, steer, now, request_id)
+                )
             return asyncio.ensure_future(
                 self._execute(
                     call,
@@ -411,6 +429,59 @@ class AgentLoop:
         if skipped is not None and run.controlled:
             await self._release(run, state, now, request_id)
         return outcomes
+
+    async def _run_code(
+        self,
+        code: CodeMode,
+        call: ToolCall,
+        state: RunState,
+        run: AgentRun,
+        steer: Steering,
+        now: datetime,
+        request_id: str,
+    ) -> ToolOutcome:
+        """The model's own code. Each tool call in it is one of the run's, through
+        every check in `_execute`: here it only gets there another way."""
+        started = time.monotonic()
+        elsewhere, proposed = run.timings.total_ms(), len(run.proposals)
+        run.tools_called.append(call.name)
+        run.finished, run.replied = None, ""
+
+        async def execute(tool: RegisteredTool, arguments: dict[str, object]) -> ToolOutcome:
+            inner = ToolCall(f"{call.id}-{len(run.tools_called)}", tool.spec.name, arguments)
+            if steer.stopped or steer.corrected:
+                why = "stopped" if steer.stopped else "corrected"
+                return ToolOutcome(inner.id, _NOT_RUN[why], is_error=True)
+            if (
+                tool.permission is not PermissionLevel.READ
+                and len(run.proposals) - proposed >= CODE_PROPOSALS
+            ):
+                return ToolOutcome(inner.id, _TOO_MANY, is_error=True)
+            return await self._execute(
+                inner,
+                state,
+                run,
+                can_fill=False,
+                can_control=False,
+                now=now,
+                request_id=request_id,
+                whole=True,
+            )
+
+        outcome = await code.run(call.id, str(call.arguments.get("code", "")), execute)
+        elapsed = (time.monotonic() - started) * 1000
+        # The tools it called have stages of their own.
+        inside = run.timings.total_ms() - elsewhere
+        run.timings.add(TOOL + call.name, max(0.0, elapsed - inside))
+        self._trace.step(
+            request_id,
+            "tool",
+            call.name,
+            status="error" if outcome.is_error else "ok",
+            duration_ms=elapsed,
+            detail={"level": "code", "arguments": call.arguments, "result": outcome.content},
+        )
+        return outcome
 
     def _is_plain_read(self, call: ToolCall) -> bool:
         tool = self._hub.get(call.name)
@@ -495,8 +566,10 @@ class AgentLoop:
         can_control: bool,
         now: datetime,
         request_id: str,
+        whole: bool = False,
     ) -> ToolOutcome:
-        """One tool call, through every check, and its step on the trace."""
+        """One tool call, through every check, and its step on the trace. `whole`
+        is for a call from code: a long result isn't cut short (`ToolHub.call`)."""
         started = time.monotonic()
         proposed = len(run.proposals)
         outcome = await self._run_tool(
@@ -507,6 +580,7 @@ class AgentLoop:
             can_control=can_control,
             now=now,
             request_id=request_id,
+            whole=whole,
         )
         tool = self._hub.get(call.name)
         detail: dict[str, object] = {
@@ -515,7 +589,7 @@ class AgentLoop:
             "arguments": {"characters": len(str(call.arguments.get("text", "")))}
             if tool is not None and tool.permission is PermissionLevel.LOCAL_INPUT
             else call.arguments,
-            "result": outcome.content,
+            "result": outcome.content[:TRACED_CHARS],
         }
         if outcome.image is not None:
             detail["picture"] = "a screenshot (never kept)"
@@ -543,6 +617,7 @@ class AgentLoop:
         can_control: bool,
         now: datetime,
         request_id: str,
+        whole: bool,
     ) -> ToolOutcome:
         run.tools_called.append(call.name)
         run.finished, run.replied = None, ""
@@ -581,7 +656,7 @@ class AgentLoop:
                 asked = False
             decision = Decision.ALLOW if asked else Decision.CONFIRM
         if decision is Decision.CONFIRM:
-            missing = sorted(set(tool.spec.input_schema.get("required", [])) - set(call.arguments))
+            missing = sorted(required(tool.spec.input_schema) - set(call.arguments))
             if missing:
                 # It could not run, or would not say in full what it changes.
                 return ToolOutcome(
@@ -606,11 +681,14 @@ class AgentLoop:
 
         started = time.monotonic()
         try:
-            result = await self._hub.call(tool, call.arguments)
+            result = await self._hub.call(tool, call.arguments, whole=whole)
         except ToolError as exc:
             elapsed = (time.monotonic() - started) * 1000
             run.timings.add(TOOL + call.name, elapsed)
             log.warning("tool %s (%s) failed in %d ms", call.name, tool.permission, elapsed)
+            if tool.server.untrusted_content:
+                # Why it failed is in the server's own words too.
+                state.read_untrusted = True
             return ToolOutcome(call.id, str(exc), is_error=True)
         # The tool's name and level only: its arguments and result never reach the log.
         log.info(

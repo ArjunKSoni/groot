@@ -2,10 +2,11 @@
 
 import logging
 from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 
+from groot.agent.code import CodeMode, kept_for_code
 from groot.agent.loop import AgentLoop
 from groot.config import Settings
 from groot.core.actions import ActionExecutor
@@ -22,6 +23,7 @@ from groot.core.jobs.reminders import ReminderJob
 from groot.core.memories import Memories
 from groot.core.tasks import TaskBoard
 from groot.core.todos import TodoList
+from groot.errors import ConfigError
 from groot.llm.registry import build_provider
 from groot.notify.registry import build_notifier
 from groot.storage.actions import ActionStore
@@ -33,6 +35,7 @@ from groot.storage.trace import NO_TRACE, Trace, TraceLog, TraceLogHandler
 from groot.storage.writes import WriteLog
 from groot.tools.hub import ToolHub
 from groot.tools.registry import load_registry
+from groot.tools.sandbox import Sandbox
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +61,25 @@ async def open_hub(settings: Settings) -> AsyncIterator[ToolHub]:
         servers = sorted({tool.server.name for tool in hub.registered()})
         log.info("connected %d tools from %s", len(hub.registered()), ", ".join(servers) or "none")
         yield hub
+
+
+@asynccontextmanager
+async def open_code_mode(settings: Settings, hub: ToolHub) -> AsyncIterator[CodeMode | None]:
+    """Code mode, when it is on and there are tools it is worth having for."""
+    kept = kept_for_code(hub) if settings.code_mode else {}
+    if not kept:
+        yield None
+        return
+    async with AsyncExitStack() as stack:
+        try:
+            sandbox = await stack.enter_async_context(Sandbox(settings.sandbox_path))
+        except ConfigError as exc:
+            # Groot works without it, only slower: the tools are listed instead.
+            log.warning("code mode is off: %s", exc)
+            yield None
+            return
+        log.info("code mode: %d tools are called from code", len(kept))
+        yield CodeMode(hub, sandbox)
 
 
 @contextmanager
@@ -97,7 +119,7 @@ def open_journal(settings: Settings) -> Iterator[Journal | None]:
 async def open_services(settings: Settings) -> AsyncIterator[Services]:
     conn = connect(settings.db_path)
     try:
-        async with open_hub(settings) as hub:
+        async with open_hub(settings) as hub, open_code_mode(settings, hub) as code:
             with open_trace(settings) as trace, open_journal(settings) as journal:
                 provider = build_provider(settings)
                 log.info("model: %s %s", provider.name, provider.model)
@@ -155,6 +177,7 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                     control_rounds=settings.control_max_steps,
                     trace=trace,
                     learns=settings.learns and settings.scheduler_enabled,
+                    code=code,
                 )
                 board = TaskBoard(hub)
                 yield Services(
