@@ -26,6 +26,7 @@ from groot.llm.base import (
     LLMSession,
     ToolOutcome,
     ToolSpec,
+    Usage,
 )
 from groot.llm.chatgpt import ChatGPTProvider
 from groot.llm.chatgpt_auth import ChatGPTTokens
@@ -297,6 +298,8 @@ async def test_getting_ready_sends_the_instructions_before_the_question(tmp_path
     plan = Plan([openai_message("Clicked.")])
 
     async with signed_in(plan, tmp_path) as provider:
+        reports: list[Usage | None] = []
+        provider.on_prepared = reports.append
         session = provider.open_session(system="be brief", tools=TOOLS)
 
         # Act
@@ -307,6 +310,7 @@ async def test_getting_ready_sends_the_instructions_before_the_question(tmp_path
 
     # Assert
     assert turn.text == "Clicked."
+    assert reports == [Usage(input_tokens=40, cache_read_tokens=60, output_tokens=20)]
     ready, asked = plan.events
     assert (ready["generate"], ready["input"], ready["instructions"]) == (False, [], "be brief")
     assert asked["previous_response_id"] == "r1"

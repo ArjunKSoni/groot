@@ -141,10 +141,10 @@ few times as it can:
   ends there with that line. If it failed, nothing changed on screen, the
   field doesn't show the typed text, you said something meanwhile or you asked
   to be told something, the model gets the screen back and carries on.
-- **Ready before you finish speaking.** When you start speaking, the ChatGPT
-  plan's model is sent its instructions, its tools and the conversation so
-  far, so only your question is left to send. Never what you are saying, and
-  never your screen: those wait until you have asked.
+- **Ready for follow-ups.** On a ChatGPT plan the model can prepare an
+  existing conversation while you speak. With Smart context on, Groot waits
+  for the first question before choosing tools. Preparation sends neither
+  the new words nor a new screenshot.
 - **One connection for a conversation.** On a ChatGPT plan each round sends
   only what is new over a connection that stays open
   ([performance.md](performance.md#the-chatgpt-connection)).
@@ -309,6 +309,9 @@ one of these phrases and nothing more:
 
 | Say | Does |
 | --- | --- |
+| "Open Chrome", "open YouTube", "search YouTube for lo-fi" | Opens the installed app or search page for a direct request |
+| "Open Google and search for redwoods" | Opens the results in one step |
+| "What time is it?", "What's today's date?" | Answers from the service clock in your time zone |
 | "scroll down" / "scroll up" (add "a little", "a lot" or "3 times") | Scrolls the middle of the app's front window |
 | "page down" / "page up" | Presses Page Down or Page Up |
 | "scroll to the top" / "scroll to the bottom" | Presses ⌘↑ or ⌘↓ |
@@ -379,8 +382,16 @@ Esc halfway through, Groot releases the button where it stopped.
 
 ## What the model sees
 
-Each step sends the model a screenshot of the display Groot's app is on, with
-both pointers hidden, scaled to at most 1568 pixels across (about 2,000 tokens). Groot never
+For simple requests about controls, Groot can start with up to 16 visible
+button, link or tab labels from Accessibility. Field values are excluded.
+The helper checks a named control again before clicking. When it needs more
+detail Groot can ask for the full screenshot or zoom in.
+
+The helper hides both pointers. It limits the longest screenshot edge to 768
+pixels after opening an app, 1024 after navigation, typing, scrolling or
+clicking, and 1568 for a full screenshot. A successful closing step omits its
+last image from the transcript. A step reporting no change can reuse an
+identical image. Groot never
 saves these screenshots. The model sees every screenshot of a task until
 there are twelve, then only the latest three, and so on in batches. Dropping
 them in batches helps keep the conversation in the prompt cache.

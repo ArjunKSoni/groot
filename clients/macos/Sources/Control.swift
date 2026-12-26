@@ -233,7 +233,27 @@ final class Controller {
             targetApp = front
         }
         try? await bringForward()
-        return ["ok": true, "note": note, "screen": try await screenshot()]
+        if action == "screenshot", command["controls"] as? Bool == true,
+            Permissions.screenRecording, Permissions.accessibility,
+            let front = Self.controllable(NSWorkspace.shared.frontmostApplication),
+            front.processIdentifier == targetApp?.processIdentifier,
+            let window = ControlWindow.visible().first(where: { $0.pid == front.processIdentifier && $0.layer == 0 }) {
+            let labels = Elements.labels(in: window)
+            try checkActive()
+            if !labels.isEmpty, Self.inFront(front) {
+                geometry = nil
+                return ["ok": true, "note": "Visible controls: " + labels.joined(separator: " | ")]
+            }
+        }
+        return ["ok": true, "note": note, "screen": try await screenshot(edge: Self.edge(after: action))]
+    }
+
+    fileprivate static func edge(after action: String) -> Double {
+        switch action {
+        case "open_app": 768
+        case "open_url", "key", "click", "scroll", "type": 1024
+        default: ScreenGrab.longestEdge
+        }
     }
 
     private static func ms(_ duration: Duration) -> Int {
@@ -1154,7 +1174,7 @@ final class Controller {
     /// The display the task's app is on (else the one with the user's pointer)
     /// as a JPEG no larger than the screen captures Groot sends, without
     /// Groot's own windows or any off-limits app.
-    private func screenshot() async throws -> JSON {
+    private func screenshot(edge: Double) async throws -> JSON {
         guard Permissions.screenRecording else {
             throw HelperError("Groot needs Screen Recording to see the screen: grant it from Groot's menu.")
         }
@@ -1171,7 +1191,7 @@ final class Controller {
         let filter = SCContentFilter(display: display, excludingApplications: hidden, exceptingWindows: [])
         let scale = Double(filter.pointPixelScale)
         let pixels = (width: Double(display.width) * scale, height: Double(display.height) * scale)
-        let shrink = min(1, ScreenGrab.longestEdge / max(pixels.width, pixels.height, 1))
+        let shrink = min(1, edge / max(pixels.width, pixels.height, 1))
         let config = SCStreamConfiguration()
         config.width = Int(pixels.width * shrink)
         config.height = Int(pixels.height * shrink)
@@ -1607,6 +1627,7 @@ enum GeometryTests {
             origin: CGPoint(x: bounds.minX + 200, y: bounds.minY + 100))
 
         // Act
+        let edges = ["open_app", "open_url", "screenshot"].map { Controller.edge(after: $0) }
         let corner = try? full.point(x: 100, y: 50)
         let inZoom = try? zoomed.point(x: 40, y: 20)
         let outside = (try? zoomed.point(x: 400, y: 0)) == nil
@@ -1614,6 +1635,7 @@ enum GeometryTests {
 
         // Assert
         let checks = [
+            ("adaptive resolution and full view", edges == [768, 1024, ScreenGrab.longestEdge]),
             ("screenshot pixel to point", corner == CGPoint(x: bounds.minX + 200, y: bounds.minY + 100)),
             ("zoom pixel to point", inZoom == CGPoint(x: bounds.minX + 220, y: bounds.minY + 110)),
             ("zoom refuses pixels past its edge", outside),

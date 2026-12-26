@@ -345,7 +345,9 @@ class ChatGPTSession(LLMSession):
         self, connection: KeptConnection, transcript: Sequence[ResponseInputItemParam]
     ) -> None:
         try:
-            await connection.respond(self._request, transcript, generate=False)
+            response = await connection.respond(self._request, transcript, generate=False)
+            if report := self._provider.on_prepared:
+                report(response_usage(response) if response.usage else None)
         except ConnectionLost as exc:
             _log_lost("could not get ready over a connection", exc)
 

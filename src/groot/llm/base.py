@@ -150,6 +150,7 @@ class BaseLLMProvider(ABC):
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self.on_prepared: Callable[[Usage | None], None] | None = None
 
     @property
     @abstractmethod

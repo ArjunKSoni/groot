@@ -105,6 +105,17 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX told_told_at ON told (told_at);
     """,
+    # 10: NULL marks questions before image and cold-start measurement.
+    """
+    ALTER TABLE request_log ADD COLUMN images INTEGER;
+    ALTER TABLE request_log ADD COLUMN cold_input INTEGER;
+    CREATE TABLE preparation (
+        created_at TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
+        input_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER,
+        output_tokens INTEGER
+    );
+    CREATE INDEX preparation_time ON preparation(created_at);
+    """,
 )
 
 
@@ -122,6 +133,9 @@ def connect(path: Path | None) -> sqlite3.Connection:
 def migrate(conn: sqlite3.Connection) -> None:
     (version,) = conn.execute("PRAGMA user_version").fetchone()
     for number, script in enumerate(MIGRATIONS[version:], start=version + 1):
+        # Early dashboard installations used version 9 for token counters.
+        # They need the heads-up table instead of a second copy of the counters.
+        if number == 10 and conn.execute("PRAGMA table_info(preparation)").fetchone():
+            script = MIGRATIONS[8]
         with conn:
-            conn.executescript(script)
-            conn.execute(f"PRAGMA user_version = {number}")
+            conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {number};\nCOMMIT;")

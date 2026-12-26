@@ -22,7 +22,7 @@ enum Elements {
     /// Places to type into.
     nonisolated static let fields: Set<String> = ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"]
     /// Never read further into a window than this many elements.
-    private static let searchLimit = 4000
+    nonisolated private static let searchLimit = 4000
     /// Apps already asked to expose their web content (Chrome, Electron apps),
     /// and until when its tree may still be on its way.
     private static var opened: [pid_t: ContinuousClock.Instant] = [:]
@@ -169,6 +169,7 @@ enum Elements {
         let frame: CGRect
         /// Lower is better.
         let score: Int
+        var label: String?
 
         /// The control's middle, in screen points.
         var center: CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
@@ -182,13 +183,14 @@ enum Elements {
     /// Every control in the window that `rank` gives a score, breadth first.
     private static func search(
         _ app: AXUIElement, roles: Set<String>, in window: ControlWindow,
+        limit: Int = searchLimit, labelsOnly: Bool = false,
         rank: (_ label: String, _ isText: Bool) -> Int?
     ) -> [Candidate] {
         let windows = AX.value(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
         var queue = [windows.first(where: { AX.frame($0) == window.frame }) ?? app]
         var found: [Candidate] = []
         var seen = 0
-        while seen < queue.count, seen < searchLimit {
+        while seen < queue.count, seen < limit {
             let element = queue[seen]
             seen += 1
             let about = AX.values(element, shape)
@@ -196,15 +198,41 @@ enum Elements {
             // Never a password field, nor anything inside one.
             if role == "AXSecureTextField" || about[1] as? String == kAXSecureTextFieldSubrole { continue }
             if roles.contains(role), let frame = AX.rect(about[2], about[3]), frame.width > 0, frame.height > 0,
-                window.frame.contains(CGPoint(x: frame.midX, y: frame.midY)),
-                let score = names(of: element, role: role)
-                    .compactMap({ rank(normal($0), texts.contains(role)) }).min()
+                window.frame.contains(CGPoint(x: frame.midX, y: frame.midY))
             {
-                found.append(Candidate(element: element, frame: frame, score: score))
+                if labelsOnly {
+                    let attributes = AX.values(element, [kAXTitleAttribute, kAXDescriptionAttribute])
+                    if let text = attributes.compactMap({ $0 as? String }).first(where: {
+                        !$0.isEmpty && $0.utf8.count <= 96 && !$0.contains(where: { $0.isNewline })
+                    }) {
+                        found.append(Candidate(element: element, frame: frame, score: 0, label: text))
+                    }
+                } else if let score = names(of: element, role: role)
+                    .compactMap({ rank(normal($0), texts.contains(role)) }).min() {
+                    found.append(Candidate(element: element, frame: frame, score: score))
+                }
             }
-            queue += about[4] as? [AXUIElement] ?? []
+            if queue.count < limit, let children = about[4] as? [AXUIElement] {
+                queue += children.prefix(limit - queue.count)
+            }
         }
         return found
+    }
+
+    /// Only short labels of reachable controls in the task window. No fields,
+    /// values, static text or descendants of password controls.
+    static func labels(in window: ControlWindow) -> [String] {
+        let app = AXUIElementCreateApplication(window.pid)
+        let roles: Set<String> = ["AXButton", "AXMenuButton", "AXLink", "AXTab", "AXCheckBox", "AXRadioButton"]
+        let visible = ControlWindow.visible()
+        var labels: [String] = []
+        let candidates = search(app, roles: roles, in: window, limit: 240, labelsOnly: true) { _, _ in 0 }
+        for candidate in candidates.prefix(40) where reachable(candidate, in: window, visible: visible, app: app) {
+            guard let label = candidate.label, !labels.contains(label) else { continue }
+            labels.append(label)
+            if labels.count == 16 { break }
+        }
+        return labels
     }
 
     /// What people call a control: its title, description, placeholder or the

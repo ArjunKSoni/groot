@@ -13,7 +13,7 @@ again from the start by the adapter: what was said of it is not said twice.
 import re
 from collections.abc import Callable
 
-from groot.agent.prompt import NOT_FOR_ME, QUIET_MARK
+from groot.agent.prompt import EXPAND, NOT_FOR_ME, QUIET_MARK
 
 # Receives one sentence (or line) of the reply, in order.
 Say = Callable[[str], None]
@@ -105,7 +105,7 @@ class SpokenReply:
         if not self._said:
             text = text.lstrip()
             mark = QUIET.match(text)
-            if self._held() or (mark and self._may_stay_quiet):
+            if text.strip() == EXPAND or self._held() or (mark and self._may_stay_quiet):
                 self._quiet = True
                 return
             if mark:

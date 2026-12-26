@@ -78,6 +78,7 @@ private struct Section: Identifiable {
     static let known = [
         Section(title: "General", symbol: "gearshape", about: "How Groot looks, your time zone, and what it remembers of your talks."),
         Section(title: "Model", symbol: "sparkles", about: "Which model answers, and how hard it works."),
+        Section(title: TokensPane.title, symbol: "chart.bar.xaxis", about: "Model usage recorded by the local Groot service."),
         Section(title: MemoryPane.title, symbol: "brain", about: MemoryPane.about),
         Section(title: "Google", symbol: "calendar", about: "The assistant's Google account: calendars and mail."),
         Section(title: "Holds", symbol: "calendar.badge.clock", about: "Time Groot proposes to keep free on your calendar."),
@@ -90,7 +91,7 @@ private struct Section: Identifiable {
     ]
 
     static func all(in catalog: Catalog) -> [Section] {
-        let groups = catalog.settings.map(\.group).reduce(into: [MCPPane.title, MemoryPane.title]) { seen, group in
+        let groups = catalog.settings.map(\.group).reduce(into: [MCPPane.title, MemoryPane.title, TokensPane.title]) { seen, group in
             if !seen.contains(group) { seen.append(group) }
         }
         let titles = known.map(\.title)
@@ -587,6 +588,8 @@ private struct SettingsView: View {
                 }
                 if group == MCPPane.title {
                     MCPPane(model: servers).disabled(!catalog.service_here)
+                } else if group == TokensPane.title {
+                    if catalog.service_here { TokensPane() }
                 } else if group == MemoryPane.title {
                     MemoryPane(model: memory)
                 } else {
@@ -656,6 +659,8 @@ private struct SettingsView: View {
     private var status: some View {
         if group == MCPPane.title {
             StatusBar(busy: servers.busy || servers.testing != nil, failed: servers.failed, message: servers.message)
+        } else if group == TokensPane.title {
+            StatusBar(busy: false, failed: false, message: "", idle: "Local counts only. Provider billing and limits may differ.")
         } else if group == MemoryPane.title {
             StatusBar(
                 busy: memory.busy, failed: memory.failed, message: memory.message,

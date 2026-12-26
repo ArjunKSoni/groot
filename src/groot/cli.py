@@ -702,6 +702,22 @@ def cmd_backlog(settings: Settings, args: argparse.Namespace) -> None:
             return
 
 
+def cmd_tokens(settings: Settings, args: argparse.Namespace) -> None:
+    from dataclasses import asdict
+
+    from groot.storage.database import connect
+    from groot.storage.tokens import token_report
+
+    if not 1 <= args.days <= 365:
+        raise ConfigError("Choose between 1 and 365 days.")
+    conn = connect(settings.db_path)
+    try:
+        report = token_report(conn, datetime.now(settings.tz), args.days)
+    finally:
+        conn.close()
+    print(json.dumps(asdict(report)) if args.json else "\n".join(report.lines()))
+
+
 def cmd_perf(settings: Settings, args: argparse.Namespace) -> None:
     from groot.core.performance import report
     from groot.storage.database import connect
@@ -960,6 +976,9 @@ def _parser() -> argparse.ArgumentParser:
     stats.add_argument("--weeks", type=int, default=4, help="how many weeks to show")
     backlog = sub.add_parser("backlog", help="refresh the external performance backlog")
     backlog.add_argument("--watch", action="store_true", help="refresh every 15 minutes")
+    tokens = sub.add_parser("tokens", help="token usage by day, activity and model")
+    tokens.add_argument("--days", type=int, default=7, help="calendar days including today")
+    tokens.add_argument("--json", action="store_true")
     perf = sub.add_parser("perf", help="where Groot's time goes, stage by stage, and what helps")
     perf.add_argument("--days", type=int, default=7, help="how far back")
     perf.add_argument("--slowest", type=int, default=5, help="how many slow questions to list")
@@ -1000,6 +1019,7 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "settings": cmd_settings,
     "mcp": cmd_mcp,
     "stats": cmd_stats,
+    "tokens": cmd_tokens,
     "perf": cmd_perf,
     "backlog": cmd_backlog,
     "label-mail": cmd_label_mail,

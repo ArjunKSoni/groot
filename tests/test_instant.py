@@ -342,13 +342,15 @@ async def test_an_unknown_app_falls_back_to_the_model(settings: Settings) -> Non
 
 
 @pytest.mark.anyio
-async def test_a_held_question_does_not_open_apps_by_itself(settings: Settings) -> None:
+@pytest.mark.usefixtures("apps")
+async def test_a_held_question_opens_an_installed_app_without_the_model(settings: Settings) -> None:
     async with groot(settings) as g:
         # Act
         result = await g.ask("open chrome")
 
     # Assert
-    assert result.answer == "From the model."
+    assert result.answer == "Opened Google Chrome."
+    assert not g.provider.systems
 
 
 @pytest.mark.anyio

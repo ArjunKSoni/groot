@@ -186,8 +186,29 @@ class Settings(BaseSettings):
         group="General",
         help="Scroll, switch tabs, go back and move a window at once, without the model.",
     )
-    # A question within this many minutes of the last answer follows up on it.
-    # 0 makes every question start fresh.
+    smart_context: bool = setting(
+        True,
+        group="Model",
+        help="Choose tools and learned facts once the question is known.",
+    )
+    context_token_budget: int = setting(
+        32000,
+        group="Model",
+        ge=0,
+        help="Compact context between questions above this token count. Zero turns it off.",
+    )
+    local_text_model: str = setting(
+        "",
+        group="Model",
+        help="Local model for short text edits. Leave blank to use the main model.",
+    )
+    local_text_port: int = setting(
+        11434,
+        ge=1,
+        le=65535,
+        group="Model",
+        help="Local Chat Completions port on 127.0.0.1 for text edits.",
+    )
     conversation_minutes: int = setting(
         5,
         group="General",
