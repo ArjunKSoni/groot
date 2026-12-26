@@ -303,7 +303,9 @@ add it to the `Event` union, and add a branch in `EventHandler.handle`.
 to one fixed recipient.
 
 **A new chat app**: an adapter in `integrations/<app>/` with `core/chat.py`'s `Room` (say,
-offer) that passes on what one person writes and presses, started in `bootstrap.py`.
+offer) that passes on what one person writes and presses, started in `bootstrap.py`. Its
+settings go in the `Chat Apps` group, beside Discord's, and its test in `ChatApp.all`
+(`clients/macos/Sources/Settings.swift`).
 
 **A new rule**: mail rules are data in `~/.groot/rulebook.toml` (check with
 `groot rules-check`). Calendar rules are code in

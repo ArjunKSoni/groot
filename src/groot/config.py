@@ -561,7 +561,7 @@ class Settings(BaseSettings):
     )
     discord_bot_token: SecretStr = setting(
         SecretStr(""),
-        group="Discord",
+        group="Chat Apps",
         help="The token of a bot you make at discord.com/developers (docs/discord.md). Groot "
         "answers only whoever made it, in direct messages, and sends them every notification.",
     )

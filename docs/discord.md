@@ -27,7 +27,7 @@ You make a bot of your own. It answers only you: whoever made the bot.
 3. Under **Bot**, choose **Reset Token** and copy the token. Turn off **Public Bot**
    there (Discord may ask you to set **Installation → Install Link** to **None** first).
    None of the privileged intents are needed.
-4. Give Groot the token: **Settings → Discord** on the Mac, or
+4. Give Groot the token: **Settings → Chat Apps** on the Mac, or
 
    ```sh
    uv run groot settings set discord_bot_token

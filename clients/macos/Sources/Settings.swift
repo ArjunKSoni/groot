@@ -141,7 +141,7 @@ private struct Section: Identifiable {
         Section(title: "Holds", symbol: "calendar.badge.clock", about: "Time Groot proposes to keep free on your calendar."),
         Section(title: "Schedule", symbol: "clock", about: "When briefings and mail alerts happen."),
         Section(title: "Notifications", symbol: "bell", about: "Where briefings, alerts and reminders reach you."),
-        Section(title: "Discord", symbol: "bubble.left.and.bubble.right", about: "Talk to Groot in Discord, and get every notification there."),
+        Section(title: ChatApp.page, symbol: "bubble.left.and.bubble.right", about: "Talk to Groot from an app on your phone, and get every notification there."),
         Section(title: "Voice", symbol: "waveform", about: "How Groot listens and speaks."),
         Section(title: MCPPane.title, symbol: "puzzlepiece.extension", about: MCPPane.about),
         Section(title: PrivacyPane.title, symbol: "hand.raised", about: PrivacyPane.about),
@@ -310,7 +310,7 @@ private final class Preferences: ObservableObject {
         }
         message = "\(entry.title) saved."
         // An earlier result says nothing about the new destination.
-        if ["Notifications", "Discord"].contains(entry.group) { channelTests = [:] }
+        if ["Notifications", ChatApp.page].contains(entry.group) { channelTests = [:] }
         await apply(entry.scope, entry.name)
         await reload()
         if entry.name == "voice_tts" {
@@ -731,40 +731,51 @@ private struct PaneHeader<Trailing: View>: View {
     }
 }
 
+/// A chat app Groot can be talked to in. All of them are set up on one page.
+private struct ChatApp {
+    /// Its name for `groot notify-test`, and the setting that connects it.
+    let channel, title, setting: String
+
+    static let page = "Chat Apps"
+    static let all = [ChatApp(channel: "discord", title: "Discord", setting: "discord_bot_token")]
+
+    func isConnected(in catalog: Catalog) -> Bool {
+        catalog.settings.first { $0.name == setting }?.value.text == "true"
+    }
+}
+
 /// A test for each place notifications go to, with how its last one went.
 private struct ChannelTests: View {
     let catalog: Catalog
-    /// Only this one; nil for every one in use.
-    var only: String?
+    /// Leaves out the banners.
+    var chatAppsOnly = false
     @ObservedObject var preferences: Preferences
-
-    private static let discord = "discord"
 
     private var banners: Setting? { catalog.settings.first { $0.name == "notify_channel" } }
 
-    /// The banners that are ticked, and Discord once it has its bot.
+    /// The banners that are ticked, and the chat apps that are connected.
     private var selected: [String] {
-        let on = banners?.value.text.split(separator: ",").map(String.init) ?? []
-        let connected = catalog.settings.first { $0.name == "discord_bot_token" }?.value.text == "true"
-        return ((banners?.choices.filter(on.contains) ?? []) + (connected ? [Self.discord] : []))
-            .filter { only == nil || $0 == only }
+        let apps = ChatApp.all.filter { $0.isConnected(in: catalog) }.map(\.channel)
+        guard !chatAppsOnly, let banners else { return apps }
+        let on = banners.value.text.split(separator: ",").map(String.init)
+        return banners.choices.filter(on.contains) + apps
     }
 
     private func title(_ channel: String) -> String {
-        channel == Self.discord ? "Discord" : banners?.label(for: channel) ?? channel
+        ChatApp.all.first { $0.channel == channel }?.title ?? banners?.label(for: channel) ?? channel
     }
 
     var body: some View {
         if !selected.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                CardTitle(only == nil ? "Test each channel" : "Test the connection")
+                CardTitle(chatAppsOnly ? "Test the connection" : "Test each channel")
                 Card {
                     ForEach(selected, id: \.self) { channel in
                         if channel != selected.first { Divider().padding(.leading, 14) }
                         row(channel, title: title(channel))
                     }
                 }
-                if selected.count > 1 {
+                if !chatAppsOnly, selected.count > 1 {
                     HStack {
                         Spacer()
                         Button("Test All") { preferences.testNotifications() }
@@ -1068,8 +1079,8 @@ private struct SettingsView: View {
             ChannelTests(catalog: catalog, preferences: preferences)
             QuietHours(preview: catalog.quiet_hours)
         }
-        if group == "Discord" {
-            ChannelTests(catalog: catalog, only: "discord", preferences: preferences)
+        if group == ChatApp.page {
+            ChannelTests(catalog: catalog, chatAppsOnly: true, preferences: preferences)
         }
     }
 
