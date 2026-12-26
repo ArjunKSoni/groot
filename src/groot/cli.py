@@ -166,10 +166,9 @@ def cmd_rules_check(settings: Settings, _: argparse.Namespace) -> None:
 def cmd_notify_test(settings: Settings, args: argparse.Namespace) -> None:
     from groot.notify.registry import try_channels
 
-    selected = [] if settings.notify_channel == "none" else settings.notify_channel.split(",")
-    names = [args.channel] if args.channel else selected
+    names = [args.channel] if args.channel else list(settings.notify_destinations)
     if not names:
-        raise ConfigError("Select one or more notification channels in Settings first")
+        raise ConfigError("Select a notification channel or connect Discord in Settings first")
     outcomes = asyncio.run(try_channels(settings, names))
     if args.json:
         print(json.dumps([asdict(outcome) for outcome in outcomes]))
@@ -1246,7 +1245,9 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("chatgpt-logout", help="revoke the ChatGPT sign-in and delete its tokens")
     sub.add_parser("rules-check", help="validate your mail rulebook and list its rules")
     notify_test = sub.add_parser("notify-test", help="send a test message to each selected channel")
-    notify_test.add_argument("channel", nargs="?", choices=NOTIFY_CHANNELS, help="only this one")
+    notify_test.add_argument(
+        "channel", nargs="?", choices=(*NOTIFY_CHANNELS, "discord"), help="only this one"
+    )
     notify_test.add_argument("--json", action="store_true", help="each result, for the helper")
     sub.add_parser("quiet-hours", help="what still arrives during your quiet hours")
 
