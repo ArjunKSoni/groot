@@ -50,12 +50,13 @@ Turn on notifications for the channel in the Discord app.
 
 To use both, keep both sets of credentials and set
 `GROOT_NOTIFY_CHANNEL=telegram,discord` on a single line. On a Mac, you can also
-select **macOS** in **Settings → Notifications** for local banners. Save the
+select **macOS** in **Settings → Notifications** for local banners; on
+[Ubuntu or a Raspberry Pi](linux.md#reminders-and-notifications), `linux`. Save the
 credentials before selecting a remote channel. Clear all checkboxes or set
 `GROOT_NOTIFY_CHANNEL=none` to disable delivery. Restart the service after manual
 `.env` edits.
 
-Run `uv run groot notify-test` to send a test to every selected channel.
+Run `uv run groot notify-test` (or **Send a Test** in the Mac's settings) to send a test to every selected channel.
 It reports any failures. For scheduled jobs, one successful delivery counts
 as sent. Groot logs the names of failed channels and does not resend that
 item to them. If all channels fail, due reminders and to-dos remain pending.
@@ -107,6 +108,9 @@ run missed while the box was down fires once when it comes back.
 
 ## 5. Point your clients at the box
 
+**Ubuntu or a Raspberry Pi.** Install it as a
+[voice client for another host](linux.md#install).
+
 **Laptop.** In the laptop's `.env` set
 `GROOT_SERVICE_URL=https://<box>.<tailnet>.ts.net` and copy the box's
 `api-token` into `~/.groot/api-token`. The helper's hotkeys now ask the box. You
@@ -118,5 +122,22 @@ can stop the laptop's launchd service.
 2. **Get Contents of URL**: `https://<box>.<tailnet>.ts.net/events`, method POST, header `Authorization: Bearer <api-token>`, JSON body `text` = the dictated text, `client` = `phone`.
 3. **Get Dictionary Value** `answer`, then **Show Result**.
 
-The token sits in the shortcut, so don't share it. Rotate it by deleting
+To hear the answer, end with **Speak Text** instead.
+
+**Review writes on the iPhone.** An answer that proposes something says it waits
+for your OK. A second shortcut shows each one in full and asks:
+
+1. **Get Contents of URL**: `https://<box>.<tailnet>.ts.net/actions`, method GET, the same `Authorization` header.
+2. **Repeat with Each** item in **Contents of URL**. Inside the repeat:
+3. **Get Dictionary Value** `id` from **Repeat Item**.
+4. **Choose from Menu**, with **Repeat Item** itself as the prompt, so you see the tool, its level and every argument. Options: `Run`, `Reject`, `Later`.
+5. Under `Run`, **Get Contents of URL**: `https://<box>.<tailnet>.ts.net/actions/<Dictionary Value>/confirm`, method POST, the same header, then **Show Result**.
+6. Under `Reject`, the same with `/reject`. Leave `Later` empty.
+
+It runs exactly what is stored, and each action only once. If `tainted` is true,
+Groot had read other people's text before proposing it: check it is what you want.
+`GET /todos`, `/tasks`, `/history` and `/memory` work the same way
+([the API](features.md#15-http-api)).
+
+The token sits in the shortcuts, so don't share them. Rotate it by deleting
 `api-token` and running `groot init`.

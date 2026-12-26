@@ -470,6 +470,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 hotkey: .session))
         menu.addItem(item("New Conversation", #selector(newConversation)))
         menu.addItem(item("To-dos", #selector(showTodos), hotkey: .todos))
+        menu.addItem(item("Tasks", #selector(showTasks)))
         menu.addItem(item("Changes in the Last Day", #selector(showHistory)))
         if let hotkeys {
             menu.addItem(.separator())
@@ -523,6 +524,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func typeQuestion() { askTyped() }
     @objc private func showTodos() { toggleTodos() }
+
+    /// What Groot is doing, has queued and did last, with your corrections.
+    @objc private func showTasks() {
+        panel.show(.tasks)
+        Task { await panel.model.tasks.refresh() }
+    }
 
     /// What Groot changed in the last day: reminders, to-dos, memory, fills and holds.
     @objc private func showHistory() {

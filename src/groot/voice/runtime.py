@@ -3,9 +3,11 @@
 It holds no client's logic. A client sends commands (hold to talk, arm, stop)
 and gets events back (state, loudness, what was heard, the reply); the engines
 are whatever the settings name. The Mac helper drives it over stdin and
-stdout; on a Raspberry Pi it runs on its own and `groot voice-ctl` drives it.
+stdout; on Linux (a Raspberry Pi, Ubuntu) it runs on its own and `groot voice-ctl`
+drives it.
 
 - **Hold:** `hold_start` opens the microphone; `hold_end` closes it and asks.
+- **Talk:** `talk` asks one question without a key to hold: a pause ends it.
 - **Armed:** `arm` listens for the wake phrase and drops everything else on the
   device. The wake phrase wakes it: it asks each thing said once you pause,
   and stays awake for follow-ups until `voice_awake_seconds` pass in silence
@@ -260,6 +262,12 @@ class VoiceRuntime:
             case "hold_cancel":
                 self._hold_cancelled = True
                 self._hold_end.set()
+            case "talk":
+                if self._paused:
+                    raise VoiceError("wait for the typed request to finish before talking")
+                if self.armed:
+                    raise VoiceError("Groot is armed: say its name, or disarm it first")
+                self._start(self._talk, armed=False)
             case "arm" | "disarm" | "toggle" as action:
                 arm = not self.armed if action == "toggle" else action == "arm"
                 if arm and self._paused:
@@ -403,10 +411,26 @@ class VoiceRuntime:
         self._thinking()
         question = self._transcribed(stream, pause=0.0)
         self._check()
+        self._reply_to(question, screen=self._hold_screen)
+
+    def _talk(self) -> None:
+        self._engines.chimes.play(Cue.LISTEN)
+        self._set("listening")
+        with self._microphone() as source:
+            question = self._hear(source, [], in_session=False)
+        if question is None:
+            self._engines.chimes.play(Cue.ASLEEP)
+            self._set("idle")
+            return
+        self._thinking()
+        self._reply_to(question, screen=None)
+
+    def _reply_to(self, question: str, *, screen: str | None) -> None:
+        """Answers one question asked on its own, outside a conversation."""
         if not question:
             self._speak("I didn't catch that.")
         else:
-            spoken = self._answer(question, screen=self._hold_screen, in_session=False)
+            spoken = self._answer(question, screen=screen, in_session=False)
             if spoken is not None:
                 self._set("speaking")
                 self._speak_reply(spoken)
@@ -588,6 +612,7 @@ class VoiceRuntime:
         live: TranscriptStream | None = None,
         *,
         fallback: TranscriptStream | None = None,
+        in_session: bool = True,
     ) -> str | None:
         """One thing said, ended by a pause; None after the configured time without words."""
         stream = live or self._engines.transcriber.open()
@@ -607,7 +632,7 @@ class VoiceRuntime:
             while True:
                 if endpointer.started and not coming:
                     coming = True
-                    self._question_coming(in_session=True)
+                    self._question_coming(in_session=in_session)
                 fresh = self._read(source)
                 if fresh is None:
                     continue

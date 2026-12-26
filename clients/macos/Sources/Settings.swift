@@ -8,6 +8,8 @@ import SwiftUI
 
 private struct Catalog: Decodable {
     let service_here: Bool
+    /// Whether the ChatGPT plan is signed in to, for the Model page.
+    let chatgpt_signed_in: Bool
     let settings: [Setting]
 }
 
@@ -112,6 +114,8 @@ private final class Preferences: ObservableObject {
     /// Suggestions that take asking (the models a provider lists, this Mac's
     /// voices and devices), by setting; they arrive after the catalog.
     @Published var asked: [String: [String]] = [:]
+    /// The browser sign-in to ChatGPT under way, so it can be cancelled.
+    @Published var signingIn: Process?
     private var voiceSuggestionsGeneration = 0
     let apply: (String, String) async -> Void
 
@@ -155,6 +159,59 @@ private final class Preferences: ObservableObject {
         guard !offered.isEmpty else { return [] }
         return (offered + [entry.value.text]).reduce(into: [String]()) { kept, value in
             if !value.isEmpty && !kept.contains(value) { kept.append(value) }
+        }
+    }
+
+    /// ChatGPT's own sign-in, in the browser, as `groot chatgpt-login`.
+    func signInWithChatGPT() {
+        failed = false
+        message = "Finish signing in to ChatGPT in your browser…"
+        Task {
+            let output = await Groot.run(["chatgpt-login"], started: { [weak self] in self?.signingIn = $0 })
+            let cancelled = signingIn == nil
+            signingIn = nil
+            if cancelled { return }
+            await accountChanged(output, done: "Signed in with ChatGPT.", failure: "ChatGPT sign-in failed.")
+        }
+    }
+
+    func cancelSignIn() {
+        let process = signingIn
+        signingIn = nil
+        process?.terminate()
+        message = "Sign-in cancelled."
+    }
+
+    func signOutOfChatGPT() {
+        failed = false
+        message = "Signing out of ChatGPT…"
+        Task {
+            let output = await Groot.run(["chatgpt-logout"])
+            await accountChanged(output, done: "Signed out of ChatGPT.", failure: "Couldn't sign out.")
+        }
+    }
+
+    private func accountChanged(_ output: Groot.Output, done: String, failure: String) async {
+        guard output.status == 0 else {
+            failed = true
+            message = "\(failure) \(output.error)"
+            return
+        }
+        await apply("service", "chatgpt_sign_in")
+        await reload()
+        message = done
+    }
+
+    /// Sends a test message to every selected channel, as `groot notify-test`.
+    func testNotifications() {
+        busy = true
+        failed = false
+        message = "Sending a test message…"
+        Task {
+            defer { busy = false }
+            let output = await Groot.run(["notify-test"])
+            failed = output.status != 0
+            message = failed ? output.error : output.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         }
     }
 
@@ -591,6 +648,7 @@ private struct SettingsView: View {
                     MemoryPane(model: memory)
                 } else {
                     settings(catalog)
+                    if catalog.service_here { extras(catalog) }
                 }
             }
             .padding(.horizontal, 28)
@@ -598,6 +656,31 @@ private struct SettingsView: View {
             .padding(.bottom, 24)
         }
         .id(group)
+    }
+
+    /// What a page can do besides its settings.
+    @ViewBuilder
+    private func extras(_ catalog: Catalog) -> some View {
+        let provider = catalog.settings.first { $0.name == "llm_provider" }?.value.text
+        if group == "Model", provider == "chatgpt" {
+            Card {
+                SignInRow(
+                    account: "ChatGPT", signedIn: catalog.chatgpt_signed_in, waiting: preferences.signingIn != nil,
+                    signIn: preferences.signInWithChatGPT, cancel: preferences.cancelSignIn,
+                    signOut: preferences.signOutOfChatGPT
+                )
+                .padding(14)
+            }
+        }
+        if group == "Notifications" {
+            HStack {
+                Spacer()
+                Button("Send a Test", action: preferences.testNotifications)
+                    .buttonStyle(.secondary)
+                    .disabled(preferences.busy)
+                    .help("One message to every selected channel")
+            }
+        }
     }
 
     private func settings(_ catalog: Catalog) -> some View {

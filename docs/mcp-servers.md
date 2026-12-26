@@ -69,6 +69,9 @@ groot mcp brief github search_pull_requests Reviews query="is:open review-reques
 groot mcp unbrief web Weather                   # take it out again
 ```
 
+Or in Settings → MCP Servers: **Test** the server, then the sunrise button beside a
+tool that only reads. The server's card lists what the briefing asks it.
+
 After the server and the tool comes the title the briefing uses, then what the
 tool is given (`groot mcp tools NAME` lists the tools). Up to 5 for each server.
 

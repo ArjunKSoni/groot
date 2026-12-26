@@ -1,6 +1,6 @@
 // The Groot panel: the one surface everything Groot shows appears in. A typed
-// question and its answer, a write to review, a step to confirm, the to-dos and
-// the history are modes of it, never windows of their own. It drops in at the
+// question and its answer, a write to review, a step to confirm, the to-dos,
+// the tasks and the history are modes of it, never windows of their own. It drops in at the
 // top of the screen the pointer is on, like Spotlight, and it never activates
 // the helper: the app you were in stays in front, so a fill or a step on your
 // Mac still lands there. Its look is in PanelViews.swift and Theme.swift.
@@ -26,6 +26,7 @@ enum PanelMode {
     /// A step that goes ahead at the deadline unless the user stops it (Confirm.swift).
     case countdown(String, until: Date)
     case todos
+    case tasks
     /// The last day's changes; nil while they load.
     case history([HistoryEntry]?)
 
@@ -85,6 +86,7 @@ final class PanelModel: ObservableObject {
     @Published var focusRequest = 0
     let seedling: SeedlingModel
     let todos = TodoModel()
+    let tasks = TaskModel()
     var actions = PanelActions()
     /// Answers the confirmation on screen (Confirm.swift).
     var confirm: (Bool) -> Void = { _ in }

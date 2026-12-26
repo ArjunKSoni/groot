@@ -10,7 +10,7 @@ those.
  core/scheduler.py ───────TimerEvent────────────────────▶      │      │
                                                                │      └─▶ core/jobs/  briefing, alerts, heads-ups, reminders, learning, purge
                                                                ▼                  │         │
-                                                        agent/loop.py             │         └─▶ notify/ (macOS, Telegram, Discord)
+                                                        agent/loop.py             │         └─▶ notify/ (macOS, Linux, Telegram, Discord)
                                                          │        │               │
                                      llm/base.py ◀───────┘        └──▶ tools/hub.py ◀┘
                                       │      │                          │ MCP (stdio)
@@ -34,7 +34,6 @@ those.
 | `config.py`, `errors.py` | Settings and the error hierarchy | nothing |
 | `domain/` | Shared concepts: `CalendarEvent`, `MailMessage`, verdicts, permission levels and the policy, text hygiene, request timings | config, errors |
 | `llm/` | The neutral model interface, the Anthropic, ChatGPT-plan, OpenAI and OpenAI-compatible (OCP) adapters, the ChatGPT sign-in, the registry | config, errors, domain |
-| `notify/` | Jobs deliver to each selected channel with one fixed destination per channel | config, errors, domain |
 | `tools/` | The server registry (Groot's own `config/servers.toml` and yours in `~/.groot/servers.toml`), managing it (`manage.py`, for `groot mcp` and Settings), the one MCP connection (`connect.py`), the hub, and the sandbox for code the model writes (`sandbox.py`) | config, domain, llm |
 | `storage/` | SQLite schema and repositories: request log with stage timings, pending actions, the write log, alerts, briefings, what heads-ups told, the journal of what was asked and answered (its own `journal.db`), the conversation trace (its own `trace.db`, written on a background thread) | domain, llm |
 | `memory/` | Reading `profile.md`, what you wrote apart from what was learned | config |
@@ -44,6 +43,7 @@ those.
 | `servers/` | First-party MCP servers (`rules`, `memory`, `recall`, `reminders`, `todos`, `tasks`, `workspace`, `computer`, `desk`), each runnable as `python -m` | domain, integrations, memory, storage.journal, tools.registry |
 | `voice/` | Shared microphone, wake detection, endpointing, transcription, speech engines, steering a running task, client commands | client, config, domain, errors |
 | `client.py` | Authenticated service requests for CLI and voice | api.auth, config, domain, errors |
+| `notify/` | Jobs deliver to each selected channel with one fixed destination per channel | config, errors, domain, voice (the engines that read a reminder aloud) |
 | `settings_catalog.py`, `envfile.py` | Settings schema and validated atomic edits for CLI and Mac | config, registries, errors |
 | `bootstrap.py` | Wiring everything together: the only composition root | everything above |
 | `api/` | HTTP routes and bearer auth | core, bootstrap |

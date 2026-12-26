@@ -41,11 +41,35 @@ def _engine_choices() -> dict[str, Callable[[], list[str]]]:
         "voice_tts": lambda: sorted(
             SYNTHESIZERS if mlx_supported() else SYNTHESIZERS.keys() - MLX_ENGINES
         ),
-        "voice_wake": lambda: sorted(
-            WAKE_DETECTORS if sys.platform == "darwin" else WAKE_DETECTORS.keys() - {"apple"}
-        ),
+        "voice_wake": lambda: sorted(WAKE_DETECTORS),
         "voice_mic": lambda: sorted(MICROPHONES),
     }
+
+
+# Choices that work on one kind of machine only: never offered on the other.
+MAC_ONLY = {
+    "voice_stt": {"apple"},
+    "voice_tts": {"say"},
+    "voice_wake": {"apple"},
+    "voice_mic": {"apple"},
+    "voice_chimes": {"system"},
+    "notify_channel": {"macos"},
+}
+LINUX_ONLY = {"notify_channel": {"linux"}}
+
+
+def _choices(name: str) -> list[str]:
+    """What a setting can be on this machine; empty when it isn't a choice."""
+    engines = _engine_choices()
+    if name in engines:
+        every = engines[name]()
+    elif name == "notify_channel":
+        every = list(NOTIFY_CHANNELS)
+    else:
+        annotation = Settings.model_fields[name].annotation
+        every = [str(c) for c in get_args(annotation)] if get_origin(annotation) is Literal else []
+    elsewhere = (LINUX_ONLY if sys.platform == "darwin" else MAC_ONLY).get(name, set())
+    return [choice for choice in every if choice not in elsewhere]
 
 
 # How long Settings waits on one provider or device list before going without it.
@@ -98,7 +122,12 @@ def _choice_labels() -> dict[str, dict[str, str]]:
     from groot.voice.models import MLX_STT_LABELS, TTS_LABELS
 
     return {
-        "notify_channel": {"macos": "macOS", "telegram": "Telegram", "discord": "Discord"},
+        "notify_channel": {
+            "macos": "macOS",
+            "linux": "Linux",
+            "telegram": "Telegram",
+            "discord": "Discord",
+        },
         "voice_tts": dict(TTS_LABELS),
         "voice_stt": {
             "apple": "Apple Speech (Mac)",
@@ -201,18 +230,13 @@ def _shown(value: object) -> object:
 
 
 def catalog(settings: Settings, path: Path) -> dict[str, Any]:
-    engines = _engine_choices()
     suggested = _suggestions(settings)
     labels_by_name = _choice_labels()
     notes = _notes(settings)
     entries = []
     for name, field in Settings.model_fields.items():
         extra = field.json_schema_extra if isinstance(field.json_schema_extra, dict) else {}
-        choices = engines[name]() if name in engines else []
-        if get_origin(field.annotation) is Literal:
-            choices = [str(choice) for choice in get_args(field.annotation)]
-        if name == "notify_channel":
-            choices = list(NOTIFY_CHANNELS)
+        choices = _choices(name)
         default = None if field.is_required() else field.get_default(call_default_factory=True)
         entries.append(
             {
@@ -240,6 +264,7 @@ def catalog(settings: Settings, path: Path) -> dict[str, Any]:
     return {
         "env_file": str(path),
         "service_here": not settings.service_url,
+        "chatgpt_signed_in": settings.chatgpt_auth_path.exists(),
         "settings": entries,
     }
 
@@ -249,9 +274,12 @@ def change(path: Path, name: str, value: str | None) -> None:
     checking the whole configuration is still valid with it."""
     if name not in Settings.model_fields:
         raise ConfigError(f"no setting {name!r}; see `groot settings`")
-    if name in _engine_choices() and value is not None and value not in _engine_choices()[name]():
-        known = ", ".join(_engine_choices()[name]())
-        raise ConfigError(f"{name} must be one of: {known}")
+    known = _choices(name)
+    # Several notification channels can be named at once; `none` is not a box to tick.
+    given = value.split(",") if value and name == "notify_channel" else [value]
+    chosen = {part.strip() for part in given if part is not None} - {"none"}
+    if known and not chosen.issubset(known):
+        raise ConfigError(f"{name} must be one of: {', '.join(known)}")
     key = env_name(name)
     if key in os.environ:
         raise ConfigError(f"{key} is set in the environment, which overrides .env")

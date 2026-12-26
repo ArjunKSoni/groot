@@ -137,12 +137,28 @@ panel with **Run** and **Reject**, and offers the two permissions the screen
 and fill features need (Accessibility, Screen Recording) until you allow them. Fills never press Enter, and are
 refused in terminals and password fields.
 
-Use **Settings…** in the menu or `groot settings` to choose voice engines. See [Voice](docs/voice.md) and [Raspberry Pi setup](docs/raspberry-pi.md).
+Use **Settings…** in the menu or `groot settings` to choose voice engines. See [Voice](docs/voice.md).
+
+## On Ubuntu or a Raspberry Pi
+
+The same service and the same voice, installed as systemd user services on
+64-bit ARM or x86:
+
+```sh
+sudo apt install python3-venv libportaudio2 libgomp1 libnotify-bin
+deploy/linux/install.sh
+.venv/bin/groot voice-ctl talk      # ask one question; a pause ends it
+```
+
+Put `voice-ctl talk`, `toggle` and `stop` on keyboard shortcuts to use them like the
+Mac's. Screen questions, fills and steps on the computer need the Mac helper.
+Guide: [docs/linux.md](docs/linux.md). Side by side:
+[what each client can do](docs/features.md#22-what-each-client-can-do).
 
 ## Reminders, to-dos and memory
 
 - **Reminders** run straight away, since they're Groot's own list: "cancel that
-  reminder" undoes one. Choose any combination of macOS, Telegram and Discord
+  reminder" undoes one. Choose any combination of macOS (or Linux), Telegram and Discord
   in **Settings → Notifications** or set `GROOT_NOTIFY_CHANNEL=macos,discord`
   for both Mac and Discord. On the Mac, set `GROOT_REMINDERS_ALOUD=false` to
   keep the banner without the chime and speech.
@@ -217,7 +233,11 @@ you set one up.
 | `groot actions` | Lists writes waiting for your confirmation. |
 | `groot confirm <id>` / `groot reject <id>` | Runs exactly the proposed write, or drops it. |
 | `groot run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `heads_up`, `reminders`, `learn` or `purge` now. |
-| `groot voice-ctl status` | Shows the local listening state. Also accepts `arm`, `disarm`, `toggle` and `stop`. |
+| `groot voice-ctl status` | Shows the local listening state. Also accepts `talk`, `arm`, `disarm`, `toggle` and `stop`. |
+| `groot tasks` / `groot history` | Lists running and recent tasks, or what Groot changed. |
+| `groot memory` | Lists what Groot has learned about you; `add` and `forget` change it. |
+| `groot timeline` | Shows questions, replies and what went wrong, redacted. |
+| `groot mcp` | Lists, adds, tests and sets the levels of MCP servers. |
 | `groot settings` | Lists and edits validated settings. |
 | `groot stats` | Weekly use: your questions, voice questions, tokens and typical speed. |
 | `groot perf` | Where the time goes, stage by stage, and what would make Groot faster. |
@@ -233,6 +253,7 @@ you set one up.
 | [docs/google-setup.md](docs/google-setup.md) | Connecting your calendar and mail through a dedicated Google account. |
 | [docs/mail.md](docs/mail.md) | Writing your mail rulebook and checking Groot's triage (`label-mail`, `eval-mail`). |
 | [docs/voice.md](docs/voice.md) | The Mac helper: voice, languages and spoken answers. |
+| [docs/linux.md](docs/linux.md) | Ubuntu and Raspberry Pi: install, voice, shortcuts and reminders. |
 | [docs/always-on.md](docs/always-on.md) | Running on a home server with Docker, briefings, alerts, phone access. |
 | [docs/holds.md](docs/holds.md) | Calendar holds, and how a confirmed write works. |
 | [docs/model-comparison.md](docs/model-comparison.md) | Comparing models on your own questions (`bakeoff`). |

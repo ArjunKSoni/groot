@@ -726,6 +726,51 @@ def test_short_hold_is_discarded(device: Device) -> None:
     assert not device.mic.opened
 
 
+def test_talk_asks_one_question_that_a_pause_ends(device: Device) -> None:
+    # Arrange
+    device.mic.say("what's on tomorrow")
+
+    # Act
+    device.command("talk")
+    device.wait("speaking")
+    device.wait("idle")
+
+    # Assert
+    (request,) = device.requests
+    assert request["text"] == "what's on tomorrow"
+    assert request["in_session"] is False
+    assert device.prepares == [(False, 0)]
+    assert not device.runtime.armed
+    assert not device.mic.opened
+
+
+def test_talk_closes_the_microphone_when_nothing_is_said(device: Device) -> None:
+    # Arrange
+    device.mic.say(silence=250)
+
+    # Act
+    device.command("talk")
+    device.wait("idle")
+
+    # Assert
+    assert not device.requests
+    assert not device.speaker.speech
+    assert not device.mic.opened
+
+
+def test_talk_never_interrupts_an_armed_conversation(device: Device) -> None:
+    # Arrange
+    device.command("arm")
+    device.wait("armed")
+
+    # Act
+    with pytest.raises(VoiceError, match="armed"):
+        device.command("talk")
+
+    # Assert
+    assert device.runtime.armed
+
+
 def test_screen_hold_waits_for_the_helper_and_drops_the_capture(settings: Settings) -> None:
     # Arrange
     device = Device(settings, desktop=True)
@@ -1180,6 +1225,28 @@ async def test_socket_is_private_and_cannot_inject_helper_commands(device: Devic
         # Assert
         assert mode.st_mode & 0o777 == 0o600
         assert status == {"armed": False, "state": "idle"}
+
+
+@pytest.mark.anyio
+async def test_a_keyboard_shortcut_can_ask_over_the_socket(device: Device) -> None:
+    # Arrange
+    device.mic.say("what's on tomorrow")
+    with TemporaryDirectory(dir="/tmp") as folder:
+        path = Path(folder) / "voice.sock"
+        server = asyncio.create_task(serve(device.runtime, path, stdio=False))
+        await asyncio.to_thread(device.wait, "ready")
+
+        # Act
+        try:
+            reply = await asyncio.to_thread(send, path, {"command": "talk"})
+            await asyncio.to_thread(device.wait, "reply")
+        finally:
+            server.cancel()
+            await asyncio.gather(server, return_exceptions=True)
+
+    # Assert
+    assert reply == {"state": "listening", "armed": False}
+    assert [request["text"] for request in device.requests] == ["what's on tomorrow"]
 
 
 class Switching(Device):

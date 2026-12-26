@@ -410,7 +410,7 @@ def cmd_voice(settings: Settings, args: argparse.Namespace) -> None:
 
     previous_term = signal.signal(signal.SIGTERM, _stop_on_term)
     try:
-        # Report missing model downloads to the Mac helper or the Pi's journal.
+        # Report missing model downloads to the Mac helper or, on Linux, the journal.
         setup(settings, lambda progress: emit(progress.event()))
         engines = Engines(
             transcriber=transcriber,
@@ -896,8 +896,10 @@ def _parser() -> argparse.ArgumentParser:
     voice.add_argument("--client", default="voice", help="who is asking, for the request log")
     voice.add_argument("--fill", action="store_true", help="the client can type into a field")
     voice.add_argument("--control", action="store_true", help="the client can do steps on a Mac")
-    voice_ctl = sub.add_parser("voice-ctl", help="arm, disarm or stop the running voice runtime")
-    voice_ctl.add_argument("action", choices=["arm", "disarm", "toggle", "stop", "status"])
+    voice_ctl = sub.add_parser(
+        "voice-ctl", help="ask, arm, disarm or stop the running voice runtime"
+    )
+    voice_ctl.add_argument("action", choices=["talk", "arm", "disarm", "toggle", "stop", "status"])
     sub.add_parser("voice-setup", help="download the speech models your settings name")
     sub.add_parser("voice-devices", help="list microphones and speakers")
     settings_parser = sub.add_parser("settings", help="show or change settings in .env")

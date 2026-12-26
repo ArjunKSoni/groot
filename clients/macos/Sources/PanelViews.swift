@@ -74,6 +74,7 @@ struct PanelView: View {
         case .result(let title, _, _): title
         case .confirm: "Should Groot do this?"
         case .countdown: "Groot is about to do this"
+        case .tasks: "Tasks"
         case .history: "Changes in the last day"
         default: ""
         }
@@ -118,6 +119,8 @@ struct PanelView: View {
             Gutter { CountdownBody(what: what, deadline: deadline, answer: model.confirm) }
         case .todos:
             Gutter { TodoList(model: model.todos) }
+        case .tasks:
+            Gutter { TaskList(model: model.tasks) }
         case .history(let entries):
             Gutter { HistoryList(entries: entries) }
         }

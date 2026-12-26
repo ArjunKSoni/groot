@@ -1,7 +1,7 @@
 # Voice and the Mac helper
 
 Hold ⌥/ to ask one question, or press ⌥⇧/ to arm wake-word listening.
-The Mac helper and [Raspberry Pi](raspberry-pi.md) run the same
+The Mac helper, [Ubuntu and the Raspberry Pi](linux.md) run the same
 `groot voice` process. It recognizes speech and plays answers on the
 device. Only recognized questions go to the service. A tap shorter than
 0.3 seconds is ignored. Holding again interrupts a spoken answer.
@@ -161,7 +161,7 @@ first words of a new song can still get through.
 
 Sound from another device, such as a TV or a speaker in the room, is not
 removed: it is heard like any voice. `voice_mic` `portaudio` records the
-microphone as is, as on Linux and the Raspberry Pi. With the apple microphone,
+microphone as is, as on Linux. With the apple microphone,
 choose `voice_input_device` by name (`groot voice-devices`).
 
 ## Settings and engines
@@ -192,12 +192,12 @@ groot voice-ctl status
 | `voice_wake_phrases`, `voice_sleep_phrases`, `voice_interrupt_phrases` | Comma-separated phrases |
 | `voice_pause_seconds`, `voice_awake_seconds` | End-of-turn pause and silent time before sleep |
 | `voice_early_transcription` | On by default: start recognizing during the end-of-turn pause (below) |
-| `voice_arm_at_start` | Defaults to false on the Mac. The Pi installer sets true. |
+| `voice_arm_at_start` | Off by default. The Linux installer turns it on for a Raspberry Pi. |
 
 Install the optional engines you want and select them. Voice downloads any
 model the settings name that isn't on disk yet each time it starts, showing
 how much has arrived: in the Settings window's status bar on the Mac, in
-`journalctl --user -u groot-voice.service` on a Pi. Changing a model in Settings
+`journalctl --user -u groot-voice.service` on Linux. Changing a model in Settings
 restarts voice, so the new one downloads then. `groot settings set` in a terminal
 downloads it with a progress line, and `groot voice-setup` does it by hand.
 Keep the same extras on later syncs. The default Mac engines use Apple's
@@ -212,8 +212,10 @@ Models go to the `models/` folder in Groot's data directory. A download that
 stops halfway leaves nothing behind and starts again next time.
 
 On a machine without the helper, start `groot voice` and use
-`groot voice-ctl arm`, `disarm`, `toggle`, `stop` or `status` from
-another terminal. Stop interrupts the current reply. Disarm closes the mic.
+`groot voice-ctl talk`, `arm`, `disarm`, `toggle`, `stop` or `status` from
+another terminal or a [keyboard shortcut](linux.md#keyboard-shortcuts). Talk asks
+one question that a pause ends. Stop interrupts the current reply. Disarm closes
+the mic. Engines that only run on a Mac are not offered elsewhere.
 
 Check recognition without the microphone:
 

@@ -17,7 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 
-NOTIFY_CHANNELS = ("macos", "telegram", "discord")
+NOTIFY_CHANNELS = ("macos", "linux", "telegram", "discord")
 
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
 
@@ -293,8 +293,8 @@ class Settings(BaseSettings):
         "Reminders you set still arrive.",
     )
 
-    # Voice: the runtime (`groot voice`) every client uses: the Mac helper and
-    # the Raspberry Pi. Each engine is chosen here; any engine that runs on a
+    # Voice: the runtime (`groot voice`) every client uses: the Mac helper,
+    # a Raspberry Pi and an Ubuntu machine. Each engine is chosen here; any engine that runs on a
     # machine can be used there (docs/voice.md).
     voice_locale: str = setting(
         "en-IN",
@@ -386,7 +386,7 @@ class Settings(BaseSettings):
         False,
         group="Voice",
         section="Conversation",
-        help="Listen for wake phrases as soon as the voice runtime starts (the Pi).",
+        help="Listen for wake phrases as soon as the voice runtime starts (a Pi, say).",
         scope="client",
     )
     voice_chimes: Literal["system", "tones", "off"] = setting(
