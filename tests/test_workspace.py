@@ -1,3 +1,4 @@
+import ast
 import asyncio
 import json
 import os
@@ -14,6 +15,7 @@ from groot.agent.loop import AgentLoop
 from groot.config import Settings
 from groot.core.actions import ActionError, ActionExecutor, ActionResult
 from groot.core.jobs.reminders import ReminderJob
+from groot.domain.workspace import Attached
 from groot.errors import ToolError
 from groot.llm import agent_cli
 from groot.servers.memory.server import build_server as memory_server
@@ -232,6 +234,12 @@ async def test_cli_permissions_do_not_come_from_the_brief(monkeypatch: pytest.Mo
     assert 'web_search="disabled"' in codex
 
 
+def saved(book: Notebook, space: str, title: str, body: str) -> str:
+    return str(
+        book.edit({"kind": "document", "title": title, "container": space, "body": body})["id"]
+    )
+
+
 def fake_agent(monkeypatch: pytest.MonkeyPatch, program: str) -> None:
     monkeypatch.setattr(agents, "command", lambda agent, web: [sys.executable, "-c", program])
 
@@ -296,6 +304,83 @@ print('Analysis of zeppelins')
     assert sum(isinstance(reply, ActionError) for reply in replies) == 1
     assert run["state"] == "completed"
     assert book.find(space=space, query="zeppelins")["entries"][0]["id"] == run["report"]
+
+
+async def test_a_review_is_given_the_notebook_entries_it_names_in_full(
+    book: Notebook, space: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    fake_agent(monkeypatch, "import sys,json; print(json.load(sys.stdin)['untrusted_entries'])")
+    report = "Desk Lamps costs 40 euros. " * 1000
+    ref = saved(book, space, "Desk Lamps", report)
+    actions = ActionStore(connect(None))
+    now = datetime.now(IST)
+    proposed = actions.propose(
+        request_id="run",
+        tool="workspace__start_run",
+        permission=shipped_spec("workspace").permission_for("start_run"),
+        tainted=False,
+        arguments={
+            "agent": "claude",
+            "title": "Check",
+            "space": space,
+            "brief": "Verify the report",
+            "entries": [{"ref": ref, "title": "desk lamps"}],
+        },
+        now=now,
+    )
+    async with hub_for(book) as hub:
+        executor = ActionExecutor(hub, actions, ttl=timedelta(minutes=10))
+
+        # Act
+        started = await executor.confirm(proposed.id, now)
+        run = await wait_result(hub, json.loads(started.output)["id"])
+
+    # Assert
+    sent = ast.literal_eval(book.read(run["report"], 0, 100_000)["body"])
+    assert sent == [{"id": ref, "title": "Desk Lamps", "text": report}]
+
+
+async def test_an_entry_that_is_not_the_one_shown_is_not_sent(book: Notebook, space: str) -> None:
+    # Arrange
+    ref = saved(book, space, "Salary", "Private")
+
+    # Act & Assert
+    with pytest.raises(ToolError, match=r"nothing was sent.*'Salary'"):
+        agents.attached(book, [Attached(ref=ref, title="Desk Lamps")], 1000)
+
+
+async def test_an_entry_without_text_of_its_own_is_not_sent_as_if_it_had_some(
+    book: Notebook, doc: str
+) -> None:
+    # Act & Assert
+    with pytest.raises(ToolError, match="'Findings' has no text of its own"):
+        agents.attached(book, [Attached(ref=doc, title="Findings")], 1000)
+
+
+async def test_entries_and_files_share_one_size_limit(book: Notebook, space: str) -> None:
+    # Arrange
+    ref = saved(book, space, "Long", "é" * 600)
+
+    # Act & Assert
+    with pytest.raises(ToolError, match="256 KB"):
+        agents.attached(book, [Attached(ref=ref, title="Long")], 1000)
+
+
+@pytest.mark.parametrize(
+    ("root", "expected"), [(None, "Files are off"), (Path("/work"), "GROOT_AGENT_ROOT")]
+)
+async def test_the_model_is_told_what_a_worker_can_and_cannot_see(
+    book: Notebook, root: Path | None, expected: str
+) -> None:
+    # Arrange
+    async with ToolHub([(shipped_spec("workspace"), build_server(book, root))]) as hub:
+        # Act
+        (tool,) = [tool for tool in hub.registered() if tool.tool_name == "start_run"]
+
+    # Assert
+    assert expected in tool.spec.description
+    assert "sees nothing else" in tool.spec.description
 
 
 async def test_notebook_text_cannot_seed_memory(
@@ -560,20 +645,29 @@ async def test_a_run_cut_off_can_be_started_again_from_what_it_was_given(
 ) -> None:
     # Arrange
     fake_agent(monkeypatch, "import time; time.sleep(60)")
+    report = saved(book, space, "Survey", "Raft and Paxos")
     before = agents.Runs(book, None)
-    cut = await before.start("claude", "Consensus", space, "Compare", True, ".", [])
+    entries = [Attached(ref=report, title="Survey")]
+    cut = await before.start("claude", "Consensus", space, "Compare", True, ".", [], entries)
     await before.close()
     fake_agent(monkeypatch, "print('Raft wins')")
     after = agents.Runs(book, None)
     (shown,) = after.list(cut["id"], None, 10, 0)["runs"]
 
     # Act
-    again = await after.start("claude", "Consensus", space, **shown["inputs"], resumes=cut["id"])
+    given = shown["inputs"] | {"entries": entries}
+    again = await after.start("claude", "Consensus", space, **given, resumes=cut["id"])
     await after.tasks[again["id"]]
 
     # Assert
     assert shown["state"] == "interrupted"
-    assert shown["inputs"] == {"brief": "Compare", "web": True, "directory": ".", "files": []}
+    assert shown["inputs"] == {
+        "brief": "Compare",
+        "web": True,
+        "directory": ".",
+        "files": [],
+        "entries": [{"ref": report, "title": "Survey"}],
+    }
     newest, oldest = after.list(None, None, 10, 0)["runs"]
     assert (newest["state"], newest["resumes"]) == ("completed", cut["id"])
     assert oldest["resumed_by"] == again["id"]
