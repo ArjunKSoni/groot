@@ -217,6 +217,7 @@ attach them on your Mac ([more](workspace.md#your-own-files)).
 
 | Feature | Description |
 | --- | --- |
+| **Google Drive, Docs and Sheets** | **Add Server** → **Google Drive, Docs and Sheets**, then sign in. "Find the budget sheet and add October", "summarise the design doc in my Drive", "save this as a Google Doc". Reading runs at once; every change is shown to you first. See [google-drive.md](google-drive.md). |
 | **One list** | Settings → **MCP Servers** shows every server Groot uses: its own (rules, memory, reminders, to-dos, workspace, desk, computer) and the ones you added. Turn any of them off. |
 | **Add any MCP server** | **Add Server** → a preset (Jira and Confluence, Slack, GitHub, Web search) or **Custom**: a command on this Mac or an https web address, with tokens as environment values or headers, or **Signs in through the browser** for one that logs in with OAuth: saving opens the browser, and its card shows the sign-in. |
 | **Asks first by default** | Every tool of a server you add is a proposal until you mark it. **Test** starts the server and lists its tools; choose **Runs at once (only reads)** for the ones that only read. |
@@ -410,7 +411,7 @@ the repo, set it to the full path of `.groot/` here, which git ignores.
 | `profile.md` | Your memory: what you wrote, then what Groot learned. |
 | `toolbox.db` | The tools Groot made, what you approved for each and their timers (owner-only). Never what a tool returned. |
 | `rulebook.toml` | Your mail rules. |
-| `api-token`, `google-token.json`, `chatgpt-auth.json` | Secrets. |
+| `api-token`, `google-token.json`, `google-files-token.json`, `chatgpt-auth.json` | Secrets. |
 | `mail-labels.jsonl`, `bakeoff-*.md` | Eval labels and bakeoff reports. |
 | `logs/serve.log`, `logs/voice.log`, `logs/helper.log` | The service's, voice runtime's and helper's logs, shown in **Logs…**. |
 | `journal.db` | What you asked and what Groot answered, two short redacted lines each, for `GROOT_JOURNAL_DAYS`. |

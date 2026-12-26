@@ -124,10 +124,10 @@ def test_your_web_address_server_may_sign_in_through_the_browser() -> None:
     ("fields", "message"),
     [
         ({"url": None, "command": "tracker-mcp"}, "auth only applies to url"),
-        ({"auth": "google"}, "only Groot's own servers"),
+        ({"auth": "google"}, "only Google's Drive, Docs and Sheets"),
     ],
 )
-def test_a_browser_sign_in_is_only_for_a_web_address_and_google_stays_groots(
+def test_a_browser_sign_in_is_only_for_a_web_address_and_googles_only_for_google(
     fields: dict[str, object], message: str
 ) -> None:
     # Act & Assert

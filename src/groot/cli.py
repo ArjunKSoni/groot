@@ -714,15 +714,20 @@ def cmd_settings(settings: Settings, args: argparse.Namespace) -> None:
 
 def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
     """Your MCP servers: the same registry Settings → MCP Servers edits."""
+    from groot.integrations.google.files import GoogleFiles, uses_files
     from groot.tools import manage
     from groot.tools.registry import load_registry, save_registry
 
+    google = GoogleFiles.from_settings(settings)
     registry = load_registry(settings.servers_file, settings.added_servers_path)
     action = args.action or "list"
     if action == "list":
         signed_in = settings.google_token_path.exists()
         servers = manage.listing(
-            registry, google_signed_in=signed_in, auth_dir=settings.mcp_auth_dir
+            registry,
+            google_signed_in=signed_in,
+            auth_dir=settings.mcp_auth_dir,
+            google_files=google.signed_in,
         )
         if getattr(args, "json", False):
             print(json.dumps(servers))
@@ -733,9 +738,7 @@ def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
             if server["behind"]:
                 notes.append(f"used only by {server['behind']}")
             if server["signed_in"] is not None:
-                login = (
-                    "google-login" if server["auth"] == "google" else f"mcp login {server['name']}"
-                )
+                login = f"mcp login {server['name']}" if server["added"] else "google-login"
                 notes.append("signed in" if server["signed_in"] else f"run `groot {login}`")
             print(f"{server['name']}  ({', '.join(notes)})  {server['target']}")
             secrets = server["env"] + server["headers"]
@@ -754,7 +757,9 @@ def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
         spec = registry.find(args.name)
         if spec is None:
             raise ConfigError(f"no server named {args.name!r}")
-        report = asyncio.run(manage.inspect(spec, auth_dir=settings.mcp_auth_dir))
+        report = asyncio.run(
+            manage.inspect(spec, auth_dir=settings.mcp_auth_dir, google=google.signer)
+        )
         if args.json:
             print(json.dumps(report))
             return
@@ -771,9 +776,13 @@ def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
         registry = manage.save(registry, _draft(sys.stdin.read()))
     elif action == "add":
         registry = manage.save(registry, _draft_from_args(args))
+    elif action == "connect":
+        registry = manage.connect(registry, args.name)
     elif action == "remove":
         registry = registry.without(args.name)
         manage.forget_sign_in(settings.mcp_auth_dir, args.name)
+        if not any(uses_files(spec) for spec in registry.added):
+            google.sign_out()
     elif action in ("on", "off"):
         registry = registry.turned(args.name, on=action == "on")
     elif action == "level":
@@ -788,11 +797,15 @@ def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
 
 def _mcp_sign_in(settings: Settings, registry: "Registry", name: str, *, signing_in: bool) -> None:
     """Signs in to your server through the browser, or forgets that sign-in."""
+    from groot.integrations.google.files import uses_files
     from groot.tools import oauth
 
     spec = registry.find(name)
     if spec is None:
         raise ConfigError(f"no server named {name!r}")
+    if uses_files(spec):
+        _google_files_sign_in(settings, registry, signing_in=signing_in)
+        return
     if spec.auth != "oauth":
         raise ConfigError(f"{name!r} doesn't sign in through the browser")
     if not signing_in:
@@ -801,6 +814,20 @@ def _mcp_sign_in(settings: Settings, registry: "Registry", name: str, *, signing
         return
     tools = asyncio.run(oauth.sign_in(spec, settings.mcp_auth_dir))
     print(f"Signed in to {name}: it offers {tools} tool{'s' if tools != 1 else ''}.")
+
+
+def _google_files_sign_in(settings: Settings, registry: "Registry", *, signing_in: bool) -> None:
+    """One Google sign-in for all of Drive, Docs and Sheets that you added."""
+    from groot.integrations.google.files import GoogleFiles, uses_files
+
+    google = GoogleFiles.from_settings(settings)
+    names = [spec.name for spec in registry.added if uses_files(spec)]
+    if signing_in:
+        google.sign_in(spec for spec in registry.added if uses_files(spec))
+        print(f"Signed in to Google for {', '.join(names)}.")
+        return
+    forgot = google.sign_out()
+    print(f"Signed out of Google for {', '.join(names)}." if forgot else "You weren't signed in.")
 
 
 def _draft(text: str) -> "Draft":
@@ -1200,6 +1227,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     mcp_add.add_argument("command_line", nargs="*", help="-- COMMAND ARGS... (after --)")
     mcp_sub.add_parser("save", help="add or edit from JSON on stdin (the helper)")
+    mcp_sub.add_parser(
+        "connect", help="add a ready-made server that needs no tokens, such as google_drive"
+    ).add_argument("name")
     mcp_sub.add_parser("login", help="sign in to your server through the browser").add_argument(
         "name"
     )

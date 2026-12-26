@@ -29,6 +29,7 @@ from groot.core.todos import TodoList
 from groot.core.toolbox import Toolbox, after_confirming
 from groot.core.workspaces import Workspaces
 from groot.errors import ConfigError
+from groot.integrations.google.files import GoogleFiles
 from groot.llm.openai_compatible import local_text_provider
 from groot.llm.registry import build_provider
 from groot.notify.registry import build_notifier
@@ -63,7 +64,11 @@ class Services:
 @asynccontextmanager
 async def open_hub(settings: Settings) -> AsyncIterator[ToolHub]:
     registry = load_registry(settings.servers_file, settings.added_servers_path)
-    async with ToolHub.from_specs(registry.active(), auth_dir=settings.mcp_auth_dir) as hub:
+    async with ToolHub.from_specs(
+        registry.active(),
+        auth_dir=settings.mcp_auth_dir,
+        google=GoogleFiles.from_settings(settings).signer,
+    ) as hub:
         for name, reason in hub.problems.items():
             # Names and reasons only: never a server's env or headers.
             log.warning("skipped MCP server or tool %s: %s", name, reason)

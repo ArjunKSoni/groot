@@ -173,6 +173,15 @@ final class MCPModel: ObservableObject {
         }
     }
 
+    /// Adds a ready-made Google server, and those that go with it, then signs in.
+    func connect(_ preset: MCPPreset) {
+        change(["mcp", "connect", preset.name], done: "\(preset.title) added.") { [weak self] in
+            if self?.servers.first(where: { $0.name == preset.name })?.signed_in != true {
+                self?.signIn(to: preset.name)
+            }
+        }
+    }
+
     func save(_ draft: MCPDraft) {
         guard let json = draft.json else { return fail("The server could not be encoded.") }
         let name = draft.name.trimmingCharacters(in: .whitespaces)
@@ -320,7 +329,10 @@ struct MCPAddMenu: View {
     var body: some View {
         Menu {
             ForEach(model.presets) { preset in
-                Button(preset.title) { model.draft = MCPDraft(preset: preset) }
+                // Google's need nothing filled in: straight to the sign-in.
+                Button(preset.title) {
+                    if preset.auth == "google" { model.connect(preset) } else { model.draft = MCPDraft(preset: preset) }
+                }
             }
             Divider()
             Button("Custom…") { model.draft = MCPDraft() }
@@ -369,7 +381,18 @@ private struct MCPServerView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if server.auth == "google" {
+                if server.auth == "google", server.added {
+                    Text("Google Drive, Docs and Sheets share one sign-in, apart from calendar and mail. Every change to a file asks you first.")
+                        .font(Typeface.detail)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    SignInRow(
+                        account: "Google", signedIn: server.signed_in == true, waiting: model.signingIn != nil,
+                        signIn: { model.signIn(to: server.name) }, cancel: model.cancelSignIn,
+                        signOut: { model.signOut(of: server.name) }
+                    )
+                    .padding(.top, 4)
+                } else if server.auth == "google" {
                     SignInRow(
                         account: "Google", signedIn: server.signed_in == true, waiting: model.signingIn != nil,
                         signIn: model.signInWithGoogle, cancel: model.cancelSignIn
@@ -410,7 +433,10 @@ private struct MCPServerView: View {
     private var actions: some View {
         if server.added {
             IconButton(symbol: "trash", help: "Remove \(server.name)") { model.remove(server) }
-            Button("Edit") { model.draft = MCPDraft(server: server) }.buttonStyle(.secondary)
+            // Nothing in a Google one is the user's to fill in.
+            if server.auth != "google" {
+                Button("Edit") { model.draft = MCPDraft(server: server) }.buttonStyle(.secondary)
+            }
         }
         if server.behind == nil {
             Button(model.testing == server.name ? "Testing…" : "Test") {

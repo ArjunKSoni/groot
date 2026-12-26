@@ -17,7 +17,7 @@ mail; `google_calendar` stays on.
 
 **In the helper:** Settings… → **MCP Servers** → **Add Server**.
 
-1. Pick a preset (**Jira and Confluence**, **Slack**, **GitHub**, **Web search**) or **Custom**.
+1. Pick a preset (**Jira and Confluence**, **Slack**, **GitHub**, **Web search**, [**Google Drive, Docs and Sheets**](google-drive.md)) or **Custom**.
 2. A preset fills in the command or web address. Add your tokens, if it asks for any. Read the
    project it links to first: a preset runs third-party code with your token.
 3. **Save**. The helper restarts the service.
@@ -146,7 +146,8 @@ briefing = [{ "title" = "Tickets", "tool" = "jira_search", "arguments" = { "jql"
 ## Add a preset
 
 Add an entry to `config/mcp_presets.toml` (title, about, docs, command and
-args or url, and the env or header names with hints). It appears under
+args or url, the env or header names with hints, and the levels its tools start
+with if they are known). It appears under
 **Add Server** at once.
 
 ## Not yet

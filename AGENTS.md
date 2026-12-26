@@ -165,7 +165,12 @@ code for one question, and the made tools kept for next time.
   that signs in through the browser keeps its tokens owner-only in
   `~/.groot/mcp-auth/` (`tools/oauth.py`); only `groot mcp login` (Settings'
   Sign in button) ever opens the browser.
-- Google scopes stay read-only (`integrations/google/oauth.py`), except
+- Google Drive, Docs and Sheets are servers the user adds from a preset, with one
+  sign-in of their own (`integrations/google/files.py`, `google-files-token.json`).
+  Its token goes only to `GOOGLE_FILE_HOSTS`. Never the full `drive` scope; Docs and
+  Sheets ask for theirs only once added. A preset may start tools as `read` only
+  when Google documents them as reading; every change is a proposal.
+- Google scopes for calendar and mail stay read-only (`integrations/google/oauth.py`), except
   `calendar.events` when holds or event changes are on, and `gmail.send` when
   sending is on. Each is asked for only while its setting is on.
 - Event changes go only to the calendars in `google_calendar_id`, and every one

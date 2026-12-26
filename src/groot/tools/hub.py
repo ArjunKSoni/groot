@@ -9,7 +9,7 @@ is skipped and reported in `problems` instead of stopping Groot.
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -70,16 +70,25 @@ class CallResult:
     said: str = ""
 
 
+# Signs requests to a server with your Google sign-in, or raises AuthError.
+type GoogleSigner = Callable[[ServerSpec], httpx2.Auth]
+
 _RUNS_UNASKED = frozenset({PermissionLevel.READ, PermissionLevel.PRIVATE_WRITE})
 
 
 class ToolHub:
     def __init__(
-        self, servers: Sequence[tuple[ServerSpec, ClientTarget]], *, auth_dir: Path | None = None
+        self,
+        servers: Sequence[tuple[ServerSpec, ClientTarget]],
+        *,
+        auth_dir: Path | None = None,
+        google: GoogleSigner | None = None,
     ) -> None:
-        """`auth_dir` holds the browser sign-ins of servers you added."""
+        """`auth_dir` holds the browser sign-ins of servers you added; `google` signs
+        the requests to the ones that use your Google sign-in."""
         self._servers = servers
         self._auth_dir = auth_dir
+        self._google = google
         self._clients: dict[str, Client] = {}
         self._tools: dict[str, RegisteredTool] = {}
         self._stack = AsyncExitStack()
@@ -87,8 +96,15 @@ class ToolHub:
         self.problems: dict[str, str] = {}
 
     @classmethod
-    def from_specs(cls, specs: Sequence[ServerSpec], *, auth_dir: Path | None = None) -> Self:
-        return cls([(spec, client_target(spec)) for spec in specs], auth_dir=auth_dir)
+    def from_specs(
+        cls,
+        specs: Sequence[ServerSpec],
+        *,
+        auth_dir: Path | None = None,
+        google: GoogleSigner | None = None,
+    ) -> Self:
+        servers = [(spec, client_target(spec)) for spec in specs]
+        return cls(servers, auth_dir=auth_dir, google=google)
 
     async def __aenter__(self) -> Self:
         try:
@@ -129,8 +145,12 @@ class ToolHub:
     def _signer(self, spec: ServerSpec) -> httpx2.Auth | None:
         """A browser sign-in's tokens for the server, if it uses one. Not signed
         in: it is skipped before it is contacted."""
-        if spec.auth != "oauth":
+        if spec.auth is None:
             return None
+        if spec.auth == "google":
+            if self._google is None:
+                raise AuthError(f"no Google sign-in for {spec.name}")
+            return self._google(spec)
         if self._auth_dir is None or not oauth.signed_in(self._auth_dir, spec.name):
             raise AuthError(f"not signed in to {spec.name}: sign in from Settings → MCP Servers")
         return oauth.provider(spec, self._auth_dir)

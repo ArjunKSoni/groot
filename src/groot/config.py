@@ -687,6 +687,11 @@ class Settings(BaseSettings):
         return self.data_dir / "google-token.json"
 
     @property
+    def google_files_token_path(self) -> Path:
+        """The sign-in for Drive, Docs and Sheets, apart from calendar and mail."""
+        return self.data_dir / "google-files-token.json"
+
+    @property
     def chatgpt_auth_path(self) -> Path:
         """The ChatGPT sign-in: tokens read by the ChatGPT adapter alone."""
         return self.data_dir / "chatgpt-auth.json"
