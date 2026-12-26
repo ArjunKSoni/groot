@@ -153,7 +153,7 @@ final class ControlPointer {
     nonisolated static let speed = 2400.0
     nonisolated static let shortest = 0.12, longest = 0.35
     nonisolated static let frameRate = 60.0
-    nonisolated static let size = CGSize(width: 82, height: 42)
+    nonisolated static let size = CGSize(width: 32, height: 32)
     /// The space between it and the buddy it starts beside.
     nonisolated static let gap = 6.0
 
@@ -192,12 +192,6 @@ final class ControlPointer {
             }
             .fill(Palette.Seedling.leafLight)
             .stroke(Palette.Seedling.ink, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
-            Text("Groot").font(.system(size: 12, weight: .bold, design: .rounded))
-                .foregroundStyle(Palette.Seedling.ink)
-                .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(Palette.Seedling.leafLight, in: Capsule())
-                .overlay(Capsule().stroke(Palette.Seedling.ink, lineWidth: 1))
-                .offset(x: 20, y: 18)
         }.frame(width: Self.size.width, height: Self.size.height).shadow(color: .black.opacity(0.25), radius: 1, y: 1))
         return panel
     }()

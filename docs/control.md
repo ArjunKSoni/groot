@@ -28,7 +28,7 @@ a subscription, Groot stops and tells you. Groot doesn't download the media.
 
 ## Working alongside Groot
 
-A green arrow labelled **Groot** marks each click, scroll or drag. Your pointer
+A green arrow marks each click, scroll or drag. Your pointer
 stays yours: Groot sends its clicks and keys to the app itself and never moves
 your mouse. Clicks pass through the arrow, and it goes away when the step
 ends. Turn on **Always show Groot's pointer** (Settings → General, kept on this
