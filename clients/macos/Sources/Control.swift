@@ -128,8 +128,8 @@ final class Controller {
     /// The app is up: the pointer follows its setting from now on.
     func start() { pointer.start() }
 
-    /// The buddy appeared or went: with its setting on, the pointer does too.
-    func buddyShown(_ shown: Bool) { pointer.buddyShown = shown }
+    /// The buddy appeared there, or went (nil): with its setting on, the pointer does too.
+    func buddyMoved(to place: BuddyPlace?) { pointer.buddy = place }
 
     /// Whether a confirmation is waiting for the user's answer.
     var isAsking: Bool { confirmation != nil }

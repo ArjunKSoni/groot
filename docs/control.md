@@ -33,9 +33,9 @@ stays yours: Groot sends its clicks and keys to the app itself and never moves
 your mouse. Clicks pass through the arrow, and it goes away when the step
 ends. Turn on **Always show Groot's pointer** (Settings → General, kept on this
 Mac) to show it whenever the seedling is by your cursor (listening, thinking,
-working or speaking), and not while Groot is only in the menu bar. It waits
-where it last acted, or at first near the bottom-right corner of the main
-display, and moves in a straight line to each spot before Groot clicks, scrolls,
+working or speaking), and not while Groot is only in the menu bar. Each time
+the seedling appears it starts right beside it, stays where it last acted
+from then on, and moves in a straight line to each spot before Groot clicks, scrolls,
 drags or types there (a glide takes at most about a third of a second). Esc
 during a glide stops the step before it acts. The little seedling beside your
 own pointer is a separate activity indicator; with it off, the arrow shows only

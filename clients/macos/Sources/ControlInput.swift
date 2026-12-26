@@ -153,15 +153,20 @@ final class ControlPointer {
     nonisolated static let speed = 2400.0
     nonisolated static let shortest = 0.12, longest = 0.35
     nonisolated static let frameRate = 60.0
-    /// How far from the screen's bottom-right corner it waits before its first step.
-    nonisolated static let margin = CGSize(width: 120, height: 90)
+    nonisolated static let size = CGSize(width: 82, height: 42)
+    /// The space between it and the buddy it starts beside.
+    nonisolated static let gap = 6.0
 
     static var alwaysVisible: Bool { UserDefaults.standard.bool(forKey: alwaysVisibleKey) }
 
     private var visible = false
-    /// Whether the buddy is on screen.
-    var buddyShown = false {
-        didSet { follow() }
+    /// Where the buddy appeared, while it is on screen. The pointer starts beside
+    /// it each time, and goes wherever the steps take it from there.
+    var buddy: BuddyPlace? {
+        didSet {
+            if let buddy, oldValue == nil { position = Self.beside(buddy, displays: Display.all().map(\.bounds)) }
+            follow()
+        }
     }
     /// Whether it was to stay on screen between steps when last looked at.
     private var resident = false
@@ -169,7 +174,7 @@ final class ControlPointer {
     private var position: CGPoint?
     private lazy var panel: NSPanel = {
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 82, height: 42),
+            contentRect: NSRect(origin: .zero, size: Self.size),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -193,7 +198,7 @@ final class ControlPointer {
                 .background(Palette.Seedling.leafLight, in: Capsule())
                 .overlay(Capsule().stroke(Palette.Seedling.ink, lineWidth: 1))
                 .offset(x: 20, y: 18)
-        }.frame(width: 82, height: 42).shadow(color: .black.opacity(0.25), radius: 1, y: 1))
+        }.frame(width: Self.size.width, height: Self.size.height).shadow(color: .black.opacity(0.25), radius: 1, y: 1))
         return panel
     }()
 
@@ -211,26 +216,42 @@ final class ControlPointer {
     /// Whether it stays on screen between steps: with the setting on, while the buddy shows.
     nonisolated static func stays(setting: Bool, buddyShown: Bool) -> Bool { setting && buddyShown }
 
-    private var stays: Bool { Self.stays(setting: Self.alwaysVisible, buddyShown: buddyShown) }
+    private var stays: Bool { Self.stays(setting: Self.alwaysVisible, buddyShown: buddy != nil) }
 
     /// Shows or hides it as the setting and the buddy say. Any change to the app's settings
     /// calls this, so it does nothing when nothing about the pointer changed.
     private func follow() {
         defer { resident = stays }
-        if stays {
+        if stays, let buddy {
             let displays = Display.all().map(\.bounds)
-            guard let place = Self.resting(position, displays: displays), !visible || place != position else { return }
+            let place = Self.resting(position, buddy: buddy, displays: displays)
+            guard !visible || place != position else { return }
             show(at: place)
         } else if resident {
             dismiss()
         }
     }
 
-    /// Where it waits: where it last acted, or near the bottom-right corner of
-    /// the main display at first and when the display it was on is gone.
-    nonisolated static func resting(_ last: CGPoint?, displays: [CGRect]) -> CGPoint? {
+    /// Where it waits: where it last acted, or beside the buddy when the display
+    /// it was on is gone.
+    nonisolated static func resting(_ last: CGPoint?, buddy: BuddyPlace, displays: [CGRect]) -> CGPoint {
         if let last, displays.contains(where: { $0.contains(last) }) { return last }
-        return displays.first.map { CGPoint(x: $0.maxX - margin.width, y: $0.maxY - margin.height) }
+        return beside(buddy, displays: displays)
+    }
+
+    /// The spot beside the buddy: level with it on the side its bubble doesn't
+    /// open to, else just above it, which the bubble never covers either, else
+    /// wherever there is room on a display.
+    nonisolated static func beside(_ buddy: BuddyPlace, displays: [CGRect]) -> CGPoint {
+        let frame = buddy.frame
+        let level = frame.minY + max(0, min(frame.height, Seedling.size) - size.height) / 2
+        let left = CGPoint(x: frame.minX - gap - size.width, y: level)
+        let right = CGPoint(x: frame.maxX + gap, y: level)
+        let below = CGPoint(x: frame.minX, y: frame.maxY + gap)
+        let above = CGPoint(x: buddy.flipped ? frame.maxX - size.width : frame.minX, y: frame.minY - gap - size.height)
+        let spots = buddy.flipped ? [right, above, left, below] : [left, above, right, below]
+        let fitting = spots.first { spot in displays.contains { $0.contains(CGRect(origin: spot, size: size)) } }
+        return fitting ?? CGPoint(x: frame.midX, y: frame.midY)
     }
 
     func show(at point: CGPoint) {
@@ -324,6 +345,24 @@ enum ControlInputTests {
         let near = ControlPointer.path(from: from, to: CGPoint(x: 101, y: 100))
         let still = ControlPointer.path(from: from, to: from)
         let screens = [CGRect(x: 0, y: 0, width: 1000, height: 800), CGRect(x: 1000, y: 0, width: 1000, height: 800)]
+        let place = { (x: Double, flipped: Bool) in
+            BuddyPlace(frame: CGRect(x: x, y: 300, width: Seedling.size, height: Seedling.size), flipped: flipped)
+        }
+        let buddy = place(500, false), atLeft = place(30, false), onSecond = place(1500, false)
+        let atRight = place(970 - Seedling.size, true)
+        let started = ControlPointer.beside(buddy, displays: screens)
+        let startedRight = ControlPointer.beside(atRight, displays: [screens[0]])
+        let startedLeft = ControlPointer.beside(atLeft, displays: screens)
+        let inCorner = BuddyPlace(
+            frame: CGRect(x: 970 - Seedling.size, y: 30, width: Seedling.size, height: Seedling.size), flipped: true)
+        let startedCorner = ControlPointer.beside(inCorner, displays: [screens[0]])
+        let startedSecond = ControlPointer.beside(onSecond, displays: screens)
+        // Next to the buddy, never over it.
+        let touches = { (point: CGPoint, buddy: BuddyPlace) in
+            let own = CGRect(origin: point, size: ControlPointer.size)
+            return !own.intersects(buddy.frame)
+                && own.insetBy(dx: -ControlPointer.gap - 1, dy: -ControlPointer.gap - 1).intersects(buddy.frame)
+        }
         let buttons = [10.0, 30, 50].map { CGRect(x: $0, y: 10, width: 14, height: 14) }
 
         // Assert
@@ -352,13 +391,16 @@ enum ControlInputTests {
             ("the pointer stays while the buddy shows", ControlPointer.stays(setting: true, buddyShown: true)),
             ("not when only the menu bar icon does", !ControlPointer.stays(setting: true, buddyShown: false)),
             ("nor with its setting off", !ControlPointer.stays(setting: false, buddyShown: true)),
-            ("the pointer rests where it last acted", ControlPointer.resting(to, displays: screens) == to),
+            ("the pointer rests where it last acted", ControlPointer.resting(to, buddy: buddy, displays: screens) == to),
             ("on a second display too",
-             ControlPointer.resting(CGPoint(x: 1500, y: 50), displays: screens) == CGPoint(x: 1500, y: 50)),
-            ("in the main display's corner at first",
-             ControlPointer.resting(nil, displays: screens) == CGPoint(x: 880, y: 710)),
-            ("and when its display is gone",
-             ControlPointer.resting(CGPoint(x: 1500, y: 50), displays: [screens[0]]) == CGPoint(x: 880, y: 710)),
+             ControlPointer.resting(CGPoint(x: 1500, y: 50), buddy: buddy, displays: screens) == CGPoint(x: 1500, y: 50)),
+            ("beside the buddy when its display is gone",
+             ControlPointer.resting(CGPoint(x: 1500, y: 50), buddy: buddy, displays: [screens[0]]) == started),
+            ("it starts right beside the buddy", touches(started, buddy) && started.x < buddy.frame.minX),
+            ("just above it at the right edge", touches(startedRight, atRight) && startedRight.y < atRight.frame.minY),
+            ("and at the left edge", touches(startedLeft, atLeft) && startedLeft.y < atLeft.frame.minY),
+            ("beside it in a corner, with no room above", touches(startedCorner, inCorner) && startedCorner.x < inCorner.frame.minX),
+            ("on the display the buddy is on", touches(startedSecond, onSecond) && screens[1].contains(startedSecond)),
             ("a click on the close button", WindowButtons.index(at: CGPoint(x: 16, y: 16), in: buttons) == 0),
             ("a click between two takes the nearer", WindowButtons.index(at: CGPoint(x: 28, y: 16), in: buttons) == 1),
             ("a click just off the close button", WindowButtons.index(at: CGPoint(x: 8, y: 16), in: buttons) == 0),
