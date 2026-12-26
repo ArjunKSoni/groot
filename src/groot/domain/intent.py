@@ -54,6 +54,9 @@ STEER_WORDS = 5
 CORRECTION_WORDS = 8
 # A new command said over a running task, longer than this, is talk around the user.
 SWITCH_WORDS = 15
+# Someone who has said more than this is telling something, and stops to think
+# between sentences: a full stop there doesn't mean they are done.
+LONG_WORDS = 15
 
 _PUNCT = re.compile(r"[^\w\s']+")
 _FILLER = frozenset(
@@ -292,6 +295,10 @@ _DANGLING = frozenset(
         "because",
         "if",
     }
+)
+# Of those, the ones a whole sentence can end on: "close that.", "turn it on."
+_MAY_END = frozenset(
+    {"this", "that", "please", "in", "on", "at", "for", "with", "from", "about", "to", "of"}
 )
 
 
@@ -601,8 +608,10 @@ def without_queue_words(text: str) -> str:
 def pause_scale(partial: str) -> float:
     """How much of the usual end-of-turn pause to wait after these words.
 
-    Short for a steering phrase, shorter for a sentence the recognizer closed
-    with a full stop or question mark, longer for one that dangles.
+    Short for a steering phrase, shorter for a command or a sentence the
+    recognizer closed with a full stop or question mark, longer for one that
+    dangles. Recognizers that hear a sentence at once close everything with a
+    full stop, so alone it says little about a long or a dangling one.
     """
     stripped = partial.strip()
     words = normal(stripped).split()
@@ -615,9 +624,10 @@ def pause_scale(partial: str) -> float:
         return FASTEST
     if intent in (Intent.PAUSE, Intent.RESUME, Intent.END):
         return COMPLETE
+    closed = stripped.endswith((".", "?", "!"))
     if words[-1] in _DANGLING:
-        return UNFINISHED
-    if stripped.endswith((".", "?", "!")):
+        return 1.0 if closed and words[-1] in _MAY_END else UNFINISHED
+    if closed and (len(words) <= LONG_WORDS or not stripped.endswith(".")):
         return COMPLETE
     if len(words) >= 2 and words[0] in COMMAND_VERBS:
         # "open notes", "search youtube for lofi": recognizers seldom punctuate

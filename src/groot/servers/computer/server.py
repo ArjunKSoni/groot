@@ -34,7 +34,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, ImageContent, TextContent
 from pydantic import BaseModel, ConfigDict, Field
 
-from groot.domain.screen import NO_WINDOW, NOT_SHOWN, UNCHANGED
+from groot.domain.screen import CLOSING_LIMIT, NO_WINDOW, NOT_SHOWN, UNCHANGED
 from groot.domain.timing import HELPER, HELPER_STAGES
 from groot.servers.computer.helper import Helper, HelperReply
 
@@ -89,11 +89,17 @@ Done = Annotated[
     str,
     Field(
         min_length=1,
-        max_length=200,
+        max_length=CLOSING_LIMIT,
         description="Only on the task's last step: the closing line, such as "
         '"Opened Notes." If the step works, the task ends with it.',
     ),
 ]
+
+
+# Steps that are over once the screen has answered: when one ends the task,
+# nobody looks at what the screen does next. The others still have something to
+# check then (the text in the field, a window that has yet to open).
+_OVER_ON_CHANGE = frozenset({"click", "drag", "key", "move_window", "open_url", "scroll"})
 
 
 class _Step(BaseModel):
@@ -225,7 +231,7 @@ def build_server(helper: Helper) -> MCPServer:
     )
 
     async def step(command: dict[str, Any], done: str | None = None) -> CallToolResult:
-        return as_result(await helper.send(command), done=done)
+        return as_result(await helper.send(ending(command, done)), done=done)
 
     async def note(command: dict[str, Any]) -> CallToolResult:
         """A step that needs no screenshot back: the overlay, focus, the window list."""
@@ -437,6 +443,7 @@ def build_server(helper: Helper) -> MCPServer:
         notes: list[str] = []
         timings: dict[str, int] = {}
         reply: HelperReply | None = None
+        commands[-1] = ending(commands[-1], done)
         for number, command in enumerate(commands, start=1):
             unseen = {} if number == len(commands) else {"observe": False}
             try:
@@ -731,6 +738,14 @@ def batch_command(step: BatchStep) -> dict[str, Any]:
             return url_command(step)
         case FocusWindowStep():
             return window_command(step)
+
+
+def ending(command: dict[str, Any], done: str | None) -> dict[str, Any]:
+    """The task's last step: the helper waits until the screen has changed, and
+    no longer for it to hold still."""
+    if done is None or command["action"] not in _OVER_ON_CHANGE:
+        return command
+    return command | {"until": "change"}
 
 
 def _add(total: dict[str, int], more: dict[str, int]) -> None:

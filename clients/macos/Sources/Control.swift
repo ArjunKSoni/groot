@@ -69,6 +69,8 @@ final class Controller {
     private let overlay = AnnotationOverlay()
     /// Where this step's time went, for the service's `groot perf`.
     private var settleTime = Duration.zero
+    /// Whether this step ends the task: nobody looks at what the screen does after it.
+    private var endsTask = false
     private var captureTime = Duration.zero
 
     /// Steps that answer with a note alone unless asked for the screen: they
@@ -167,6 +169,7 @@ final class Controller {
     func handle(_ command: JSON) async -> JSON {
         settleTime = .zero
         captureTime = .zero
+        endsTask = command["until"] as? String == "change"
         changedScreen = true
         let started = ContinuousClock.now
         let action = command["action"] as? String ?? "?"
@@ -1311,7 +1314,8 @@ final class Controller {
             return note
         }
         let changed = try await watch.settle(
-            on: { [self] in taskDisplay(Display.all(), windows: ControlWindow.visible())?.id }, patience: patience,
+            on: { [self] in taskDisplay(Display.all(), windows: ControlWindow.visible())?.id },
+            patience: endsTask ? patience.untilChange : patience,
             check: { [self] in try checkActive() })
         return changed ? note : "\(note) The screen didn't change."
     }
@@ -1611,6 +1615,7 @@ enum GeometryTests {
         let inZoom = try? zoomed.point(x: 40, y: 20)
         let outside = (try? zoomed.point(x: 400, y: 0)) == nil
         let back = zoomed.pixel(of: CGPoint(x: bounds.minX + 220, y: bounds.minY + 110))
+        let ending = Patience.opening.untilChange
 
         // Assert
         let checks = [
@@ -1618,6 +1623,11 @@ enum GeometryTests {
             ("zoom pixel to point", inZoom == CGPoint(x: bounds.minX + 220, y: bounds.minY + 110)),
             ("zoom refuses pixels past its edge", outside),
             ("point back to zoom pixel", back.x == 40 && back.y == 20),
+            (
+                "the last step gets as long to do something, and no longer after it has",
+                ending.react == Patience.opening.react && ending.limit == Patience.opening.limit
+                    && ending.quiet == .zero && ending.afterChange == .zero
+            ),
         ]
         for (name, ok) in checks { print("\(ok ? "ok  " : "FAIL") geometry: \(name)") }
         return checks.allSatisfy { $0.1 }

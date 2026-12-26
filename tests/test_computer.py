@@ -1091,6 +1091,42 @@ async def test_a_step_that_did_not_visibly_work_does_not_end_the_task(note: str)
     assert result.finished is None
 
 
+@pytest.mark.parametrize(
+    ("tool", "arguments", "waits"),
+    [
+        ("click", {"x": 1, "y": 2}, "change"),
+        ("open_url", {"url": "https://example.com"}, "change"),
+        # What these did can only be told once the screen is still.
+        ("type_text", {"text": "hi"}, None),
+        ("open_app", {"name": "Notes"}, None),
+    ],
+)
+async def test_only_a_step_that_ends_the_task_stops_waiting_once_the_screen_changed(
+    tool: str, arguments: dict[str, object], waits: str | None
+) -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    await call(helper, tool, {**arguments, "done": "Done with it."})
+    await call(helper, tool, arguments)
+
+    # Assert
+    assert [command.get("until") for command in helper.commands] == [waits, None]
+
+
+async def test_only_the_last_of_several_steps_stops_waiting_once_the_screen_changed() -> None:
+    # Arrange
+    helper = FakeHelper()
+    steps = [{"action": "press_key", "key": "tab"}, {"action": "press_key", "key": "return"}]
+
+    # Act
+    await call(helper, "do_steps", {"steps": steps, "done": "Sent."})
+
+    # Assert
+    assert [command.get("until") for command in helper.commands] == [None, "change"]
+
+
 async def test_a_step_without_a_done_line_does_not_end_the_task() -> None:
     # Act
     result = await call(FakeHelper(), "click", {"x": 1, "y": 2})

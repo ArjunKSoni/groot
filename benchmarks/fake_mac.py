@@ -37,15 +37,18 @@ class FakeMac:
         self.steps = 0
         self.reset()
 
-    def reset(self, *, showing: str | None = None) -> None:
+    def reset(self, *, showing: str | None = None, watching: bool = False) -> None:
         self.app, self.page, self.query = "Finder", "desktop", ""
         self.playing: int | None = None
+        self.paused = self.full_screen = False
         self.notes: list[str] = []
         self.typed = ""
         self.focused = False
         self.steps = 0
         if showing is not None:
             self._go(f"https://www.youtube.com/results?search_query={showing}")
+        if watching:
+            self.page, self.playing = "watch", 0
 
     @property
     def videos(self) -> tuple[str, ...]:
@@ -99,6 +102,8 @@ class FakeMac:
 
     def _key(self, command: dict[str, Any]) -> str:
         key, held = command["key"].lower(), command["modifiers"]
+        if self.page == "watch":
+            return self._watch_key(key, held)
         if self.page == "notes" and key == "n" and held:
             self.notes.append("")
             self.focused = True
@@ -106,6 +111,21 @@ class FakeMac:
             self.page, self.query, self.typed = "results", self.typed, ""
         elif self.page == "notes" and key == "return" and self.notes:
             self.notes[-1] += "\n"
+        return "Pressed."
+
+    def _watch_key(self, key: str, held: list[str]) -> str:
+        if held == ["command"] and key == "w":
+            self.page = "home"
+        elif held == ["command"] and key in ("[", "left"):
+            self.page = "results"
+        elif not held and key in ("k", "space"):
+            self.paused = not self.paused
+        elif (not held and key == "f") or (key == "f" and set(held) == {"command", "control"}):
+            self.full_screen = not self.full_screen
+        elif key == "escape":
+            self.full_screen = False
+        else:
+            return "Pressed. The screen didn't change."
         return "Pressed."
 
     def _type(self, command: dict[str, Any]) -> str:
@@ -125,6 +145,17 @@ class FakeMac:
             return "Clicked."
         if self.page in ("results", "home") and ("search" in named or (y or 999) < 110):
             self.focused = True
+            return "Clicked."
+        if self.page == "watch":
+            x = command.get("x") or 0
+            if "full" in named or (y is not None and 650 < y < 720 and x > 980):
+                self.full_screen = not self.full_screen
+            elif "back" in named or (y is not None and y < 60 and x < 60):
+                self.page = "results"
+            elif named in ("pause", "play", "player") or (y is not None and 130 < y < 720):
+                self.paused = not self.paused
+            else:
+                return "Clicked. The screen didn't change."
             return "Clicked."
         if self.page == "results":
             titled = [i for i, t in enumerate(self.videos) if named and named[:20] in t.lower()]
@@ -163,9 +194,17 @@ class FakeMac:
                     text(390, y + 10, title, 28)
                     text(390, y + 54, f"{row + 1} month ago - 1.{row}M views", 20, "#666")
             elif self.page == "watch" and self.playing is not None:
-                draw.rectangle((60, 130, 1060, 720), fill="#123")
-                text(80, 660, "Pause   0:03 / 12:40   (playing)", 24, "white")
-                text(60, 740, self.videos[self.playing], 32)
+                wide = (0, 28, WIDTH, HEIGHT) if self.full_screen else (60, 130, 1060, 720)
+                draw.rectangle(wide, fill="#123")
+                state = (
+                    "Play   0:03 / 12:40   (paused)"
+                    if self.paused
+                    else ("Pause   0:03 / 12:40   (playing)")
+                )
+                text(80, wide[3] - 60, state, 24, "white")
+                text(wide[2] - 80, wide[3] - 60, "[ ]", 24, "white")
+                if not self.full_screen:
+                    text(60, 740, self.videos[self.playing], 32)
         else:
             text(600, 480, "Desktop", 30, "#567")
         out = io.BytesIO()
