@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from groot.agent.background import Front
 from groot.agent.loop import AgentLoop, AgentRun, Conversation, Outcome
 from groot.agent.plan import REMIND_EVERY, STUCK_AFTER
 from groot.config import Settings
@@ -169,6 +170,36 @@ async def test_the_transcript_starts_over_from_what_was_written_down(settings: S
     assert "bucket &lt;b&gt;" in restarted
     assert r.provider.user_images[2] is not None
     assert r.conversation.state.read_untrusted
+
+
+async def test_starting_over_in_the_background_leaves_the_mac_alone(settings: Settings) -> None:
+    # Arrange
+    front = Front(lambda: True)
+    front.leave("Later.")
+    async with rig(settings, start_over_tokens=30) as r:
+        r.provider.turns = [
+            r.plan("Buckets", "Machines"),
+            r.finish(1, "2 buckets"),
+            r.finish(2, "none"),
+            text_turn("Done."),
+        ]
+
+        # Act
+        result = await r.loop.run(
+            "check my cloud project",
+            r.conversation,
+            now=NOW,
+            request_id="r1",
+            task_id=r.task_id,
+            can_control=True,
+            progress=AgentRun(controlled=True),
+            front=front,
+        )
+
+    # Assert
+    assert result.answer == "Done."
+    assert len(r.provider.user_texts) > 1
+    assert not any(r.provider.user_images)
 
 
 async def test_the_model_is_reminded_to_write_down_what_it_sees(settings: Settings) -> None:

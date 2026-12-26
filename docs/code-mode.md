@@ -130,7 +130,7 @@ the way the model reaches some of the tools is new.
 3. On a Mac, the system's sandbox denies that process everything but reading
    itself and the system's libraries. On Linux this layer is missing.
 
-One run gets 5 seconds of computing, 90 seconds in all, 128 MB, 60 tool calls
+One run gets 30 seconds of computing, 90 seconds in all, 128 MB, 60 tool calls
 and 20,000 characters to return, and each call up to 100,000 characters of
 arguments. Starting one takes a few milliseconds.
 

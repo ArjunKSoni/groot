@@ -1,7 +1,7 @@
 """Tasks on disk: one SQLite file, owned by the tasks server.
 
 A task is one thing the user asked Groot to do: its title, where it stands
-(queued, active, paused, done, failed, stopped by the user, or interrupted when
+(queued, active, paused, in the background, done, failed, stopped by the user, or interrupted when
 Groot went away), the corrections the user made
 while it ran, the progress notes the model left and, for a long one, its plan:
 the parts, and what each turned up. Context notes belong to no
@@ -60,6 +60,8 @@ class Status(StrEnum):
     QUEUED = "queued"
     ACTIVE = "active"
     PAUSED = "paused"
+    # It goes on while the user does something else.
+    BACKGROUND = "background"
     DONE = "done"
     FAILED = "failed"
     # The user stopped it.
@@ -68,7 +70,7 @@ class Status(StrEnum):
     INTERRUPTED = "interrupted"
 
 
-OPEN = (Status.QUEUED, Status.ACTIVE, Status.PAUSED)
+OPEN = (Status.QUEUED, Status.ACTIVE, Status.PAUSED, Status.BACKGROUND)
 # An open task untouched this long has no run behind it any more (a pause
 # itself ends after 10 minutes).
 STALE_AFTER = timedelta(minutes=30)
@@ -227,25 +229,26 @@ class TaskStore:
         )
         return [_note(r) for r in rows]
 
-    def close_open(self, now: datetime, *, idle: timedelta = STALE_AFTER) -> int:
+    def close_open(self, now: datetime, *, idle: timedelta = STALE_AFTER) -> list[Task]:
         """Tasks left open by a service that has gone were cut off, and so was
-        any untouched for `idle`. The rest belong to the service that is running
-        while a CLI command starts its own copy of this server."""
+        any untouched for `idle`: returned as they were. The rest belong to the service
+        that is running while a CLI command starts its own copy of this server."""
         marks = ",".join("?" * len(OPEN))
         rows = self._conn.execute(
             f"SELECT id, owner, updated_at FROM tasks WHERE status IN ({marks})", OPEN
         ).fetchall()
         left = [
-            row["id"]
+            task
             for row in rows
             if row["updated_at"] < _utc(now - idle) or not is_elsewhere(row["owner"])
+            if (task := self.get(row["id"])) is not None
         ]
         with self._conn:
             self._conn.executemany(
                 "UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?",
-                [(Status.INTERRUPTED.value, _utc(now), task_id) for task_id in left],
+                [(Status.INTERRUPTED.value, _utc(now), task.id) for task in left],
             )
-        return len(left)
+        return left
 
     def purge(self, before: datetime) -> None:
         """Drops finished tasks and context notes last touched before `before`."""

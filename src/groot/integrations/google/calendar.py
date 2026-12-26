@@ -31,7 +31,11 @@ class GoogleCalendarSource:
         events: dict[str, CalendarEvent] = {}
         async with self._mcp.session() as session:
             for calendar_id in self._calendar_ids:
-                raw = await list_raw_events(session, calendar_id, start, end, self._tz, query)
+                try:
+                    raw = await list_raw_events(session, calendar_id, start, end, self._tz, query)
+                except ToolError as exc:
+                    # Never the others alone: a day would look free that isn't.
+                    raise ToolError(f"calendar {calendar_id}: {exc}") from exc
                 for item in raw:
                     events.setdefault(item["id"], parse_event(item, self._tz, calendar_id))
         return sorted(events.values(), key=lambda event: event.bounds(self._tz)[0])

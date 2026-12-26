@@ -13,6 +13,7 @@ from mcp import MCPError
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from groot.agent.background import BACKGROUND_WORK
 from groot.agent.code import RUN_CODE, CodeMode, kept_for_code
 from groot.agent.loop import CODE_PROPOSALS, AgentLoop, AgentRun, Outcome
 from groot.agent.steering import Steering
@@ -215,7 +216,7 @@ async def test_a_big_added_server_is_named_not_listed_and_the_rest_stays_as_it_w
     offered = {tool.name: tool for tool in provider.tools}
     assert not [name for name in offered if name.startswith("tickets__")]
     own = [spec for spec in rig.hub.specs() if not spec.name.startswith("tickets__")]
-    assert [spec for spec in provider.tools if spec.name != RUN_CODE] == own
+    assert [t for t in provider.tools if t.name not in (RUN_CODE, BACKGROUND_WORK)] == own
     assert "computer__click" in offered
     (system,) = provider.systems
     assert "tickets__list_issues(page: int = 1)" in system

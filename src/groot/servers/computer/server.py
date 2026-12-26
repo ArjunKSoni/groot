@@ -516,7 +516,8 @@ def build_server(helper: Helper) -> MCPServer:
         display: DisplayNumber | Literal["next"], done: Done | None = None
     ) -> CallToolResult:
         """Move the task app's front window to another display: its number (1 is the
-        main one) or "next". It is centred there and shrunk to fit."""
+        main one) or "next". It is centred there and shrunk to fit. A full-screen
+        window can't move: leave full screen first (control+command+f)."""
         return await step({"action": "move_window", "display": display}, done)
 
     @server.tool()
@@ -853,4 +854,6 @@ def checked_url(url: str) -> str:
     parts = urlsplit(url.strip())
     if parts.scheme not in ("http", "https") or not parts.netloc:
         raise ToolError("only http and https addresses can be opened")
-    return parts.geturl()
+    if re.search(r"\s", parts.netloc):
+        raise ToolError(f"“{parts.netloc}” has a space in it: write the site's name without one")
+    return re.sub(r"\s", "%20", parts.geturl())

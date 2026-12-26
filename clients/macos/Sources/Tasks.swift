@@ -1,7 +1,8 @@
 // The task list, a mode of the Groot panel: what is queued or running, then the
 // latest finished, each with its corrections and progress notes, and the context
-// Groot saved for later tasks. It only shows what `groot tasks` lists: a running
-// task is changed by talking to it (control.md).
+// Groot saved for later tasks. It shows what `groot tasks` lists: a running task
+// is changed by talking to it (control.md), and one that goes on in the background
+// can also be stopped here.
 
 import SwiftUI
 
@@ -36,7 +37,8 @@ struct GrootTask: Decodable, Identifiable {
     let notes: [Note]
     let plan: [Part]
 
-    var isOpen: Bool { ["queued", "active", "paused"].contains(status) }
+    var isOpen: Bool { ["queued", "active", "paused", "background"].contains(status) }
+    var isInBackground: Bool { status == "background" }
 
     /// Where it stands, in words.
     var standing: String {
@@ -44,6 +46,7 @@ struct GrootTask: Decodable, Identifiable {
         case "queued": "Queued"
         case "active": "Running"
         case "paused": "Paused"
+        case "background": "In the background"
         case "done": "Done"
         case "failed": "Failed"
         case "stopped": "You stopped it"
@@ -57,6 +60,7 @@ struct GrootTask: Decodable, Identifiable {
         case "queued": "clock"
         case "active": "play.circle.fill"
         case "paused": "pause.circle.fill"
+        case "background": "arrow.triangle.2.circlepath"
         case "done": "checkmark.circle.fill"
         case "stopped": "stop.circle"
         default: "exclamationmark.circle.fill"
@@ -89,6 +93,13 @@ final class TaskModel: ObservableObject {
         problem = nil
         self.board = board
     }
+
+    /// Stops one that goes on in the background.
+    func stop(_ task: GrootTask) async {
+        // It may just have ended by itself: the list says so.
+        _ = await Groot.run(["tasks", "stop", task.id])
+        await refresh()
+    }
 }
 
 struct TaskList: View {
@@ -105,7 +116,9 @@ struct TaskList: View {
             } else {
                 FittedScroll {
                     VStack(alignment: .leading, spacing: 12) {
-                        ForEach(board.tasks) { TaskRow(task: $0) }
+                        ForEach(board.tasks) { task in
+                            TaskRow(task: task) { Task { await model.stop(task) } }
+                        }
                         if !board.context.isEmpty {
                             Text("Saved for later tasks").font(Typeface.key).foregroundStyle(.secondary)
                             ForEach(board.context) { note in
@@ -126,6 +139,7 @@ struct TaskList: View {
 
 private struct TaskRow: View {
     let task: GrootTask
+    let stop: () -> Void
 
     private var tint: Color {
         if ["failed", "interrupted"].contains(task.status) { return Palette.problem }
@@ -154,8 +168,11 @@ private struct TaskRow: View {
                 Text(task.standing).font(Typeface.detail).foregroundStyle(tint)
                 Text(task.updated).font(Typeface.detail).foregroundStyle(.secondary)
             }
+            if task.isInBackground {
+                Button("Stop", action: stop).buttonStyle(.secondary)
+            }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: task.isInBackground ? .contain : .combine)
     }
 }
 

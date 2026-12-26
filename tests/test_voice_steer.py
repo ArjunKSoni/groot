@@ -34,6 +34,8 @@ def listener(
         ("No, the other one.", [("No, the other one.", Intent.CORRECTION)]),
         ("then open my calendar", [("then open my calendar", Intent.QUEUE)]),
         ("Groot, also mute the tab", [("also mute the tab", Intent.REQUEST)]),
+        ("Groot, close the Groot tab", [("close the Groot tab", Intent.REQUEST)]),
+        ("Groot, stop! Groot, stop!", [("stop!", Intent.STOP)]),
         ("and then he said the meeting moved to Friday", []),
         ("did you see the game last night", []),
         ("mm okay", []),
@@ -184,7 +186,7 @@ def test_the_pause_never_drops_below_the_floor() -> None:
     assert used == 0.3
 
 
-def switching(steered: list[tuple[str, Intent]], switched: list[str]) -> SteerListener:
+def switching(steered: list[tuple[str, Intent]], switched: list[tuple[str, bool]]) -> SteerListener:
     return SteerListener(
         microphone=cast(Microphone, None),
         transcriber=cast(Transcriber, None),
@@ -194,21 +196,21 @@ def switching(steered: list[tuple[str, Intent]], switched: list[str]) -> SteerLi
         wake=[["groot"]],
         steer=lambda text, intent: steered.append((text, intent)),
         emit=lambda event: None,
-        switch=switched.append,
+        switch=lambda text, make_way: switched.append((text, make_way)),
     )
 
 
 def test_an_armed_conversation_switches_to_a_new_command() -> None:
     # Arrange
     steered: list[tuple[str, Intent]] = []
-    switched: list[str] = []
+    switched: list[tuple[str, bool]] = []
     hearing = switching(steered, switched)
 
     # Act
     hearing.heard("open Slack instead")
 
     # Assert
-    assert switched == ["open Slack instead"]
+    assert switched == [("open Slack instead", True)]
     assert steered == []
 
 
@@ -225,7 +227,7 @@ def test_steering_words_still_steer_when_switching_is_on(
 ) -> None:
     # Arrange
     steered: list[tuple[str, Intent]] = []
-    switched: list[str] = []
+    switched: list[tuple[str, bool]] = []
     hearing = switching(steered, switched)
 
     # Act
@@ -239,7 +241,7 @@ def test_steering_words_still_steer_when_switching_is_on(
 def test_talk_around_the_user_does_not_switch_the_task() -> None:
     # Arrange
     steered: list[tuple[str, Intent]] = []
-    switched: list[str] = []
+    switched: list[tuple[str, bool]] = []
     hearing = switching(steered, switched)
 
     # Act
@@ -250,7 +252,7 @@ def test_talk_around_the_user_does_not_switch_the_task() -> None:
     assert steered == []
 
 
-def continuing(switched: list[str], asked: str) -> SteerListener:
+def continuing(switched: list[tuple[str, bool]], asked: str) -> SteerListener:
     return SteerListener(
         microphone=cast(Microphone, None),
         transcriber=cast(Transcriber, None),
@@ -260,28 +262,29 @@ def continuing(switched: list[str], asked: str) -> SteerListener:
         wake=[["groot"]],
         steer=lambda text, intent: None,
         emit=lambda event: None,
-        switch=switched.append,
+        switch=lambda text, make_way: switched.append((text, make_way)),
         asked=asked,
     )
 
 
 def test_the_rest_of_a_paused_sentence_is_asked_with_its_start() -> None:
     # Arrange
-    switched: list[str] = []
+    switched: list[tuple[str, bool]] = []
     hearing = continuing(switched, "Open the Jira board.")
 
     # Act
     hearing.heard("and assign this ticket to me")
 
     # Assert
-    assert switched == ["Open the Jira board and assign this ticket to me"]
+    # The first half isn't work of its own to go on with.
+    assert switched == [("Open the Jira board and assign this ticket to me", False)]
 
 
 def test_a_late_continuation_is_not_joined_to_the_question(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Arrange
-    switched: list[str] = []
+    switched: list[tuple[str, bool]] = []
     hearing = continuing(switched, "open the Jira board")
     monkeypatch.setattr(steer, "CONTINUE_SECONDS", -1.0)
 

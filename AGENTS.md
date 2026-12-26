@@ -55,10 +55,13 @@ slower (`docs/code-mode.md`).
 
 ### Made Tools Are Data, Run In The Sandbox
 
-When Groot is missing something, the model writes a small script with `make_tool`
+When Groot is missing something, the model asks for a small script with `make_tool`
 and runs it later with `run_made_tool` (`agent/made.py`, `docs/made-tools.md`). The
-toolbox server (`servers/toolbox/`) keeps it; it never runs one. A script gets only
-the Groot tools named in its `uses`, each call through `_execute`, and for approved
+script is written by the model chosen for that (`tool_writer`, `agent/writer.py`), asked
+with no tools and given only the task, never the conversation: what it returns is
+checked like anything a model writes. When a trial has read other people's text, the
+next writing counts as made after it. The toolbox server (`servers/toolbox/`) keeps a
+tool; it never runs one. A script gets only the Groot tools named in its `uses`, each call through `_execute`, and for approved
 websites and folders the gate's `fetch`, `list_files` and `read_file`
 (`servers/toolbox/gate.py`): internal tools, called only by the runner, which adds
 the tool's id outside the script; the server checks what is approved on every call.
@@ -85,9 +88,11 @@ The loop depends on `llm/base.py` and never imports a vendor SDK. Vendor code
 lives only in its adapter (`llm/anthropic.py`, `llm/openai.py`, `llm/chatgpt.py` with
 its sign-in in `llm/chatgpt_auth.py` and open connection in
 `llm/chatgpt_connection.py`, `llm/openai_compatible.py` for OCP and other Chat
-Completions servers). A new provider is a new
-adapter plus one line in `llm/registry.py`. Adapters keep the vendor-format
-transcript inside their `LLMSession` and replay assistant turns unchanged.
+Completions servers, `llm/agent_cli.py` for Claude Code and Codex, the only code that
+starts them). A new provider is a new adapter plus one line in `llm/registry.py`.
+Using the same provider with other settings goes through `with_settings`, never a second
+instance: two could renew one sign-in at once and end it. Adapters keep the
+vendor-format transcript inside their `LLMSession` and replay assistant turns unchanged.
 
 ### Every Trigger Is An Event
 
@@ -97,6 +102,21 @@ logic. Voice (`voice/`) only turns speech into a question and an answer into
 speech, on the user's Mac; the question then travels like a typed one. The
 helper's screen capture and fill only move text: what to say and type is
 decided by the service.
+
+### The User Never Waits For Groot
+
+Anything that can take long goes on in the background, and the user is told once it is
+done. There is one mechanism for it, never one per feature: a run leaves its `Front`
+(`agent/background.py`), and its answer reaches the client through `core/finished.py`.
+It leaves by itself after `background_after_seconds`; code that knows it will be long
+(as `_make_tool` does) calls `front.leave`. A run may leave only when a client is there to
+tell, and never after it has acted on the Mac. In the background it has the same checks
+and fewer powers: `_may_go` refuses the Mac and fills, so never give it another way to
+them. What the user says to it passes on in their own words only. Something new they say
+makes way (`make_way`); only their stop ends it. Nothing in `handle` or in a client may
+hold up the next question, and no scheduled job another. So calls to a server overlap: one
+of Groot's own that keeps something on disk is a `LocalServer` (`servers/local.py`), whose
+plain functions take turns. Make a tool `async` only when it waits for something elsewhere.
 
 ### Writes Are Proposals
 
@@ -216,6 +236,9 @@ code for one question, and the made tools kept for next time.
 - Settings → Privacy (`core/privacy.py`) lists what is kept as counts and dates, never
   contents. Deleting the journal or the trace there is the user's own click: never a
   tool. Something new that keeps the user's words must be listed there.
+- Answers of work in the background wait for their client in memory only, never in a
+  file or a log. `GET /finished` gives them to the device that asked: a random id in the
+  data folder (`client.device_id`), which says nothing about the machine or the user.
 - Mail-derived rows are deleted after `retention_days` (`core/jobs/purge.py`).
 - What a made tool returned on its timer is never kept: a digest tells one result
   from the next. Logs name a made tool by its id only.

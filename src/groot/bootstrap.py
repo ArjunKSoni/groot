@@ -1,10 +1,11 @@
 """Composition root: the one place that wires settings, storage, tools, model and jobs."""
 
 import logging
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
+from functools import partial
 
 from groot.agent.code import CodeMode, kept_for_code
 from groot.agent.loop import AgentLoop
@@ -13,6 +14,7 @@ from groot.agent.plan import START_OVER_TOKENS
 from groot.config import Settings
 from groot.core.actions import ActionExecutor
 from groot.core.events import JobName
+from groot.core.finished import Finished
 from groot.core.handler import EventHandler
 from groot.core.history import History
 from groot.core.jobs.base import Job
@@ -31,8 +33,9 @@ from groot.core.toolbox import Toolbox, after_confirming
 from groot.core.workspaces import Workspaces
 from groot.errors import ConfigError
 from groot.integrations.google.files import GoogleFiles
+from groot.llm.base import StructuredModel
 from groot.llm.openai_compatible import local_text_provider
-from groot.llm.registry import build_provider
+from groot.llm.registry import build_provider, build_writer
 from groot.notify.registry import build_notifier
 from groot.storage.actions import ActionStore
 from groot.storage.database import connect
@@ -60,6 +63,7 @@ class Services:
     toolbox: Toolbox
     privacy: Privacy
     workspaces: Workspaces
+    finished: Finished
 
 
 @asynccontextmanager
@@ -109,11 +113,13 @@ def code_mode(settings: Settings, hub: ToolHub, sandbox: Sandbox | None) -> Code
     return CodeMode(hub, sandbox)
 
 
-async def made_tools(settings: Settings, hub: ToolHub, sandbox: Sandbox | None) -> MadeTools | None:
+async def made_tools(
+    settings: Settings, hub: ToolHub, sandbox: Sandbox | None, writer: Callable[[], StructuredModel]
+) -> MadeTools | None:
     """The tools Groot makes for itself, when that is on and they can run."""
     if sandbox is None or not makes_tools(settings, hub):
         return None
-    made = MadeTools(hub, sandbox)
+    made = MadeTools(hub, sandbox, writer, settings.tz)
     await made.refresh()
     return made
 
@@ -212,7 +218,8 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                         writes=writes,
                         profile_path=settings.profile_path,
                     )
-                made = await made_tools(settings, hub, sandbox)
+                writer = partial(build_writer, settings, provider)
+                made = await made_tools(settings, hub, sandbox, writer)
                 agent = AgentLoop(
                     provider,
                     hub,
@@ -237,9 +244,20 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                     )
                 board = TaskBoard(hub)
                 workspaces = Workspaces(hub, settings.workspace_files)
+                finished = Finished()
                 handler = EventHandler(
-                    settings, agent, request_log, jobs, board, trace, journal, local=local
+                    settings,
+                    agent,
+                    request_log,
+                    jobs,
+                    board,
+                    trace,
+                    journal,
+                    local=local,
+                    finished=finished,
                 )
+                await handler.tell_cut_off()
+                stack.push_async_callback(handler.close)
                 yield Services(
                     handler=handler,
                     request_log=request_log,
@@ -269,6 +287,7 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                         handler.forget_conversation,
                     ),
                     workspaces=workspaces,
+                    finished=finished,
                 )
     finally:
         conn.close()

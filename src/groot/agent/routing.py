@@ -11,8 +11,8 @@ import re
 from enum import StrEnum
 
 from groot.agent.instant import installed_app, is_browser, phrase
-from groot.agent.made import MAKE_TOOL, RUN_MADE_TOOL, TOOLBOX
 from groot.domain.intent import SITES, normal
+from groot.domain.made import MAKE_TOOL, RUN_MADE_TOOL, TOOLBOX
 from groot.llm.base import ToolSpec
 from groot.tools.hub import SEPARATOR
 

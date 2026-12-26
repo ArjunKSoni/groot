@@ -48,7 +48,7 @@ Apps opened at login get a bare `PATH`, so `build.sh` records where `node` and
 | **⌥⇧Space** | Type a question in the Groot panel. Tick "Include the … window" to send the window you were in. |
 | **⌥⇧T** | Show your to-do list. |
 | **⌥⇧B** | Turn the buddy, the seedling by your cursor, off or on. |
-| **Esc** | Stop an answer. Taken only while Groot is answering. |
+| **Esc** | Stop an answer. Taken only while Groot is answering or telling you what it finished. |
 
 If another app already owns a shortcut, the helper adds ⌃ to it (⌃⌥/ for ⌥/); its
 menu shows the real keys.
@@ -58,7 +58,9 @@ menu shows the real keys.
 1. Press **⌥⇧/** or choose **Arm Groot**. The arming sound plays once the
    microphone opens. Unrelated speech is discarded on the device.
 2. Say **“Groot”** or **“Hey Groot”** and wait for the listening sound, or
-   ask **“Groot, what’s on tomorrow?”** in one breath. A 1.2-second pause
+   ask **“Groot, what’s on tomorrow?”** in one breath. What follows the name is
+   the request, a second “Groot” in it included (“Groot, open the Groot repo”),
+   and the microphone stays open if you pause after the name. A 1.2-second pause
    ends a turn (`voice_pause_seconds`), with a 30-second limit after speech
    begins. Words start a turn; once started, the pause is timed from your
    voice, since recognizers report words late and in bursts. Sound with no
@@ -94,7 +96,7 @@ menu shows the real keys.
    that would answer you: if the words weren't meant for it, it says nothing,
    does nothing and waits for its name again. Start with “Groot” when you want
    to be sure. The first thing you say after its name always counts as meant for it.
-4. Say **“that’s all”** or **“thanks Groot”**, or stay quiet for 20 seconds.
+4. Say **“that’s all”**, **“thanks Groot”** or **“stop listening”**, or stay quiet for 20 seconds.
    Groot waits for the wake phrase again, keeping the conversation.
 5. Press **⌥⇧/** again or choose **Disarm Groot** to close the microphone.
    Arming and disarming end the conversation; the next one still knows what you
@@ -134,7 +136,8 @@ An armed session is built to keep up with you:
   YouTube, show a place on the map, directions, pictures, press a key, close
   the tab, zoom. An app name Groot can't open goes to the model instead.
 - **A new command replaces the task.** Say "open Slack instead" while Groot
-  is busy and it stops the current task straight away and does the new one.
+  is busy and it does the new one straight away. What it was doing goes on [in the
+  background](control.md#work-in-the-background), unless it was acting on your Mac: that stops.
   "Stop", "wait", "no, the other one" and "then …" still steer the task as
   before. Only short requests put as commands ("open…", "can you…") count:
   questions and longer talk around you ("what do you want for dinner?") are

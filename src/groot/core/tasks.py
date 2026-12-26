@@ -18,6 +18,7 @@ TRACK_TOOL = "tasks__track_task"
 UPDATE_TOOL = "tasks__update_task"
 CORRECTION_TOOL = "tasks__add_correction"
 DROP_TOOL = "tasks__drop_task"
+CUT_OFF_TOOL = "tasks__cut_off_tasks"
 
 
 class TaskBoard:
@@ -44,6 +45,13 @@ class TaskBoard:
     async def drop(self, task_id: str) -> None:
         """Forgets a task opened for words that were not meant for Groot."""
         await self._hub.call_internal_json(DROP_TOOL, {"task_id": task_id})
+
+    async def cut_off(self) -> list[str]:
+        """What went on in the background when Groot last went away, by title."""
+        if not self._on:
+            return []
+        titles: list[str] = (await self._hub.call_internal_json(CUT_OFF_TOOL, {}))["titles"]
+        return titles
 
     async def listing(self) -> dict[str, Any]:
         """The board as the helper and `groot tasks` show it."""

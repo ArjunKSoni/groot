@@ -14,9 +14,11 @@ from groot.api.auth import create_token
 from groot.bootstrap import Services
 from groot.config import Effort, Settings
 from groot.core.actions import ActionExecutor
+from groot.core.events import JobName
+from groot.core.finished import Finished
 from groot.core.handler import EventHandler
 from groot.core.history import History
-from groot.core.jobs.base import JobResult
+from groot.core.jobs.base import Job, JobResult
 from groot.core.memories import Memories
 from groot.core.privacy import Privacy
 from groot.core.tasks import TaskBoard
@@ -114,8 +116,10 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
             writes = WriteLog(conn)
             workspaces = Workspaces(hub, s.workspace_files)
             agent = AgentLoop(provider, hub, store, writes=writes, max_rounds=4)
+            finished = Finished()
+            jobs: dict[JobName, Job] = {"morning_briefing": EchoJob()}
             yield Services(
-                handler=EventHandler(s, agent, log, {"morning_briefing": EchoJob()}),
+                handler=EventHandler(s, agent, log, jobs, finished=finished),
                 request_log=log,
                 actions=ActionExecutor(hub, store, ttl=timedelta(minutes=30)),
                 todos=TodoList(hub),
@@ -125,6 +129,7 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
                 toolbox=Toolbox(hub, agent.made_changed),
                 privacy=Privacy(s, Memories(hub), workspaces, None, NO_TRACE, lambda: None),
                 workspaces=workspaces,
+                finished=finished,
             )
 
     create_token(settings.api_token_path)
@@ -480,6 +485,57 @@ def test_a_streamed_event_needs_the_token(client: TestClient) -> None:
     assert response.status_code == 401
 
 
+DEVICE = "a" * 32
+
+
+def test_work_that_finished_is_handed_over_until_it_was_told(settings: Settings) -> None:
+    # Arrange
+    turns = [tool_turn(("clock__ping", {})), text_turn("pong!")]
+    asking = {"text": "Ping it in the background", "client": "voice", "device": DEVICE}
+
+    # Act
+    with build_client(settings, ScriptedProvider(settings, turns)) as test_client:
+        headers = auth(settings)
+        nothing = test_client.get(f"/finished?device={DEVICE}", headers=headers)
+        asked = test_client.post("/events", json=asking, headers=headers)
+        told = test_client.get(f"/finished?device={DEVICE}&wait=5", headers=headers).json()
+        after = test_client.get(f"/finished?device={DEVICE}&after={told['id']}", headers=headers)
+
+    # Assert
+    assert nothing.json() is None
+    assert asked.json()["outcome"] == "background"
+    assert (told["question"], told["client"]) == ("Ping it in the background", "voice")
+    assert told["result"]["answer"] == "pong!"
+    assert after.json() is None
+
+
+@pytest.mark.parametrize(
+    ("path", "with_token", "code"),
+    [
+        (f"/finished?device={DEVICE}", False, 401),
+        ("/finished?device=../etc", True, 422),
+    ],
+)
+def test_finished_work_needs_the_token_and_a_device(
+    client: TestClient, settings: Settings, path: str, with_token: bool, code: int
+) -> None:
+    # Act
+    response = client.get(path, headers=auth(settings) if with_token else {})
+
+    # Assert
+    assert response.status_code == code
+
+
+def test_only_work_that_goes_on_can_be_stopped(client: TestClient, settings: Settings) -> None:
+    # Act
+    unknown = client.post("/tasks/t000000/stop", headers=auth(settings))
+    unauthenticated = client.post("/tasks/t000000/stop")
+
+    # Assert
+    assert unknown.status_code == 404
+    assert unauthenticated.status_code == 401
+
+
 def _made(settings: Settings, name: str) -> None:
     """A made tool kept from before, as the service finds it when it starts."""
     plan = plan_from(
@@ -531,3 +587,32 @@ def test_made_tools_say_what_is_wrong_and_need_the_token(
     # Assert
     answers = (unknown, missing, timer, odd, unauthenticated)
     assert [r.status_code for r in answers] == [409, 404, 404, 422, 401]
+
+
+@pytest.mark.parametrize(
+    ("decision", "told"),
+    [("confirm", "said yes to action {id}: it ran"), ("reject", "said no to action {id}")],
+)
+def test_the_conversation_hears_what_was_decided(
+    settings: Settings, decision: str, told: str
+) -> None:
+    # Arrange
+    NOTES.clear()
+    provider = ScriptedProvider(
+        settings,
+        [
+            tool_turn(("clock__set_alarm", {"at": "07:00"})),
+            text_turn("Confirm to set it."),
+            text_turn("Yes."),
+        ],
+    )
+    with build_client(settings, provider) as client:
+        body = client.post("/events", json={"text": "alarm 7"}, headers=auth(settings)).json()
+        action_id = body["proposals"][0]["id"]
+
+        # Act
+        client.post(f"/actions/{action_id}/{decision}", headers=auth(settings))
+        client.post("/events", json={"text": "is it set?"}, headers=auth(settings))
+
+    # Assert
+    assert told.format(id=action_id) in provider.user_texts[-1]

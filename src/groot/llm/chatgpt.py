@@ -89,6 +89,8 @@ class ChatGPTProvider(BaseLLMProvider):
     model_setting = "chatgpt_model"
     # The models OpenAI's Sign in with ChatGPT guide names, for when the plan can't be asked.
     known_models = ("gpt-6.2-sol", "gpt-6.1-sol")
+    # The plan's own list calls it the most capable.
+    strongest = "gpt-6.3-astra"
 
     @classmethod
     async def list_models(cls, settings: Settings) -> list[str]:

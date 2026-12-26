@@ -1,12 +1,22 @@
 import argparse
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
 
 from groot import client
-from groot.cli import _parser, cmd_client_settings, cmd_confirm, cmd_tools
+from groot.cli import (
+    _parser,
+    _worth_logging,
+    cmd_ask,
+    cmd_client_settings,
+    cmd_confirm,
+    cmd_tasks,
+    cmd_tools,
+)
 from groot.config import Settings
 from groot.errors import GrootError
 
@@ -116,6 +126,96 @@ def test_tools_lists_what_each_may_read(
     assert "may read: api.example.com" in shown
     assert "timer [t1] Rupee: every day at 09:00" in shown
     assert "dice (deleted)" in shown
+
+
+def test_a_question_that_may_go_on_alone_says_where_to_tell_the_answer(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Arrange
+    events: list[dict[str, object]] = []
+
+    def ask(_: Settings, event: dict[str, object]) -> dict[str, Any]:
+        events.append(event)
+        return {"answer": "On it.", "proposals": []}
+
+    monkeypatch.setattr(client, "ask", ask)
+
+    # Act
+    for words in (["Hi", "--background"], ["Hi", "--background"], ["Hi"]):
+        cmd_ask(settings, _parser().parse_args(["ask", *words]))
+
+    # Assert
+    here, again, waiting = events
+    assert here["device"] == again["device"] == client.device_id(settings)
+    assert "device" not in waiting
+
+
+def test_a_damaged_device_id_is_said_to_be_so(settings: Settings) -> None:
+    # Arrange
+    (settings.data_dir / "device-id").write_text("&after=x")
+
+    # Act & Assert
+    with pytest.raises(GrootError, match="damaged"):
+        client.device_id(settings)
+
+
+def test_finished_work_is_asked_for_by_this_device_after_the_last_told(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    service = Service(monkeypatch)
+
+    # Act
+    client.next_finished(settings, None)
+    client.next_finished(settings, "f1")
+
+    # Assert
+    device = client.device_id(settings)
+    assert [path for _, path, _ in service.asked] == [
+        f"/finished?device={device}&wait=25",
+        f"/finished?device={device}&wait=25&after=f1",
+    ]
+
+
+@pytest.mark.parametrize("side", ["service", "client"])
+@pytest.mark.parametrize(
+    ("path", "status", "logged"),
+    [
+        ("/finished?device=0f&wait=25", 200, False),
+        ("/finished?device=0f&wait=25", 500, True),
+        ("/events", 200, True),
+    ],
+)
+def test_asking_for_finished_work_is_logged_only_when_it_fails(
+    side: str, path: str, status: int, logged: bool
+) -> None:
+    # Arrange: what uvicorn logs of a request, and what httpx2 does.
+    url = httpx2.URL("http://127.0.0.1:8765" + path)
+    args: dict[str, tuple[object, ...]] = {
+        "service": ("127.0.0.1:50000", "GET", path, "1.1", status),
+        "client": ("GET", url, "HTTP/1.1", status, "OK"),
+    }
+    request = logging.LogRecord(side, logging.INFO, "", 0, "", args[side], None)
+
+    # Act
+    kept = _worth_logging(request)
+
+    # Assert
+    assert kept is logged
+
+
+def test_a_task_in_the_background_is_stopped(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Arrange
+    service = Service(monkeypatch)
+
+    # Act
+    cmd_tasks(settings, _parser().parse_args(["tasks", "stop", "t1a2b3"]))
+
+    # Assert
+    assert service.asked == [("POST", "/tasks/t1a2b3/stop", None)]
+    assert capsys.readouterr().out == "Stopped.\n"
 
 
 @pytest.mark.parametrize(

@@ -26,6 +26,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from groot.domain.made import Scalar, ToolPlan, plan_from
 from groot.domain.text import strip_links, truncate
 from groot.errors import ToolError as Refused
+from groot.servers.local import LocalServer
 from groot.servers.reminders.recurrence import describe_repeat, next_occurrence, parse_repeat
 from groot.servers.timeutil import parse_local
 from groot.servers.toolbox.gate import Gate
@@ -49,7 +50,7 @@ def build_server(
     store: ToolboxStore, gate: Gate, *, tz: ZoneInfo, retention: timedelta, timers: bool = True
 ) -> MCPServer:
     """`timers` says whether anything runs on a timer here (GROOT_SCHEDULER_ENABLED)."""
-    server = MCPServer("toolbox", instructions="Small tools Groot made for itself.")
+    server = LocalServer("toolbox", instructions="Small tools Groot made for itself.")
 
     def now() -> datetime:
         return datetime.now(tz)
@@ -169,8 +170,7 @@ def build_server(
         old = store.named(name)
         if old is not None and not change:
             raise ToolError(
-                f"there is already a made tool {name!r} ({old.plan.purpose}). Use it with "
-                "run_made_tool, or set change to true to replace its script"
+                f"there is already a made tool {name!r} ({old.plan.purpose}): use another name"
             )
         if old is None and change:
             raise ToolError(f"there is no made tool {name!r} to change")

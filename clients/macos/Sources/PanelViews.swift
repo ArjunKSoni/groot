@@ -104,7 +104,7 @@ struct PanelView: View {
         case .problem(let message):
             Gutter { ProblemLine(message: message) }
         case .review(let proposal):
-            Gutter { ReviewBody(proposal: proposal, busy: model.busy, actions: model.actions) }
+            Gutter { ReviewBody(proposal: proposal, actions: model.actions) }
         case .result(_, let text, let failed):
             Gutter {
                 if failed {
@@ -251,7 +251,6 @@ struct ProblemLine: View {
 
 private struct ReviewBody: View {
     let proposal: Proposal
-    let busy: Bool
     let actions: PanelActions
     @State private var showsScript = false
 
@@ -312,13 +311,11 @@ private struct ReviewBody: View {
             .onAppear { showsScript = proposal.warning != nil }
         }
         Buttons {
-            if busy { ProgressView().controlSize(.small).padding(.trailing, 6) }
             Button("Later") { actions.close() }.buttonStyle(.secondary)
             Button("Reject") { actions.decide(proposal, false) }.buttonStyle(.secondary)
             // No keyboard shortcut: a write runs only on a deliberate click.
             Button("Run") { actions.decide(proposal, true) }.buttonStyle(.primary)
         }
-        .disabled(busy)
     }
 }
 

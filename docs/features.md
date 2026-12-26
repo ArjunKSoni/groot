@@ -47,11 +47,13 @@ Contents:
 | **Filling a field** | "Fill this with my free slots on Thursday" types the answer into the field you had focused. Never submitted. |
 | **Doing things on your Mac** | "Open Chrome, go to YouTube and play the new Veritasium video": Groot does it step by step while you watch, by voice or typed from the helper. Esc stops it at once. See [Controlling your Mac](control.md). |
 | **Spoken answers from the terminal** | `groot ask --speak "..."` prints the answer and also says it aloud. |
+| **Answers you don't want to hear** | "Answer without speaking" shows the answer in the panel and doesn't read it aloud. |
 | **Plain-language dates** | "Tomorrow", "Thursday", "since this morning" are worked out from the current date, time and your time zone, which are sent with every question. |
 | **Follow-up questions** | Ask again within 5 minutes of an answer and Groot carries on the same conversation, by voice, typed or from the terminal: "What's on Friday?" then "And the second one?" Start with "new question" (or "new topic") to start fresh; saying only that just clears the conversation. **New Conversation** in the helper's menu, `groot new-conversation` and `groot ask --new` do the same. Ordinary follow-ups start fresh after 10 questions. An armed session continues across sleep and wake until you disarm or request a fresh conversation. An unfinished answer or a service restart clears the transcript. `GROOT_CONVERSATION_MINUTES` sets the window; 0 turns follow-ups off. |
 | **Never guesses** | The model must look things up with its tools. If the tools can't answer, it says so plainly. |
 | **Short, plain answers** | Plain text, no markdown, in as few lines as the question needs. |
 | **Clear fallbacks** | If the model refuses, runs too long or can't finish within its tool-call limit (`GROOT_MAX_TOOL_ROUNDS`, default 8), you get a plain sentence saying so instead of nothing. |
+| **Works in the background** | You never have to wait for Groot. What takes longer than 10 seconds (`GROOT_BACKGROUND_AFTER_SECONDS`), and making a tool from the start, goes on by itself: Groot says so, you ask or do something else, and it tells you once it is done. Asking the next question doesn't stop the last one either. Say "in the background" to have it do so at once. Up to three at a time; only steps on your Mac keep it in front, since there is one pointer. See [docs/control.md](control.md#work-in-the-background). |
 | **Any client** | The helper, the CLI and an iPhone Shortcut all send the same event to the same service. Each is labelled (`voice`, `helper`, `cli`, `phone`) in the usage log. |
 
 ## 2. The macOS helper
@@ -76,7 +78,7 @@ The helper runs `groot` commands from this repo.
 | **The Groot panel** | Questions, answers and confirmations appear in one panel at the top of the screen your pointer is on: a typed question and its answer, a write to review, a step to confirm, the to-dos and the last day's changes. It never brings the helper to the front, so the app you were in keeps your cursor, and a fill still lands there. Esc or a click elsewhere closes it, except while it waits for an answer to a question or a step. Its colours, type and buttons come from `clients/macos/Sources/Theme.swift`. |
 | **Ignores accidental taps** | A hold shorter than 0.3 seconds is dropped silently. |
 | **"I didn't catch that"** | Said out loud when it heard nothing it could recognize. |
-| **Stop an answer (Esc)** | Esc stops the answer while it is being worked out or spoken, and skips any fill. Esc is claimed only while Groot is answering, so other apps keep it the rest of the time. Holding the talk keys again also stops it and starts a new question. |
+| **Stop an answer (Esc)** | Esc stops the answer while it is being worked out or spoken, and skips any fill. Esc is claimed only while Groot is answering, so other apps keep it the rest of the time. Holding the talk keys again starts a new question and lets the last one finish in the background; only a task that has acted on your Mac ends. |
 | **Errors where you asked** | A spoken question's problems are said out loud ("Groot could not answer…"); a typed one's appear in the panel under your question, ready to ask again. Never hidden. |
 | **Typed questions (⌥⇧Space)** | For when you can't talk. "Include the … window" (named for the app that was in front when you pressed the keys) sends that window; it is read only if you tick it. Press ⌥⇧Space again to close the panel. |
 | **Steps on your Mac** | When you ask Groot to do something on your Mac, the helper does each step (open an app or a web address, click, drag within one window, type, press a key, scroll, move a window to another display; a labelled button or field is clicked by its name through Accessibility, not just a guessed pixel) and, once the screen has stopped changing, sends back a screenshot of the display that app is on. It brings the app it works in to the front for each step, on any display or desktop, and can look at or move windows to any display. A click-through green arrow marks where Groot acts without moving your mouse. Esc stops the task while Groot is answering. It refuses terminals, password managers, System Settings and password fields, hides those apps from its screenshots, and asks you (out loud and in the panel: **Do it** / **Stop**, answered by a click or in your own words: "yes", "no", or what to change; Return never says yes) before clicking a Send/Buy/Pay/Delete-style button (or dragging from or onto one) or pressing Return in a messaging or mail app. It asks once, and not at all when you have just told it to send what is on the screen ("submit it"). Needs Accessibility and Screen Recording. |
@@ -84,7 +86,7 @@ The helper runs `groot` commands from this repo.
 | **Fill safety** | Refused in terminals (Terminal, iTerm2, Ghostty, Warp, kitty, Alacritty, WezTerm) and password fields. Line breaks are kept only in multi-line fields, and never in code editors with built-in terminals (VS Code, Cursor, Zed, Xcode, JetBrains). If the field lost focus, the text is copied instead. Apps that refuse typed text get it through their own Edit > Paste item, and your clipboard is put back. |
 | **Changes in the Last Day** | A menu item: what Groot changed in the last 24 hours in the panel, newest first under a heading for each day, with the changes you confirmed marked. |
 | **To-do list (⌥⇧T)** | Your open to-dos in the panel, with the count in its title and overdue ones in red, each with a circle to tick it off. A ticked to-do stays struck through for a few seconds with **Undo** before it is marked done. ⌥⇧T or Esc closes it. |
-| **Tasks** | A menu item: what Groot is doing, what is queued and the latest finished, each with your corrections, its progress notes and, for a long one, its plan and what each part turned up, then what it saved for later tasks. The same as `groot tasks`. |
+| **Tasks** | A menu item: what Groot is doing, what goes on in the background (with **Stop**), what is queued and the latest finished, each with your corrections, its progress notes and, for a long one, its plan and what each part turned up, then what it saved for later tasks. The same as `groot tasks`. |
 | **ChatGPT sign-in** | **Settings → Model**, once ChatGPT is the provider: whether you are signed in, with **Sign in with ChatGPT** and **Sign Out**. The same as `groot chatgpt-login` and `chatgpt-logout`. |
 | **Permissions** | While Accessibility (fill, window text) or Screen Recording (screenshot) is missing, the menu offers **Allow Accessibility…** or **Allow Screen Recording…**. Without them everything else still works. |
 | **Stable signing** | `clients/macos/make-cert.sh` creates a "Groot Local" signing certificate once, in your login keychain; builds signed with it keep their permissions. Without it the build is signed ad hoc and macOS asks again after each build. |
@@ -205,6 +207,7 @@ attach them on your Mac ([more](workspace.md#your-own-files)).
 | **Shown in full** | Every proposal lists the tool, its permission level and every argument, in a fixed order (what it is, then start and end, then the rest). A date-time is also written out in words, above the exact value that runs. |
 | **Says which event** | A proposal to change or cancel an event, or remove a hold, shows that event's title and start as they are now, not just an id. If the event no longer matches when you confirm, nothing is changed. A proposal that leaves out what it needs is not made at all. |
 | **Run exactly as shown** | Confirming runs the stored call exactly; the model is not asked again. |
+| **The conversation knows** | Once you run or reject a proposal, Groot hears which and whether it worked, not what the tool said, with your next question. |
 | **Where to confirm** | The helper's panel (**Run** / **Reject**, from the menu or the answer), or `groot actions`, `groot confirm <id>` (`--yes` skips the prompt), `groot reject <id>`. |
 | **Expiry** | Unconfirmed proposals expire after `GROOT_ACTION_TTL_MINUTES` (30). |
 | **Re-checked when you confirm** | It refuses if the tool has gone, its permission level has changed, or the proposal expired. Two confirmations at once can't both run. |
@@ -233,6 +236,7 @@ attach them on your Mac ([more](workspace.md#your-own-files)).
 | Feature | What it does |
 | --- | --- |
 | **Makes what is missing** | Ask for something Groot can't do yet ("what's the rupee at against the dollar?") and it writes a small tool for it, checks it, runs it and keeps it. The next time, in any conversation, it just runs. One new tool per question at most. |
+| **Written by a stronger model** | The model that answers is quick; the one that writes tools is the strongest your account has, on high effort. Or pick another: Claude Code, Codex or any provider, with its model and effort, in Settings → Made by Groot. It gets another go when its script fails. Takes 15 to 30 seconds for a small tool; other answers stay as fast. |
 | **Asks before anything new** | A tool that needs a website or a folder waits for your yes on a card that names each one and shows the script. **Run** saves it, runs it and shows the result. One that only works with what Groot already has is saved without a card, unless Groot has just read mail, a page or your screen. Changing the script of a tool with access asks again. |
 | **Reads only** | A made tool can read the exact websites (https, no sign-in, no key) and the text files in the folders you approved, and use Groot's own tools under their usual rules. It has no other way out: it runs in the sandbox of [code mode](code-mode.md). Anything it wants to send or change outside Groot still asks every time. |
 | **On a timer** | "Every weekday at 8 tell me ..." is a briefing of your own. "Tell me when ..." looks again every 15 minutes or more and writes only when there is something, never in quiet hours and at most 6 times a day. Needs `GROOT_SCHEDULER_ENABLED` and a notification channel. A tool that changes anything can't have a timer. |
@@ -327,13 +331,13 @@ only that one. See [delivery and retries](always-on.md#1-choose-notification-cha
 | `rules-check` | Validates and lists your mail rules. |
 | `notify-test` | Sends a test to each selected channel and reports each result; name a channel to test only it (`--json`). |
 | `quiet-hours` | What still arrives during your quiet hours, and what waits. |
-| `ask "…"` | Asks a question (`--speak` to hear it, `--client` to label it, `--new` to start fresh instead of following up, `--session` to follow up however long the pause, `--timing` to see where the time went, `--steer` to say it to the running task (stop, pause, continue, a correction, "then …"); `--screen <file>`, `--fill`, `--control` and `--json` are for the helper). |
+| `ask "…"` | Asks a question (`--speak` to hear it, `--client` to label it, `--new` to start fresh instead of following up, `--session` to follow up however long the pause, `--timing` to see where the time went, `--steer` to say it to the running task (stop, pause, continue, a correction, "then …"), `--background` to let it go on alone when a client on this machine can tell you the answer; `--screen <file>`, `--fill`, `--control`, `--make-way` and `--json` are for the helper). |
 | `new-conversation` | Makes the next question start fresh. |
 | `actions` | Lists pending writes (`--json` for the helper). |
 | `confirm <id>` / `reject <id>` | Runs or drops a pending write. |
 | `history` | What Groot changed (`--days N`, default 7; `--json`). |
 | `todos` | Lists your open to-dos (`--json` for the helper). |
-| `tasks` | Queued, running and recent tasks with their corrections and progress notes, and saved context (`--json`). |
+| `tasks` | Queued, running and recent tasks with their corrections and progress notes, and saved context (`--json`). `tasks stop <id>` stops one that goes on in the background. |
 | `todo-done <id>` | Marks a to-do done. |
 | `memory` | What Groot has learned about you: list, `add "…"` or `forget <id>`. |
 | `timeline` | Questions, replies and what went wrong, redacted (`--steps`, `--search`, `--hours`). |
@@ -357,7 +361,7 @@ Local only, and every route except `/health` needs the bearer token from
 | Route | What it does |
 | --- | --- |
 | `GET /health` | Is the service up. |
-| `POST /events` | Ask a question (up to 4000 characters), optionally with a `screen` capture, `can_fill` and `new_conversation`. Returns the answer, any proposals and any `client_actions` (a fill). |
+| `POST /events` | Ask a question (up to 4000 characters), optionally with a `screen` capture, `can_fill` and `new_conversation`. With a `device` that asks for finished work, a long one goes on in the background (outcome `background`). Returns the answer, any proposals and any `client_actions` (a fill). |
 | `POST /events/stream` | The same for a voice client: a JSON line for each sentence as it is written, then the result. |
 | `POST /conversation/prepare` | Says a question is coming, never its words, so the model gets ready. |
 | `POST /conversation/reset` | The next question starts fresh. |
@@ -366,6 +370,8 @@ Local only, and every route except `/health` needs the bearer token from
 | `POST /actions/{action_id}/reject` | Drop one. |
 | `GET /history` | What Groot changed in the last `days` days (default 7, up to `GROOT_RETENTION_DAYS`). |
 | `GET /tasks` | Queued, running and recent tasks, with notes and saved context. |
+| `POST /tasks/{task_id}/stop` | Stops a task that goes on in the background. |
+| `GET /finished` | The next answer for this device from work in the background, waiting up to `wait` seconds for one. |
 | `GET /todos` | Open to-dos. |
 | `POST /todos/{todo_id}/done` | Mark one done. |
 | `GET /memory` | What Groot has learned about you. |
@@ -412,6 +418,7 @@ the repo, set it to the full path of `.groot/` here, which git ignores.
 | `toolbox.db` | The tools Groot made, what you approved for each and their timers (owner-only). Never what a tool returned. |
 | `rulebook.toml` | Your mail rules. |
 | `api-token`, `google-token.json`, `google-files-token.json`, `chatgpt-auth.json` | Secrets. |
+| `device-id` | A random id, so that what finished in the background is told where you asked. |
 | `mail-labels.jsonl`, `bakeoff-*.md` | Eval labels and bakeoff reports. |
 | `logs/serve.log`, `logs/voice.log`, `logs/helper.log` | The service's, voice runtime's and helper's logs, shown in **Logs…**. |
 | `journal.db` | What you asked and what Groot answered, two short redacted lines each, for `GROOT_JOURNAL_DAYS`. |
@@ -473,6 +480,9 @@ All in `.env` (see `.env.example`).
 | `GROOT_EFFORT` | `medium` | How hard the model thinks. |
 | `GROOT_SESSION_EFFORT` | `low` | The same in an armed conversation, where answers should come fast. |
 | `GROOT_MAKE_TOOLS` | `true` | Let Groot write small tools for what it can't do yet, and use them again ([made-tools.md](made-tools.md)). |
+| `GROOT_TOOL_WRITER` | `same` | Who writes them: `same` (the account that answers), `claude_code`, `codex`, `anthropic`, `chatgpt`, `openai` or `openai_compatible`. |
+| `GROOT_TOOL_WRITER_MODEL` | empty | The model that writes them. Empty: the strongest one Groot knows there. Cleared when you change `GROOT_TOOL_WRITER` in Settings. |
+| `GROOT_TOOL_WRITER_EFFORT` | `high` | How hard it thinks while writing. |
 | `GROOT_SMART_CONTEXT` | `true` | A smaller prompt for clear calendar and workspace questions. |
 | `GROOT_CONTEXT_TOKEN_BUDGET` | `0` | Compact context between questions above this token count. 0 turns it off. |
 | `GROOT_LOCAL_TEXT_MODEL` | empty | Local model for short text edits. Empty uses the main model. |
@@ -484,6 +494,7 @@ All in `.env` (see `.env.example`).
 | `GROOT_VOICE_EARLY_TRANSCRIPTION` | `true` | Whisper and MLX recognizers start during the pause at the end of a question, so it is recognized sooner. |
 | `GROOT_INSTANT_COMMANDS` | `true` | Scrolling, tab switching, going back, moving a window to another display, and clicking or typing something you name run at once, without the model. |
 | `GROOT_CONVERSATION_MINUTES` | `5` | How long after an answer a question follows up on it; 0 turns follow-ups off. |
+| `GROOT_BACKGROUND_AFTER_SECONDS` | `10` | How long a question may keep you waiting before it goes on in the background; 0 sends only work known to be long, such as making a tool. |
 | `GROOT_JOURNAL_DAYS` | `30` | Days Groot remembers what you asked and answered; never longer than `GROOT_RETENTION_DAYS`. 0 keeps nothing. |
 | `GROOT_TRACE_ENABLED` | `true` | Keep the redacted conversation timeline for Logs and `groot timeline`. |
 | `GROOT_TRACE_RETENTION_DAYS` | `7` | Days the timeline is kept. |

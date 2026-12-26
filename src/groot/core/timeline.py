@@ -17,8 +17,9 @@ from groot.storage.trace import read_requests
 SLOW_REQUEST_MS = 10_000
 SLOW_MODEL_MS = 8_000
 SLOW_TOOL_MS = 3_000
-# A request with no reply after this was cut off (the service stopped).
-GAVE_UP_AFTER = timedelta(minutes=15)
+# A request with no reply after this was cut off (the service stopped). Longer than any
+# may take, making a tool in the background included.
+GAVE_UP_AFTER = timedelta(minutes=30)
 
 _FAILED_OUTCOMES = {"error", "refused", "truncated", "max_rounds"}
 _FAILED_STEPS = {"error", "failed", "rejected", "expired"}
@@ -73,6 +74,8 @@ def _step_title(step: dict[str, Any]) -> str:
                 "refusal": "refused",
             }.get(status, status)
             return f"Model round {detail.get('round', '?')}: {what}"
+        case "sent_back":
+            return f"Sent script {detail.get('round', '?')} back to be written again"
         case "tool":
             words = tool_words(name)
             if status == "proposed":

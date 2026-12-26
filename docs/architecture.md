@@ -34,14 +34,14 @@ those.
 | --- | --- | --- |
 | `config.py`, `errors.py` | Settings and the error hierarchy | nothing |
 | `domain/` | Shared concepts: `CalendarEvent`, `MailMessage`, verdicts, permission levels and the policy, text hygiene, request timings | config, errors |
-| `llm/` | The neutral model interface, the Anthropic, ChatGPT-plan, OpenAI and OpenAI-compatible (OCP) adapters, the ChatGPT sign-in, the registry | config, errors, domain |
+| `llm/` | The neutral model interface, the Anthropic, ChatGPT-plan, OpenAI and OpenAI-compatible (OCP) adapters, the ChatGPT sign-in, Claude Code and Codex run from their command lines (`agent_cli.py`), the registry | config, errors, domain |
 | `tools/` | The server registry (Groot's own `config/servers.toml` and yours in `~/.groot/servers.toml`), managing it (`manage.py`, for `groot mcp` and Settings), the one MCP connection (`connect.py`), browser sign-in to servers you add (`oauth.py`), the hub, and the sandbox for code the model writes (`sandbox.py`) | config, domain, llm |
 | `storage/` | SQLite schema and repositories: request log with stage timings, pending actions, the write log, alerts, briefings, what heads-ups told, the journal of what was asked and answered (its own `journal.db`), the conversation trace (its own `trace.db`, written on a background thread) | domain, llm |
 | `memory/` | Reading `profile.md`, what you wrote apart from what was learned | config |
-| `agent/` | The loop, prompts, instant commands, code mode (`code.py`, `code_run.py`, `signatures.py`), the tools Groot makes for itself (`made.py`), long tasks (`plan.py`), mail triage | domain, llm, tools, storage |
-| `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, evals, the `groot perf` report, what is due (`deadlines.py`), what quiet hours hold back (`quiet.py`), what is kept about you and deleting it (`privacy.py`), the workspaces and adding files to them (`workspaces.py`), what a new conversation is told of earlier ones (`recap.py`), the conversation timeline's wording (`timeline.py`) | agent and everything below it |
+| `agent/` | The loop, what may go on in the background (`background.py`), prompts, instant commands, code mode (`code.py`, `code_run.py`, `signatures.py`), the tools Groot makes for itself (`made.py`) and who writes them (`writer.py`), long tasks (`plan.py`), mail triage | domain, llm, tools, storage |
+| `core/` | Events, `handle(event)`, answers of work in the background until a client has told them (`finished.py`), jobs, the scheduler, action confirmation, evals, the `groot perf` report, what is due (`deadlines.py`), what quiet hours hold back (`quiet.py`), what is kept about you and deleting it (`privacy.py`), the workspaces and adding files to them (`workspaces.py`), what a new conversation is told of earlier ones (`recap.py`), the conversation timeline's wording (`timeline.py`) | agent and everything below it |
 | `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP, the sign-in for Drive, Docs and Sheets (`google/files.py`) | config, domain, errors, tools.connect, tools.registry |
-| `servers/` | First-party MCP servers (`rules`, `memory`, `recall`, `reminders`, `todos`, `tasks`, `workspace`, `computer`, `desk`), each runnable as `python -m` | domain, integrations, memory, storage.journal, tools.registry |
+| `servers/` | First-party MCP servers (`rules`, `memory`, `recall`, `reminders`, `todos`, `tasks`, `workspace`, `computer`, `desk`), each runnable as `python -m` | domain, integrations, llm.agent_cli, memory, storage.journal, tools.registry |
 | `voice/` | Shared microphone, wake detection, endpointing, transcription, speech engines, steering a running task, client commands | client, config, domain, errors |
 | `client.py` | Authenticated service requests for CLI and voice | api.auth, config, domain, errors |
 | `notify/` | Jobs deliver to each selected channel with one fixed destination per channel | config, errors, domain, voice (the engines that read a reminder aloud) |
@@ -61,9 +61,34 @@ loop never imports a server or an integration.
 3. A new conversation opens a model session with a cacheable system prompt and a sorted tool list. Smart context gives a clear calendar or workspace question a smaller set (`agent/routing.py`) with the learned facts for that set (`core/context.py`, the same for every question, so the prompt cache holds); anything that can be about the Mac gets every tool, so a Mac conversation stays in one session. The loop sends the question with the date, time, zone and whether a field can be filled. Related follow-ups share that session, and its set only ever widens. When the model asks for more tools, at any point, or at the token budget, a compact session keeps the last three redacted exchanges and the same permission state.
 4. For each tool call the loop asks `domain/permissions.decide`: reads run, writes become **proposals**, and some tools are denied outright after untrusted content.
    Tools of servers you added are, past about ten, called from code instead: the model calls `run_code`, `agent/code.py` runs it in `tools/sandbox.py`, and each call the code makes comes back to the loop for the same decision ([code-mode.md](code-mode.md)).
-   When no tool fits, the model may write one: `make_tool` checks and tries a script, saves it through the same decision, and `run_made_tool` runs it from then on ([made-tools.md](made-tools.md)).
+   When no tool fits, the model may ask for one: `make_tool` has a script written by the model chosen for that (`agent/writer.py`), checks and tries it, saves it through the same decision, and `run_made_tool` runs it from then on ([made-tools.md](made-tools.md)).
 5. The rules server queries its source (fixture or Google), maps results to narrow domain models (no descriptions, bodies or links), applies your rulebook and returns what passes.
 6. An answer that finished is kept with its conversation for follow-ups; anything else drops it. The answer comes back as plain text, with any proposals listed in full. The request is logged with tools, tokens and latency, never the question or answer.
+
+## Work in the background, end to end
+
+1. Every run starts with a `Front` (`agent/background.py`): a client waits for its answer. The run
+   leaves it when it makes a tool, when `GROOT_BACKGROUND_AFTER_SECONDS` have passed, when the user
+   asks something else (`make_way`), or when they said "in the background". It stays if it has
+   acted on the Mac, if `AT_ONCE` are already going, or if no client on that device asks for
+   finished work: nobody could be told.
+2. The client gets a reply at once, with the outcome `background`, and the lane is free. The run
+   goes on in the same loop with the same checks, and with less: steps on the Mac and fills are
+   refused from then on (`_may_go`).
+3. The next question follows up on what was said before the run. How the run ended reaches it as a
+   note, tainted if the run was; if nothing else was asked meanwhile, the run's own conversation
+   carries on instead. With `background_work` the model can stop one, or pass on what the user
+   just said, in their words only.
+4. The answer waits in `core/finished.py`, in memory only. The voice runtime of the device that
+   asked (a random id, `client.device_id`) keeps a `GET /finished` open, hands the answer to the
+   helper, and says it when nobody is talking, if it was asked aloud.
+5. When the service stops, so does the work. The task list remembers which, and the user is told.
+
+Calls to one server can overlap, so Groot's own servers that keep something on disk take them
+one at a time (`servers/local.py`): two changes at the same moment are both kept.
+
+Scheduled jobs run side by side as well (`core/scheduler.py`): a slow briefing doesn't hold up a
+reminder, and a job that is still running isn't started twice.
 
 ## Screen and fill, end to end
 
@@ -128,7 +153,7 @@ valid); and before each tool call, where a step planned before a pause or
 correction is not run and the model is told to look again. A step already
 sent to the helper always finishes; afterwards the loop calls
 `computer__release_all` through `_execute`, so nothing stays held. Tasks on
-the Mac take turns through one lane; "then …" runs in the same conversation
+the Mac take turns through one lane, which a run in the background has left; "then …" runs in the same conversation
 once the task is done. Every request is a task on the board (`core/tasks.py`),
 kept by the `tasks` server's internal tools.
 

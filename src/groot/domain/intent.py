@@ -598,6 +598,16 @@ def steers(intent: Intent) -> bool:
     )
 
 
+_IN_BACKGROUND = re.compile(
+    r"^(?:in|on) the background\b|\b(?:in|on) (?:the )?background(?: (?:please|for me|now))?$"
+)
+
+
+def in_the_background(text: str) -> bool:
+    """Whether the user says not to wait for it: "sort my notes in the background"."""
+    return _IN_BACKGROUND.search(normal(text)) is not None
+
+
 def without_queue_words(text: str) -> str:
     """ "Then open my calendar" is "open my calendar", the rest as said (case,
     addresses and numbers kept)."""

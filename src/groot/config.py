@@ -239,6 +239,16 @@ class Settings(BaseSettings):
         section="Connection",
         help="Local Chat Completions port on 127.0.0.1 for text edits.",
     )
+    # Work that isn't on the Mac by then goes on by itself (agent/background.py). Nearly
+    # every answer is there sooner, and every task on the Mac has begun.
+    background_after_seconds: int = setting(
+        10,
+        group="General",
+        help="Work that takes longer goes on in the background, and you hear when it is done. "
+        "0: only work known to be long, such as making a tool.",
+        ge=0,
+        le=600,
+    )
     conversation_minutes: int = setting(
         5,
         group="General",
@@ -278,6 +288,23 @@ class Settings(BaseSettings):
         True,
         group="Made by Groot",
         help="Let Groot write small tools for what it can't do yet, and use them again.",
+    )
+    # A tool is written once and used for months: worth a stronger model than the one
+    # that answers in a second (llm/registry.py, `build_writer`).
+    tool_writer: str = setting(
+        "same",
+        group="Made by Groot",
+        help="Who writes them. Claude Code and Codex use their own sign-in on this machine.",
+    )
+    tool_writer_model: str = setting(
+        "",
+        group="Made by Groot",
+        help="The model that writes them. Empty: the strongest one Groot knows there.",
+    )
+    tool_writer_effort: Effort = setting(
+        "high",
+        group="Made by Groot",
+        help="How hard it thinks while writing. Only making a tool gets slower.",
     )
     # The journal (storage/journal.py): each question and its answer in two short,
     # redacted lines, so a new conversation knows what came before it.
@@ -416,7 +443,8 @@ class Settings(BaseSettings):
         scope="client",
     )
     voice_sleep_phrases: str = setting(
-        "that's all, thanks groot, thank you groot, go to sleep",
+        "that's all, thanks groot, thank you groot, go to sleep, stop listening, "
+        "stop listening now, stop listening to me, stop listening to me now",
         group="Voice",
         section="Conversation",
         help="What puts Groot back to sleep, comma separated.",

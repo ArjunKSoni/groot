@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from groot.domain.timing import MODEL
-from groot.storage.request_log import INSTANT_PROVIDER, TIMER_CLIENT
+from groot.storage.request_log import INSTANT_PROVIDER, TIMER_CLIENT, TOOL_WRITING
 
 
 @dataclass
@@ -92,7 +92,8 @@ def token_report(conn: sqlite3.Connection, now: datetime, days: int) -> TokenRep
         daily[day].add(row)
         report.usage.add(row)
         if row["client"] == TIMER_CLIENT:
-            category = "Background jobs"
+            writing = row["event_type"] == TOOL_WRITING
+            category = "Making tools" if writing else "Background jobs"
         else:
             report.questions += 1
             report.rounds += row["rounds"]
