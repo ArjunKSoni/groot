@@ -5,10 +5,11 @@ from pathlib import Path
 import pytest
 
 from groot.config import Settings
-from groot.core.memories import Memories
 from groot.core.privacy import Kept, Privacy
 from groot.core.workspaces import Workspaces
 from groot.servers.memory.server import build_server as build_memory_server
+from groot.servers.todos.server import build_server as build_todos_server
+from groot.servers.todos.store import TodoStore
 from groot.storage.journal import Journal
 from groot.storage.trace import NO_TRACE, Trace, TraceLog, trace_extent
 from groot.tools.hub import ToolHub
@@ -57,7 +58,7 @@ async def listed(
 ) -> dict[str, Kept]:
     server = build_memory_server(settings.profile_path)
     async with ToolHub([(shipped_spec("memory"), server)]) as hub:
-        privacy = Privacy(settings, Memories(hub), files_in(settings, hub), journal, trace, Asked())
+        privacy = Privacy(settings, hub, files_in(settings, hub), journal, trace, Asked())
         return {kept.id: kept for kept in await privacy.listing()}
 
 
@@ -66,7 +67,7 @@ def privacy_for(
 ) -> Privacy:
     # Deleting never asks the memory server anything.
     hub = ToolHub([])
-    return Privacy(settings, Memories(hub), files_in(settings, hub), journal, trace, forget)
+    return Privacy(settings, hub, files_in(settings, hub), journal, trace, forget)
 
 
 def on_disk(path: Path) -> bytes:
@@ -183,3 +184,33 @@ async def test_the_journal_can_be_used_after_it_was_cleared(journal: Journal) ->
 
     # Assert
     assert [entry.said for entry in journal.search("piano")] == ["the piano arrived"]
+
+
+async def test_what_is_kept_is_listed_with_its_servers_off(
+    settings: Settings, journal: Journal
+) -> None:
+    # Act
+    found = {
+        kept.id: kept for kept in await privacy_for(settings, journal, NO_TRACE, Asked()).listing()
+    }
+
+    # Assert
+    unknown = ["memory", "todos", "reminders", "made_tools", "workspace"]
+    assert [found[name].count for name in unknown] == [None] * 5
+    assert found["journal"].count == 2
+
+
+async def test_to_dos_are_counted_but_never_shown(settings: Settings) -> None:
+    # Arrange
+    store = TodoStore(settings.todos_path)
+    server = build_todos_server(store, tz=IST, retention=timedelta(days=30))
+    async with ToolHub([(shipped_spec("todos"), server)]) as hub:
+        await hub.call_user_json("todos__add_todo", {"text": f"find the {SECRET}"})
+        privacy = Privacy(settings, hub, files_in(settings, hub), None, NO_TRACE, Asked())
+
+        # Act
+        found = {kept.id: kept for kept in await privacy.listing()}
+
+    # Assert
+    assert found["todos"].count == 1
+    assert SECRET not in str(found)

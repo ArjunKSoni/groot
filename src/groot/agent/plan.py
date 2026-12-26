@@ -5,7 +5,8 @@ what it found (`tasks__finish_part`), so findings outlive old screenshots and a
 transcript that had to start over. The loop (`agent/loop.py`) then gives the
 task more rounds, reminds the model to write down what it sees, doesn't take an
 answer for the end while parts are open, and asks for what there is when the
-rounds run out. A task without a plan runs exactly as before.
+rounds run out. A task without a plan runs as before, but for one thing: just
+before its rounds run out it is told that it can make one, if it has the tool.
 """
 
 import html

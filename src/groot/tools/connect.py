@@ -41,6 +41,20 @@ def client_target(spec: ServerSpec) -> ClientTarget:
     return StdioServerParameters(command=command, args=args, env=env, cwd=REPO_ROOT)
 
 
+def root_cause(exc: BaseException) -> BaseException:
+    """What went wrong inside the MCP client, which wraps it in groups of its tasks."""
+    while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+        exc = exc.exceptions[0]
+    return exc
+
+
+def reason(exc: BaseException) -> str:
+    """Why a server can't be used, in one line, without tracebacks."""
+    exc = root_cause(exc)
+    text = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
+    return text[:200]
+
+
 @asynccontextmanager
 async def open_client(
     target: ClientTarget,

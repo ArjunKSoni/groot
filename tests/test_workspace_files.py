@@ -97,9 +97,22 @@ def test_text_is_read_from_common_files(
     assert text == expected
 
 
+def damaged(name: str, data: bytes) -> bytes:
+    """The same file with the inside of its packed part spoiled."""
+    out = BytesIO()
+    with zipfile.ZipFile(BytesIO(data)) as whole, zipfile.ZipFile(out, "w", 8) as packed:
+        packed.writestr(name, whole.read(name) * 50)
+        start = packed.getinfo(name).header_offset + 30 + len(name)
+    spoiled = bytearray(out.getvalue())
+    spoiled[start : start + 20] = b"\xff" * 20
+    return bytes(spoiled)
+
+
 @pytest.mark.parametrize(
     ("name", "data", "reason"),
     [
+        ("spoiled.docx", damaged("word/document.xml", docx("Ariel")), "damaged"),
+        ("cut.pdf", pdf("Senior engineer")[:-200], "could not be read"),
         ("scan.pdf", pdf(""), "no text"),
         ("locked.pdf", pdf("secret", "pass"), "password"),
         ("broken.pdf", b"not a pdf", "could not be read"),
@@ -266,3 +279,29 @@ async def test_the_model_is_told_why_an_edit_was_refused(hub: ToolHub, space: st
     # Act & Assert
     with pytest.raises(ToolError, match="Read again before editing"):
         await hub.call_user_json("workspace__edit", stale)
+
+
+async def test_a_damaged_file_is_kept_and_says_so(workspaces: Workspaces, space: str) -> None:
+    # Arrange
+    data = damaged("word/document.xml", docx("Ariel"))
+
+    # Act
+    added = await workspaces.add_file(space, "cv.docx", data)
+
+    # Assert
+    assert "damaged" in added["unread"]
+
+
+async def test_two_long_names_that_begin_alike_are_two_files(
+    settings: Settings, workspaces: Workspaces, space: str
+) -> None:
+    # Arrange
+    names = [f"{'a' * 130} {part}.md" for part in ("one", "two")]
+
+    # Act
+    added = [await workspaces.add_file(space, name, name.encode()) for name in names]
+
+    # Assert
+    assert [file["replaced"] for file in added] == [False, False]
+    kept = sorted(copy.name for copy in settings.workspace_files.glob("*/*"))
+    assert kept == names

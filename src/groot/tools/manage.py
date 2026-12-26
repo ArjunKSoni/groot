@@ -88,7 +88,7 @@ def listing(
                 return google_files is not None and google_files(spec)
             return google_signed_in
         if spec.auth == "oauth":
-            return auth_dir is not None and oauth.signed_in(auth_dir, spec.name)
+            return auth_dir is not None and oauth.signed_in(auth_dir, spec)
         return None
 
     return [
@@ -167,7 +167,7 @@ def connect(registry: Registry, name: str) -> Registry:
 
 
 def forget_sign_in(auth_dir: Path, name: str) -> None:
-    """A removed server's browser sign-in goes with it."""
+    """The browser sign-in goes with a server you removed, or whose address changed."""
     oauth.sign_out(auth_dir, name)
 
 

@@ -3,8 +3,8 @@
 Groot's own bookkeeping opens a task for each request, queues one said while
 another runs, records the user's corrections, closes it with its outcome and
 drops it when the words were not meant for Groot (the internal tools
-`track_task`, `update_task`, `add_correction`, `drop_task`, `show_plan` and
-`cut_off_tasks`). The model sees the list and keeps it useful: a better title,
+`track_task`, `update_task`, `add_correction`, `drop_task`, `show_plan`,
+`task_board` and `cut_off_tasks`). The model sees the list and keeps it useful: a better title,
 a plan and progress notes on a long task, and context notes later tasks can reuse.
 
 The plan is what a long task goes by: the agent loop gives a planned task more
@@ -55,7 +55,11 @@ def build_server(store: TaskStore, *, tz: ZoneInfo, retention: timedelta) -> MCP
         if task.status is Status.BACKGROUND
     ]
 
-    def shown(task: Task) -> dict[str, Any]:
+    def shown(task: Task, *, findings: bool) -> dict[str, Any]:
+        """A task for a listing. What the parts of its plan turned up can be long."""
+        plan = [{"part": p.number, "text": p.text, "status": p.status.value} for p in task.plan]
+        if findings:
+            plan = [part | {"found": p.found} for part, p in zip(plan, task.plan, strict=True)]
         return {
             "id": task.id,
             "title": task.title,
@@ -66,10 +70,7 @@ def build_server(store: TaskStore, *, tz: ZoneInfo, retention: timedelta) -> MCP
                 for n in task.notes
                 if n.kind is not NoteKind.CONTEXT
             ],
-            "plan": [
-                {"part": p.number, "text": p.text, "status": p.status.value, "found": p.found}
-                for p in task.plan
-            ],
+            "plan": plan,
         }
 
     def existing(task_id: str) -> Task:
@@ -90,14 +91,25 @@ def build_server(store: TaskStore, *, tz: ZoneInfo, retention: timedelta) -> MCP
             raise ToolError("text must not be empty")
         return cleaned
 
-    @server.tool()
-    def list_tasks() -> dict[str, Any]:
-        """Tasks that are queued, running or paused, the latest finished ones with
-        their progress notes and corrections, and the saved context notes."""
+    def board(*, findings: bool) -> dict[str, Any]:
         return {
-            "tasks": [shown(t) for t in store.recent(finished=RECENT)],
+            "tasks": [shown(t, findings=findings) for t in store.recent(finished=RECENT)],
             "context": [{"id": n.id, "text": n.text} for n in store.contexts()],
         }
+
+    @server.tool()
+    def list_tasks(task_id: TaskId | None = None) -> dict[str, Any]:
+        """Tasks that are queued, running or paused, the latest finished ones with
+        their progress notes and corrections, and the saved context notes. To carry on
+        with a planned one, give its task_id: only then comes what each part found."""
+        if task_id is None:
+            return board(findings=False)
+        return {"tasks": [shown(existing(task_id), findings=True)]}
+
+    @server.tool()
+    def task_board() -> dict[str, Any]:
+        """Internal: the same list with what each part found, for the user's own window."""
+        return board(findings=True)
 
     @server.tool()
     def note_progress(task_id: TaskId, note: str) -> dict[str, Any]:
@@ -147,7 +159,7 @@ def build_server(store: TaskStore, *, tz: ZoneInfo, retention: timedelta) -> MCP
     @server.tool()
     def show_plan(task_id: TaskId) -> dict[str, Any]:
         """Internal: a task with its plan, what was found, and its notes."""
-        return shown(existing(task_id))
+        return shown(existing(task_id), findings=True)
 
     @server.tool()
     def set_title(task_id: TaskId, title: str) -> dict[str, Any]:

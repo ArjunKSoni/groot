@@ -404,8 +404,8 @@ class Notebook:
             self.db.execute("BEGIN IMMEDIATE")
             old = self.db.execute(
                 """SELECT id, folder FROM entries JOIN files ON files.entry=entries.id
-                   WHERE container=? AND title=?""",
-                (space, title),
+                   WHERE container=? AND name=?""",
+                (space, name),
             ).fetchone()
             changes = {"summary": summary, "body": text, "status": "open"}
             if old:

@@ -13,10 +13,12 @@ import pytest
 from groot.agent.background import Front
 from groot.agent.loop import AgentLoop, AgentRun, Conversation, Outcome
 from groot.agent.plan import REMIND_EVERY, STUCK_AFTER
+from groot.agent.routing import Scope
 from groot.config import Settings
 from groot.core.events import EventResult, UserMessage
 from groot.core.handler import EventHandler
 from groot.core.tasks import TaskBoard
+from groot.domain.screen import ScreenCapture
 from groot.llm.base import ModelTurn
 from groot.servers.computer.server import build_server as build_computer_server
 from groot.servers.tasks.server import build_server as build_tasks_server
@@ -42,6 +44,7 @@ class Rig:
     task_id: str
     conversation: Conversation
     handler: EventHandler
+    hub: ToolHub
 
     def plan(self, *parts: str) -> ModelTurn:
         return tool_turn(("tasks__plan_task", {"task_id": self.task_id, "parts": list(parts)}))
@@ -88,7 +91,7 @@ async def rig(
         )
         task = store.add("check my cloud project", Status.ACTIVE, NOW)
         handler = EventHandler(settings, loop, RequestLog(conn), {}, TaskBoard(hub))
-        yield Rig(loop, provider, store, task.id, loop.start(""), handler)
+        yield Rig(loop, provider, store, task.id, loop.start(""), handler, hub)
 
 
 async def test_a_planned_task_gets_more_rounds_than_a_question(settings: Settings) -> None:
@@ -170,6 +173,75 @@ async def test_the_transcript_starts_over_from_what_was_written_down(settings: S
     assert "bucket &lt;b&gt;" in restarted
     assert r.provider.user_images[2] is not None
     assert r.conversation.state.read_untrusted
+
+
+async def test_starting_over_keeps_the_captured_screen_the_field_and_what_came_before(
+    settings: Settings,
+) -> None:
+    # Arrange
+    screen = ScreenCapture(app="Mail", title="Inbox", text="Dear Ariel", image_base64="aGk=")
+    async with rig(settings, start_over_tokens=30) as r:
+        r.conversation.recap = "<earlier>the piano arrived</earlier>"
+        r.conversation.notes = ["the user stopped a task"]
+        r.provider.turns = [
+            r.plan("Buckets", "Machines"),
+            r.finish(1, "2 buckets"),
+            r.finish(2, "none"),
+            text_turn("Done."),
+        ]
+
+        # Act
+        await r.loop.run(
+            "check my cloud project",
+            r.conversation,
+            now=NOW,
+            request_id="r1",
+            task_id=r.task_id,
+            screen=screen,
+            can_fill=True,
+        )
+
+    # Assert
+    first, *restarted = r.provider.user_texts
+    assert restarted
+    for text in restarted:
+        assert text.startswith(first)
+    assert "Dear Ariel" in first and "you may fill it" in first and "the piano arrived" in first
+    assert all(image is not None for image in r.provider.user_images)
+
+
+@pytest.mark.parametrize(("scope", "told"), [(Scope.ALL, True), (Scope.PERSONAL, False)])
+async def test_a_plan_is_suggested_only_to_a_model_that_can_make_one(
+    settings: Settings, scope: Scope, told: bool
+) -> None:
+    # Arrange
+    async with rig(settings) as r:
+        r.conversation.scope = scope
+
+        # Act
+        await r.run(LOOK, LOOK, LOOK, text_turn("Done."))
+
+    # Assert
+    assert any("tasks__plan_task" in outcome.content for outcome in r.provider.outcomes) is told
+
+
+async def test_a_listing_leaves_out_what_plans_turned_up_but_one_task_has_it(
+    settings: Settings,
+) -> None:
+    # Arrange
+    async with rig(settings) as r:
+        await r.run(r.plan("Buckets"), r.finish(1, "2 buckets"), text_turn("Done."))
+        hub = r.hub
+
+        # Act
+        every = await hub.read_json("tasks__list_tasks", {})
+        one = await hub.read_json("tasks__list_tasks", {"task_id": r.task_id})
+        board = await TaskBoard(hub).listing()
+
+    # Assert
+    assert every["tasks"][0]["plan"] == [{"part": 1, "text": "Buckets", "status": "done"}]
+    assert one["tasks"][0]["plan"][0]["found"] == "2 buckets"
+    assert board["tasks"][0]["plan"][0]["found"] == "2 buckets"
 
 
 async def test_starting_over_in_the_background_leaves_the_mac_alone(settings: Settings) -> None:

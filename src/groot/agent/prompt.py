@@ -330,7 +330,8 @@ around what the user or Groot refused. When only looking was asked for, change n
 - Finish it with an answer that covers every part: what you found, and what was blocked \
 and why. It may be longer than usual, a short line per finding.
 - "Carry on" or "continue" after a task was left unfinished: go on with the parts of \
-its plan still to do (tasks__list_tasks has them), under that task's id."""
+its plan still to do, under that task's id: tasks__list_tasks with that task_id has \
+them, and what the others found."""
 
 EXPAND = "[more tools]"
 

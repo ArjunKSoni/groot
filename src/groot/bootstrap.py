@@ -280,7 +280,7 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                     ),
                     privacy=Privacy(
                         settings,
-                        memories,
+                        hub,
                         workspaces,
                         journal,
                         trace,

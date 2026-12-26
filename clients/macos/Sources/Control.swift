@@ -118,6 +118,7 @@ final class Controller {
         releaseHeld()
         pointer.hide()
         targetApp = nil
+        ControlWindow.statusApp = nil
         // A card left from this question must not answer a later one.
         confirmation?.resolve(.no)
         consent.end()
@@ -375,12 +376,13 @@ final class Controller {
             }
             return try await choose(item)
         }
-        let target = asked ? try await verified(original, at: pixel, named: name) : original
         // Held keys count too: "hold command" then clicks pick several items.
         let flags = KeyCodes.flags(Set((command["modifiers"] as? [String]) ?? [])).union(held.flags)
-        let window = target.window, point = target.point
         defer { pointer.hide() }
-        try await showPointer(at: point)
+        try await showPointer(at: original.point)
+        // After the glide, which takes a moment: what the user said yes to must be there still.
+        let target = asked ? try await verified(original, at: pixel, named: name) : original
+        let window = target.window, point = target.point
         // An open menu tracks the real pointer and ignores posted clicks, but
         // its items take a press.
         if button == .left, clicks == 1, flags.isEmpty, let item = target.menuItem { return try await choose(item) }
@@ -506,10 +508,11 @@ final class Controller {
         let pixel = try Self.pixel(command)
         let original = try await aim(at: pixel, named: nil)
         let asked = try await check(ControlRules.click(original.spot), in: original.app, original.window)
-        let target = asked ? try await verified(original, at: pixel) : original
         let flags = KeyCodes.flags(Set((command["modifiers"] as? [String]) ?? [])).union(held.flags)
         // The pointer stays shown while the button is held, so the user sees where.
-        try await showPointer(at: target.point)
+        try await showPointer(at: original.point)
+        // As for a click: checked again once the pointer is there.
+        let target = asked ? try await verified(original, at: pixel) : original
         let watch = try await watching()
         target.window.post(try target.window.mouse(button.down, at: target.point, flags: flags))
         held.button = HeldButton(button: button, window: target.window, point: target.point)
@@ -1617,6 +1620,8 @@ final class Controller {
         else {
             throw HelperError("The target changed before Groot could act.")
         }
+        // Finding it took a moment too.
+        try checkActive()
         return latest
     }
 
@@ -1690,6 +1695,9 @@ enum GeometryTests {
         let outside = (try? zoomed.point(x: 400, y: 0)) == nil
         let back = zoomed.pixel(of: CGPoint(x: bounds.minX + 220, y: bounds.minY + 110))
         let ending = Patience.opening.untilChange
+        let control = Controller(panel: Panel(model: PanelModel(seedling: SeedlingModel())))
+        ControlWindow.statusApp = 42
+        control.end()
 
         // Assert
         let checks = [
@@ -1697,6 +1705,7 @@ enum GeometryTests {
             ("zoom pixel to point", inZoom == CGPoint(x: bounds.minX + 220, y: bounds.minY + 110)),
             ("zoom refuses pixels past its edge", outside),
             ("point back to zoom pixel", back.x == 40 && back.y == 20),
+            ("the app of a status icon is forgotten with the question", ControlWindow.statusApp == nil),
             (
                 "the last step gets as long to do something, and no longer after it has",
                 ending.react == Patience.opening.react && ending.limit == Patience.opening.limit

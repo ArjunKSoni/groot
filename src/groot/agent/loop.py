@@ -23,6 +23,7 @@ from groot.agent.made import (
     failed_outcome,
 )
 from groot.agent.plan import (
+    PLAN_TASK,
     SHOW_PLAN,
     START_OVER_TOKENS,
     WRITES_DOWN,
@@ -369,6 +370,7 @@ class AgentLoop:
             recap=recap,
             overhearing=overhearing,
         )
+        captured = image
         if look_first and can_control and image is None:
             note, image = await self._look(state, run, now, request_id)
             asked += note
@@ -501,21 +503,33 @@ class AgentLoop:
                     # Everything the model has seen is in the plan by now.
                     task = await self._written_down(run.plan)
                     if task is not None:
-                        session, previous_image = await self._start_over(
-                            conversation,
-                            task,
-                            run,
+                        # In the background it has nothing to do with the Mac.
+                        there = not front.left
+                        asked = build_user_turn(
                             wanted,
                             now,
+                            screen,
+                            can_fill=can_fill and there,
+                            can_control=can_control and there,
+                            task_id=run.plan.task_id,
+                            earlier=earlier,
+                            recap=recap or conversation.history(),
+                        )
+                        session, previous_image = await self._start_over(
+                            conversation,
+                            start_over_turn(_widened(asked, run), task),
+                            captured,
+                            run,
+                            now,
                             request_id,
-                            # In the background it has nothing to do with the Mac.
-                            can_control and not front.left,
+                            look=run.controlled and can_control and there,
                         )
                         first_turn = True
                         continue
                 if run.plan and not written_down:
                     run.plan.quiet += 1
-                if self._can_plan and (told := reminder(run.plan, self._budget(run) - rounds)):
+                told = reminder(run.plan, self._budget(run) - rounds)
+                if told and self._can_plan(conversation.scope):
                     with_reminder(outcomes, told)
                 session.add_tool_outcomes(outcomes)
                 if closing is not None:
@@ -551,9 +565,9 @@ class AgentLoop:
         ending = unfinished_answer(run.plan) if run.plan and run.plan.left else ""
         return self._finish(run, Outcome.MAX_ROUNDS, ending, wanted)
 
-    @property
-    def _can_plan(self) -> bool:
-        return self._hub.lookup(SHOW_PLAN) is not None
+    def _can_plan(self, scope: Scope) -> bool:
+        """Whether the model of a conversation of this scope has the tool to plan with."""
+        return any(spec.name == PLAN_TASK for spec in selected(self._hub.specs(), scope))
 
     def _budget(self, run: AgentRun) -> int:
         """The rounds this run may take: more for a task on the Mac, most for a planned one."""
@@ -589,26 +603,22 @@ class AgentLoop:
     async def _start_over(
         self,
         conversation: Conversation,
-        task: dict[str, object],
+        told: str,
+        captured: ImageInput | None,
         run: AgentRun,
-        wanted: str,
         now: datetime,
         request_id: str,
-        can_control: bool,
+        *,
+        look: bool,
     ) -> tuple[LLMSession, ImageInput | None]:
-        """Goes on with a planned task in an empty transcript: the request, the plan with
-        what was found, and the screen. What the conversation was exposed to stays."""
-        asked = build_user_turn(
-            wanted,
-            now,
-            can_control=can_control,
-            task_id=str(task["id"]),
-            recap=conversation.history(),
-        )
-        told, image = start_over_turn(_widened(asked, run), task), None
-        if run.controlled and can_control:
-            note, image = await self._look(conversation.state, run, now, request_id)
-            told += note
+        """Goes on with a planned task in an empty transcript: `told` is the request with
+        its context and the plan with what was found. With them goes the screen, as it is
+        now with `look`, else as the user `captured` it. What the conversation was exposed
+        to stays."""
+        image = captured
+        if look:
+            note, seen = await self._look(conversation.state, run, now, request_id)
+            told, image = told + note, seen or captured
         fresh = self.start(
             conversation.profile, effort=conversation.effort, scope=conversation.scope
         )

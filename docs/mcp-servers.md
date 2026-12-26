@@ -61,7 +61,7 @@ groot mcp logout tracker    # forgets the sign-in
 Groot registers itself with the server's sign-in service the first time, then
 keeps the tokens owner-only in `~/.groot/mcp-auth/<name>.json`, refreshing them
 when they expire. They are never listed or logged, and removing the server
-deletes them. A server that isn't signed in, or whose sign-in has run out for
+or changing its address deletes them, so you sign in again at the new one. A server that isn't signed in, or whose sign-in has run out for
 good, is skipped with a note to sign in from Settings: the service never opens
 your browser by itself. The browser's answer comes back to
 `http://127.0.0.1:8767/callback`, so that port must be free while you sign in.

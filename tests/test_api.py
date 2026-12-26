@@ -127,7 +127,7 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
                 history=History(hub, writes, store),
                 memories=Memories(hub),
                 toolbox=Toolbox(hub, agent.made_changed),
-                privacy=Privacy(s, Memories(hub), workspaces, None, NO_TRACE, lambda: None),
+                privacy=Privacy(s, hub, workspaces, None, NO_TRACE, lambda: None),
                 workspaces=workspaces,
                 finished=finished,
             )
@@ -371,6 +371,9 @@ def test_privacy_lists_what_is_kept_and_deletes_only_what_it_may(
     # Assert
     assert [kept["id"] for kept in listed.json()] == [
         "memory",
+        "todos",
+        "reminders",
+        "made_tools",
         "workspace",
         "journal",
         "trace",

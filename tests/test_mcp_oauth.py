@@ -4,19 +4,26 @@ import argparse
 import json
 import socket
 import stat
+import time
+from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import httpx2
 import pytest
 from anyio import create_task_group, sleep
+from mcp.server.mcpserver import MCPServer
 from mcp.shared.auth import AuthorizationCodeResult, OAuthClientInformationFull, OAuthToken
 from pydantic import ValidationError
 
 from groot.cli import cmd_mcp
 from groot.config import Settings
-from groot.errors import AuthError, ConfigError
-from groot.tools import manage, oauth
+from groot.domain.permissions import PermissionLevel
+from groot.errors import AuthError, ConfigError, ToolError
+from groot.tools import connect, manage, oauth
+from groot.tools.connect import ClientTarget
 from groot.tools.hub import ToolHub
 from groot.tools.registry import ADDED_DEFAULT, Registry, ServerSpec, load_servers, save_registry
 
@@ -40,7 +47,7 @@ def yours(name: str = "tracker", **fields: object) -> ServerSpec:
 def signed_in_as(auth_dir: Path, name: str, access: str = "access-1") -> None:
     oauth.token_path(auth_dir, name).parent.mkdir(parents=True, exist_ok=True)
     oauth.token_path(auth_dir, name).write_text(
-        json.dumps({"tokens": {"access_token": access, "token_type": "Bearer"}})
+        json.dumps({"url": URL, "tokens": {"access_token": access, "token_type": "Bearer"}})
     )
 
 
@@ -139,7 +146,7 @@ async def test_tokens_are_kept_owner_only_and_signing_in_again_keeps_the_registr
     tmp_path: Path,
 ) -> None:
     # Arrange
-    store = oauth.TokenFile(oauth.token_path(tmp_path / "mcp-auth", "tracker"))
+    store = oauth.TokenFile(oauth.token_path(tmp_path / "mcp-auth", "tracker"), URL)
     await store.set_client_info(
         OAuthClientInformationFull(client_id="groot-client", redirect_uris=["http://127.0.0.1/cb"])
     )
@@ -186,7 +193,7 @@ async def test_the_whole_sign_in_registers_signs_in_and_signs_each_request(
     assert asked["code_challenge_method"] == ["S256"]
     assert service.registered == 1
     assert service.signed == ["Bearer issued-token"]
-    assert oauth.signed_in(tmp_path, "tracker")
+    assert oauth.signed_in(tmp_path, yours())
 
 
 async def test_without_a_sign_in_the_service_never_opens_the_browser(tmp_path: Path) -> None:
@@ -309,7 +316,7 @@ def test_signing_out_forgets_the_tokens(settings: Settings) -> None:
     cmd_mcp(settings, mcp_args("logout", "tracker"))
 
     # Assert
-    assert not oauth.signed_in(settings.mcp_auth_dir, "tracker")
+    assert not oauth.signed_in(settings.mcp_auth_dir, yours())
 
 
 def test_removing_a_server_forgets_its_sign_in(settings: Settings) -> None:
@@ -334,3 +341,268 @@ def test_your_file_keeps_that_a_server_signs_in_through_the_browser(tmp_path: Pa
 
     # Assert
     assert [spec.auth for spec in loaded] == ["oauth"]
+
+
+class Tracker(SignInServer):
+    """The same service with an MCP server behind it, whose tokens run out."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.good = "issued-token"
+        self.refreshes = True
+        self.refreshed: list[str] = []
+        # Every address that was asked for anything, with the token it was given.
+        self.given: list[tuple[str, str]] = []
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        url, bearer = str(request.url), request.headers.get("authorization", "")
+        self.given.append((url, bearer))
+        if url == f"{AUTH}/token":
+            sent = parse_qs(request.content.decode())
+            if sent["grant_type"] == ["refresh_token"]:
+                if not self.refreshes:
+                    return httpx2.Response(400, json={"error": "invalid_grant"})
+                self.refreshed.append(sent["refresh_token"][0])
+                self.good = f"renewed-{len(self.refreshed)}"
+                return httpx2.Response(
+                    200,
+                    json={"access_token": self.good, "token_type": "Bearer", "expires_in": 3600},
+                )
+        if url != URL or bearer != f"Bearer {self.good}":
+            return super().__call__(httpx2.Request("GET", url, content=request.content))
+        if request.method != "POST":
+            return httpx2.Response(405)
+        asked = json.loads(request.content)
+        if "id" not in asked:
+            return httpx2.Response(202)
+        results: dict[str, dict[str, Any]] = {
+            "initialize": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "tracker", "version": "1"},
+            },
+            "tools/list": {"tools": [{"name": "search", "inputSchema": {"type": "object"}}]},
+            "tools/call": {"content": [{"type": "text", "text": "found it"}]},
+        }
+        if (result := results.get(asked["method"])) is None:
+            error = {"code": -32601, "message": "Method not found"}
+            return httpx2.Response(200, json={"jsonrpc": "2.0", "id": asked["id"], "error": error})
+        return httpx2.Response(200, json={"jsonrpc": "2.0", "id": asked["id"], "result": result})
+
+    def runs_out(self) -> None:
+        """The token it gave is no good from now on."""
+        self.good = "nobody has this"
+
+
+@pytest.fixture
+def tracker(monkeypatch: pytest.MonkeyPatch) -> Tracker:
+    """Reached in place of every web address."""
+    service = Tracker()
+
+    def client(**options: Any) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(transport=httpx2.MockTransport(service), **options)
+
+    reached = SimpleNamespace(AsyncClient=client, Timeout=httpx2.Timeout)
+    monkeypatch.setattr(connect, "httpx2", reached)
+    return service
+
+
+@pytest.fixture
+def browser(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    """The user's browser: what it comes back with, a code unless a test says otherwise."""
+    answer = {"code": "code-1"}
+    opened: list[str] = []
+
+    async def visit(url: str) -> None:
+        opened.append(url)
+
+    async def come_back() -> AuthorizationCodeResult:
+        if "error" in answer:
+            raise AuthError(f"the sign-in was refused ({answer['error']})")
+        state = parse_qs(urlsplit(opened[-1]).query)["state"][0]
+        return AuthorizationCodeResult(code=answer["code"], state=state)
+
+    monkeypatch.setattr(oauth, "_open_browser", visit)
+    monkeypatch.setattr(oauth, "_wait_for_code", come_back)
+    return answer
+
+
+def expire(auth_dir: Path) -> None:
+    path = oauth.token_path(auth_dir, "tracker")
+    kept = json.loads(path.read_text())
+    path.write_text(json.dumps(kept | {"expires_at": time.time() - 60}))
+
+
+async def search(hub: ToolHub, name: str = "tracker__search") -> str:
+    tool = hub.get(name)
+    assert tool is not None
+    return (await hub.call(tool, {})).content
+
+
+@pytest.mark.usefixtures("browser")
+async def test_signing_in_from_start_to_finish(tmp_path: Path, tracker: Tracker) -> None:
+    # Act
+    tools = await oauth.sign_in(yours(), tmp_path)
+
+    # Assert
+    assert tools == 1
+    assert oauth.signed_in(tmp_path, yours())
+    assert tracker.registered == 1
+
+
+@pytest.mark.usefixtures("tracker")
+async def test_refusing_the_sign_in_in_the_browser_says_so(
+    tmp_path: Path, browser: dict[str, str]
+) -> None:
+    # Arrange
+    browser["error"] = "access_denied"
+
+    # Act & Assert
+    with pytest.raises(AuthError, match=r"refused \(access_denied\)"):
+        await oauth.sign_in(yours(), tmp_path)
+
+
+@pytest.mark.usefixtures("browser")
+async def test_a_sign_in_that_breaks_off_says_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tracker: Tracker
+) -> None:
+    # Arrange
+    monkeypatch.setattr(tracker, "good", "never the one it gives")
+
+    # Act & Assert
+    with pytest.raises(AuthError, match="could not sign in to tracker"):
+        await oauth.sign_in(yours(), tmp_path)
+
+
+@pytest.mark.usefixtures("browser")
+async def test_a_token_that_ran_out_since_the_sign_in_is_renewed_where_it_came_from(
+    tmp_path: Path, tracker: Tracker
+) -> None:
+    # Arrange
+    await oauth.sign_in(yours(), tmp_path)
+    expire(tmp_path)
+    tracker.runs_out()
+
+    # Act
+    async with ToolHub.from_specs([yours()], auth_dir=tmp_path) as hub:
+        found = await search(hub)
+
+    # Assert
+    assert (found, hub.problems) == ("found it", {})
+    assert tracker.refreshed == ["refresh-1"]
+    kept = json.loads(oauth.token_path(tmp_path, "tracker").read_text())
+    assert kept["tokens"]["access_token"] == "renewed-1"
+    assert kept["tokens"]["refresh_token"] == "refresh-1"
+    assert kept["expires_at"] > time.time() + 3000
+
+
+@pytest.mark.usefixtures("browser")
+async def test_a_token_that_runs_out_while_groot_runs_is_renewed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tracker: Tracker
+) -> None:
+    # Arrange
+    await oauth.sign_in(yours(), tmp_path)
+    clock = time.time
+
+    # Act
+    async with ToolHub.from_specs([yours()], auth_dir=tmp_path) as hub:
+        before = await search(hub)
+        tracker.runs_out()
+        monkeypatch.setattr(time, "time", lambda: clock() + 4000)
+        after = await search(hub)
+
+    # Assert
+    assert (before, after) == ("found it", "found it")
+    assert tracker.refreshed == ["refresh-1"]
+
+
+@pytest.mark.usefixtures("browser")
+async def test_a_sign_in_that_ends_meanwhile_costs_only_that_server(
+    tmp_path: Path, tracker: Tracker
+) -> None:
+    # Arrange
+    await oauth.sign_in(yours(), tmp_path)
+    notes = MCPServer("notes")
+    notes.add_tool(lambda: "a note", name="read", description="Read.")
+    own = ServerSpec(name="notes", command="x", permission=PermissionLevel.READ)
+    others = yours("others", url=None, command="x", auth=None)
+    servers: list[tuple[ServerSpec, ClientTarget]] = [
+        (own, notes),
+        (others, notes),
+        (yours(), URL),
+    ]
+
+    # Act
+    async with ToolHub(servers, auth_dir=tmp_path) as hub:
+        tracker.runs_out()
+        with pytest.raises(ToolError, match="not signed in to tracker"):
+            await search(hub)
+        rest = [await search(hub, "notes__read"), await search(hub, "others__read")]
+        tracker.good = "issued-token"
+        again = await search(hub)
+
+    # Assert
+    assert rest == ["a note", "a note"]
+    assert again == "found it"
+
+
+@pytest.mark.usefixtures("browser")
+async def test_a_refresh_that_is_refused_asks_for_a_new_sign_in(
+    tmp_path: Path, tracker: Tracker
+) -> None:
+    # Arrange
+    await oauth.sign_in(yours(), tmp_path)
+    expire(tmp_path)
+    tracker.runs_out()
+    tracker.refreshes = False
+
+    # Act
+    async with ToolHub.from_specs([yours()], auth_dir=tmp_path) as hub:
+        problems, tools = dict(hub.problems), hub.specs()
+
+    # Assert
+    assert "sign in from Settings" in problems["tracker"]
+    assert tools == []
+
+
+@pytest.mark.usefixtures("browser")
+async def test_another_address_never_gets_the_old_ones_token(
+    tmp_path: Path, tracker: Tracker
+) -> None:
+    # Arrange
+    await oauth.sign_in(yours(), tmp_path)
+    tracker.given.clear()
+    moved = yours(url="https://elsewhere.example.test/mcp")
+
+    # Act
+    async with ToolHub.from_specs([moved], auth_dir=tmp_path) as hub:
+        problems = dict(hub.problems)
+
+    # Assert
+    assert "not signed in to tracker" in problems["tracker"]
+    assert tracker.given == []
+    assert not oauth.signed_in(tmp_path, moved)
+
+
+@pytest.mark.parametrize(
+    ("change", "kept"),
+    [
+        ({}, True),
+        ({"url": "https://elsewhere.example.test/mcp"}, False),
+        ({"auth": None}, False),
+    ],
+)
+def test_saving_a_server_with_another_address_forgets_its_sign_in(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, change: dict[str, object], kept: bool
+) -> None:
+    # Arrange
+    save_registry(Registry(builtin=(), added=(yours(),)), settings.added_servers_path)
+    signed_in_as(settings.mcp_auth_dir, "tracker")
+    draft = {"name": "tracker", "url": URL, "auth": "oauth"} | change
+    monkeypatch.setattr("sys.stdin", StringIO(json.dumps(draft)))
+
+    # Act
+    cmd_mcp(settings, mcp_args("save", "tracker"))
+
+    # Assert
+    assert oauth.token_path(settings.mcp_auth_dir, "tracker").exists() is kept

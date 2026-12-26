@@ -803,9 +803,9 @@ def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
         _mcp_sign_in(settings, registry, args.name, signing_in=action == "login")
         return
     if action == "save":
-        registry = manage.save(registry, _draft(sys.stdin.read()))
+        registry = _mcp_save(settings, registry, _draft(sys.stdin.read()))
     elif action == "add":
-        registry = manage.save(registry, _draft_from_args(args))
+        registry = _mcp_save(settings, registry, _draft_from_args(args))
     elif action == "connect":
         registry = manage.connect(registry, args.name)
     elif action == "remove":
@@ -823,6 +823,17 @@ def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
         registry = manage.unbrief(registry, args.name, args.title)
     save_registry(registry, settings.added_servers_path)
     print(f"Saved to {settings.added_servers_path}. Restart Groot for it to take effect.")
+
+
+def _mcp_save(settings: Settings, registry: "Registry", draft: "Draft") -> "Registry":
+    """Adds or edits your server. Its sign-in was for the address it had."""
+    from groot.tools import manage
+
+    old, saved = registry.find(draft.name), manage.save(registry, draft)
+    new = saved.find(draft.name)
+    if old and new and (old.url, old.auth) != (new.url, new.auth):
+        manage.forget_sign_in(settings.mcp_auth_dir, draft.name)
+    return saved
 
 
 def _mcp_sign_in(settings: Settings, registry: "Registry", name: str, *, signing_in: bool) -> None:

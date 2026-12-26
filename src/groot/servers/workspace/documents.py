@@ -9,7 +9,6 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from pypdf import PdfReader
-from pypdf.errors import PyPdfError
 
 from groot.errors import ToolError
 from groot.servers.workspace.store import BODY_LIMIT
@@ -49,8 +48,10 @@ def _pdf(path: Path) -> str:
             size += len(pages[-1])
             if size > BODY_LIMIT:
                 break
-    # A damaged file fails in many ways inside the reader.
-    except (PyPdfError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
+    except ToolError:
+        raise
+    # A damaged file fails in more ways inside the reader than can be listed.
+    except Exception as exc:
         raise ToolError("the PDF could not be read") from exc
     return "\n\n".join(pages)
 
@@ -68,7 +69,10 @@ def _office(path: Path, part: str, namespace: str) -> str:
                     raise ToolError("it is too large to read")
                 for paragraph in ElementTree.fromstring(data).iter(f"{namespace}p"):
                     lines.append(_paragraph(paragraph, namespace))
-    except (zipfile.BadZipFile, ElementTree.ParseError, NotImplementedError, RuntimeError) as exc:
+    except ToolError:
+        raise
+    # As above: a broken archive, damaged packed data or XML, a password.
+    except Exception as exc:
         raise ToolError("the file is damaged or locked with a password") from exc
     return "\n".join(lines)
 

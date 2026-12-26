@@ -11,11 +11,11 @@ from datetime import datetime
 from typing import Literal
 
 from groot.config import Settings
-from groot.core.memories import Memories
 from groot.core.workspaces import Workspaces
-from groot.errors import GrootError
+from groot.errors import GrootError, ToolError
 from groot.storage.journal import Journal
 from groot.storage.trace import Trace, trace_extent
+from groot.tools.hub import ToolHub
 
 type Deletable = Literal["journal", "trace"]
 
@@ -39,14 +39,14 @@ class Privacy:
     def __init__(
         self,
         settings: Settings,
-        memories: Memories,
+        hub: ToolHub,
         workspaces: Workspaces,
         journal: Journal | None,
         trace: Trace,
         forget_conversation: Callable[[], None],
     ) -> None:
         self._settings = settings
-        self._memories = memories
+        self._hub = hub
         self._workspaces = workspaces
         self._journal = journal
         self._trace = trace
@@ -61,7 +61,32 @@ class Privacy:
                 "What you told Groot to remember, and what it learned from your own words.",
                 str(settings.profile_path),
                 "Until you forget them, one by one, in Settings → Memory.",
-                count=len(await self._memories.learned()),
+                count=await self._count("memory__list_memories", "facts"),
+            ),
+            Kept(
+                "todos",
+                "To-dos",
+                "What you said you would do, and when it is due.",
+                str(settings.todos_path),
+                f"Until they are done, then {_days(settings.retention_days)}",
+                count=await self._count("todos__list_todos", "todos"),
+            ),
+            Kept(
+                "reminders",
+                "Reminders",
+                "What you asked to be reminded of, and when.",
+                str(settings.reminders_path),
+                f"Until they are delivered, then {_days(settings.retention_days)}",
+                count=await self._count("reminders__list_reminders", "reminders"),
+            ),
+            Kept(
+                "made_tools",
+                "Tools Groot made",
+                "Their scripts, what each is for in your words, and their timers.",
+                str(settings.toolbox_path),
+                "Until you delete them, in Settings → Made by Groot, then "
+                + _days(settings.retention_days),
+                count=await self._count("toolbox__made_tools", "tools"),
             ),
             await self._workspace_kept(),
             self._journal_kept(),
@@ -98,16 +123,26 @@ class Privacy:
         for file in self._settings.data_dir.glob(f"{self._settings.trace_db_path.name}*"):
             file.unlink(missing_ok=True)
 
+    async def _count(self, tool: str, of: str) -> int | None:
+        """How many a server of Groot's own keeps. None when it can't say, being turned
+        off perhaps: what it kept is still in its file, so it stays in the listing."""
+        try:
+            return len((await self._hub.read_json(tool, {}))[of])
+        except ToolError:
+            return None
+
     async def _workspace_kept(self) -> Kept:
-        on = self._workspaces.on
-        spaces = await self._workspaces.listing() if on else []
+        try:
+            spaces = await self._workspaces.listing()
+        except ToolError:
+            spaces = None
         return Kept(
             "workspace",
             "Documents in your workspaces",
             "Your notes and research, agents' reports, and copies of the files you added.",
             str(self._settings.workspace_path),
             "Until you delete them, in Settings → Workspace.",
-            count=sum(len(space["documents"]) for space in spaces) if on else None,
+            count=None if spaces is None else sum(len(space["documents"]) for space in spaces),
         )
 
     def _journal_kept(self) -> Kept:

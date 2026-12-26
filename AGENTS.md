@@ -155,7 +155,9 @@ stored.
 
 A long task's plan and findings live in the tasks server; `agent/plan.py` holds
 what the loop does with them (more rounds, reminders, going on past an obstacle,
-starting the transcript over). A task without a plan must run exactly as before.
+starting the transcript over). A task without a plan must run exactly as before, but
+for one line two rounds before its end, saying that it can still plan, and only when
+it is offered `plan_task`.
 Starting over keeps the `RunState`: a shorter transcript never makes a
 conversation less tainted. More rounds are never more power: every step still
 goes through `_execute`.
