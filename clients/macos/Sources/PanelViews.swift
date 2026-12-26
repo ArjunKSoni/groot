@@ -253,6 +253,7 @@ private struct ReviewBody: View {
     let proposal: Proposal
     let busy: Bool
     let actions: PanelActions
+    @State private var showsScript = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -261,6 +262,12 @@ private struct ReviewBody: View {
             if proposal.tainted == true {
                 Text("Groot had read other people's text before this: check it is what you want.")
                     .font(Typeface.detail)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let warning = proposal.warning {
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .font(Typeface.detail)
+                    .foregroundStyle(Palette.waiting)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -291,6 +298,19 @@ private struct ReviewBody: View {
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous).fill(Palette.wash))
+        if let script = proposal.script {
+            DisclosureGroup(isExpanded: $showsScript) {
+                ScriptView(script: script).padding(.top, 6)
+            } label: {
+                Text("Script (\(script.split(separator: "\n", omittingEmptySubsequences: false).count) lines)")
+                    .font(Typeface.detail)
+                    .foregroundStyle(.secondary)
+                    .contentShape(Rectangle())
+                    .onTapGesture { showsScript.toggle() }
+            }
+            // Open at once when it could take something of yours to a website.
+            .onAppear { showsScript = proposal.warning != nil }
+        }
         Buttons {
             if busy { ProgressView().controlSize(.small).padding(.trailing, 6) }
             Button("Later") { actions.close() }.buttonStyle(.secondary)

@@ -8,7 +8,7 @@ those.
 ```
  helper / CLI / phone ─HTTP + bearer──▶ api/app.py ──▶ core/handler.py  handle(event)
  core/scheduler.py ───────TimerEvent────────────────────▶      │      │
-                                                               │      └─▶ core/jobs/  briefing, alerts, heads-ups, reminders, learning, purge
+                                                               │      └─▶ core/jobs/  briefing, alerts, heads-ups, reminders, made tools, learning, purge
                                                                ▼                  │         │
                                                         agent/loop.py             │         └─▶ notify/ (macOS, Linux, Telegram, Discord)
                                                          │        │               │
@@ -25,6 +25,7 @@ those.
                                                                         └──▶ servers/computer/ ──loopback──▶ the helper (steps on the Mac)
 
  Code the model writes:  agent/loop.py ──▶ agent/code.py ──▶ tools/sandbox.py ──each tool call──▶ back to agent/loop.py
+ A tool Groot made:      agent/loop.py ──▶ agent/made.py ──▶ tools/sandbox.py ──each tool call──▶ back to agent/loop.py ──▶ servers/toolbox/ (the gate)
 ```
 
 ## Packages and what they own
@@ -37,7 +38,7 @@ those.
 | `tools/` | The server registry (Groot's own `config/servers.toml` and yours in `~/.groot/servers.toml`), managing it (`manage.py`, for `groot mcp` and Settings), the one MCP connection (`connect.py`), browser sign-in to servers you add (`oauth.py`), the hub, and the sandbox for code the model writes (`sandbox.py`) | config, domain, llm |
 | `storage/` | SQLite schema and repositories: request log with stage timings, pending actions, the write log, alerts, briefings, what heads-ups told, the journal of what was asked and answered (its own `journal.db`), the conversation trace (its own `trace.db`, written on a background thread) | domain, llm |
 | `memory/` | Reading `profile.md`, what you wrote apart from what was learned | config |
-| `agent/` | The loop, prompts, instant commands, code mode (`code.py`, `signatures.py`), mail triage | domain, llm, tools, storage |
+| `agent/` | The loop, prompts, instant commands, code mode (`code.py`, `code_run.py`, `signatures.py`), the tools Groot makes for itself (`made.py`), mail triage | domain, llm, tools, storage |
 | `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, evals, the `groot perf` report, what is due (`deadlines.py`), what a new conversation is told of earlier ones (`recap.py`), the conversation timeline's wording (`timeline.py`) | agent and everything below it |
 | `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP | domain, errors, tools.connect |
 | `servers/` | First-party MCP servers (`rules`, `memory`, `recall`, `reminders`, `todos`, `tasks`, `workspace`, `computer`, `desk`), each runnable as `python -m` | domain, integrations, memory, storage.journal, tools.registry |
@@ -60,6 +61,7 @@ loop never imports a server or an integration.
 3. A new conversation opens a model session with a cacheable system prompt and a sorted tool list. Smart context gives a clear calendar or workspace question a smaller set (`agent/routing.py`) with the learned facts for that set (`core/context.py`, the same for every question, so the prompt cache holds); anything that can be about the Mac gets every tool, so a Mac conversation stays in one session. The loop sends the question with the date, time, zone and whether a field can be filled. Related follow-ups share that session, and its set only ever widens. When the model asks for more tools, at any point, or at the token budget, a compact session keeps the last three redacted exchanges and the same permission state.
 4. For each tool call the loop asks `domain/permissions.decide`: reads run, writes become **proposals**, and some tools are denied outright after untrusted content.
    Tools of servers you added are, past about ten, called from code instead: the model calls `run_code`, `agent/code.py` runs it in `tools/sandbox.py`, and each call the code makes comes back to the loop for the same decision ([code-mode.md](code-mode.md)).
+   When no tool fits, the model may write one: `make_tool` checks and tries a script, saves it through the same decision, and `run_made_tool` runs it from then on ([made-tools.md](made-tools.md)).
 5. The rules server queries its source (fixture or Google), maps results to narrow domain models (no descriptions, bodies or links), applies your rulebook and returns what passes.
 6. An answer that finished is kept with its conversation for follow-ups; anything else drops it. The answer comes back as plain text, with any proposals listed in full. The request is logged with tools, tokens and latency, never the question or answer.
 
@@ -265,8 +267,10 @@ Never edit one that has shipped.
 | Google token held only by the rules server | the rules server runs as a child process |
 | Groot's own child servers get only `GROOT_*` env vars; servers you add get only their own env, a time limit, and are skipped if they fail | `tools/hub.py` (`client_target`, `_connect_added`) |
 | Servers you add: only read, reversible or irreversible levels; unmarked tools ask first; always untrusted; secrets never listed | `tools/registry.py` (`_check_added`), `tools/manage.py` (`listing`) |
-| Code the model writes calls tools only through the loop's own checks, never a step on the Mac or a fill | `agent/loop.py` (`_run_code`, `_execute`), `agent/code.py` |
-| That code has no files, network, environment or processes: an interpreter without them, in a fresh process, jailed by macOS; if it can't start, there is no code mode | `tools/sandbox.py`, `bootstrap.py` (`open_code_mode`) |
+| Code the model writes calls tools only through the loop's own checks, never a step on the Mac or a fill | `agent/loop.py` (`_from_code`, `_execute`), `agent/code.py`, `agent/code_run.py` |
+| A made tool reaches only the websites and folders you approved for it, checked on every call; reading only | `servers/toolbox/gate.py`, `servers/toolbox/server.py` (`reaching`) |
+| A made tool with access is kept only after your yes, and runs exactly as shown; on a timer nothing is changed | `config/servers.toml` (`toolbox`), `agent/loop.py` (`_make_tool`, `_from_code`), `core/toolbox.py` |
+| That code has no files, network, environment or processes: an interpreter without them, in a fresh process, jailed by macOS; if it can't start, there is no code mode | `tools/sandbox.py`, `bootstrap.py` (`open_sandbox`) |
 | The ChatGPT plan's tokens are read by the model adapter alone, never from the environment | `llm/chatgpt_auth.py` (`ChatGPTTokens`), owner-only `chatgpt-auth.json` |
 | Nothing first-party goes out unasked (`send_email` is `irreversible_write`); tools from servers you add run unasked only if you marked them read; briefings written without tools | `core/jobs/briefing.py`, `notify/`, `tools/registry.py` |
 | No questions, answers or bodies in logs; mail-derived rows purged | `storage/database.py`, `core/jobs/purge.py` |

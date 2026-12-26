@@ -8,6 +8,7 @@ from datetime import timedelta
 
 from groot.agent.code import CodeMode, kept_for_code
 from groot.agent.loop import AgentLoop
+from groot.agent.made import SAVE_TOOL, MadeTools
 from groot.config import Settings
 from groot.core.actions import ActionExecutor
 from groot.core.events import JobName
@@ -17,12 +18,14 @@ from groot.core.jobs.base import Job
 from groot.core.jobs.briefing import BriefingJob
 from groot.core.jobs.heads_up import HeadsUpJob
 from groot.core.jobs.learn import LearnJob
+from groot.core.jobs.made_tools import MadeToolsJob
 from groot.core.jobs.mail_alerts import MailAlertJob
 from groot.core.jobs.purge import PurgeJob
 from groot.core.jobs.reminders import ReminderJob
 from groot.core.memories import Memories
 from groot.core.tasks import TaskBoard
 from groot.core.todos import TodoList
+from groot.core.toolbox import Toolbox, after_confirming
 from groot.errors import ConfigError
 from groot.llm.openai_compatible import local_text_provider
 from groot.llm.registry import build_provider
@@ -50,6 +53,7 @@ class Services:
     tasks: TaskBoard
     history: History
     memories: Memories
+    toolbox: Toolbox
 
 
 @asynccontextmanager
@@ -65,22 +69,43 @@ async def open_hub(settings: Settings) -> AsyncIterator[ToolHub]:
 
 
 @asynccontextmanager
-async def open_code_mode(settings: Settings, hub: ToolHub) -> AsyncIterator[CodeMode | None]:
-    """Code mode, when it is on and there are tools it is worth having for."""
-    kept = kept_for_code(hub) if settings.code_mode else {}
-    if not kept:
+async def open_sandbox(settings: Settings, hub: ToolHub) -> AsyncIterator[Sandbox | None]:
+    """The sandbox, when code mode or made tools have a use for it and it starts here."""
+    code = settings.code_mode and bool(kept_for_code(hub))
+    if not code and not makes_tools(settings, hub):
         yield None
         return
     async with AsyncExitStack() as stack:
         try:
             sandbox = await stack.enter_async_context(Sandbox(settings.sandbox_path))
         except ConfigError as exc:
-            # Groot works without it, only slower: the tools are listed instead.
-            log.warning("code mode is off: %s", exc)
+            # Groot works without it: added tools are listed instead, and it makes none.
+            log.warning("code mode and made tools are off: %s", exc)
             yield None
             return
-        log.info("code mode: %d tools are called from code", len(kept))
-        yield CodeMode(hub, sandbox)
+        yield sandbox
+
+
+def makes_tools(settings: Settings, hub: ToolHub) -> bool:
+    return settings.make_tools and hub.lookup(SAVE_TOOL) is not None
+
+
+def code_mode(settings: Settings, hub: ToolHub, sandbox: Sandbox | None) -> CodeMode | None:
+    """Code mode, when it is on and there are tools it is worth having for."""
+    kept = kept_for_code(hub) if settings.code_mode else {}
+    if sandbox is None or not kept:
+        return None
+    log.info("code mode: %d tools are called from code", len(kept))
+    return CodeMode(hub, sandbox)
+
+
+async def made_tools(settings: Settings, hub: ToolHub, sandbox: Sandbox | None) -> MadeTools | None:
+    """The tools Groot makes for itself, when that is on and they can run."""
+    if sandbox is None or not makes_tools(settings, hub):
+        return None
+    made = MadeTools(hub, sandbox)
+    await made.refresh()
+    return made
 
 
 @contextmanager
@@ -122,7 +147,7 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
     try:
         async with (
             open_hub(settings) as hub,
-            open_code_mode(settings, hub) as code,
+            open_sandbox(settings, hub) as sandbox,
             AsyncExitStack() as stack,
         ):
             local = local_text_provider(settings)
@@ -166,6 +191,7 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                         trace_retention=timedelta(days=settings.trace_retention_days),
                         journal=journal,
                         journal_retention=timedelta(days=settings.journal_days),
+                        hub=hub,
                     ),
                 }
                 if journal is not None:
@@ -176,6 +202,7 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                         writes=writes,
                         profile_path=settings.profile_path,
                     )
+                made = await made_tools(settings, hub, sandbox)
                 agent = AgentLoop(
                     provider,
                     hub,
@@ -185,8 +212,17 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                     control_rounds=settings.control_max_steps,
                     trace=trace,
                     learns=settings.learns and settings.scheduler_enabled,
-                    code=code,
+                    code=code_mode(settings, hub, sandbox),
+                    made=made,
                 )
+                if made is not None:
+                    jobs["made_tools"] = MadeToolsJob(
+                        hub=hub,
+                        agent=agent,
+                        provider=provider,
+                        notifier=notifier,
+                        quiet_hours=settings.quiet_window,
+                    )
                 board = TaskBoard(hub)
                 yield Services(
                     handler=EventHandler(
@@ -198,11 +234,27 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                         action_store,
                         ttl=timedelta(minutes=settings.action_ttl_minutes),
                         trace=trace,
+                        then=after_confirming(agent),
                     ),
                     todos=TodoList(hub),
                     tasks=board,
                     history=History(hub, writes, action_store),
                     memories=memories,
+                    toolbox=Toolbox(
+                        hub,
+                        agent.made_changed,
+                        works=made is not None,
+                        why_not=_why_none_run(settings, sandbox),
+                    ),
                 )
     finally:
         conn.close()
+
+
+def _why_none_run(settings: Settings, sandbox: Sandbox | None) -> str:
+    """Why no made tool runs here, for the page that lists them. Empty when they do."""
+    if not settings.make_tools:
+        return "Making tools is turned off."
+    if sandbox is None:
+        return "The sandbox made tools run in doesn't start on this machine."
+    return ""

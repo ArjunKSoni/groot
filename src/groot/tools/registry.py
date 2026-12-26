@@ -85,9 +85,13 @@ class ServerSpec(BaseModel):
     tool_permissions: dict[str, PermissionLevel] = Field(default_factory=dict)
     # True when results can carry text written by other people (mail, invites).
     untrusted_content: bool = False
+    # The same for single tools of a server whose other results are Groot's own.
+    untrusted_tools: tuple[str, ...] = ()
     # Once a run has read untrusted content, changes need the user's own words
     # or their yes.
     asked_only: bool = False
+    # Once a run has read untrusted content, every change needs the user's yes.
+    confirm_after_untrusted: bool = False
     # Tools Groot's own jobs may call but the model is never offered.
     internal_tools: tuple[str, ...] = ()
     # Tools that ask the user for a yes: a reply after one is always spoken.
@@ -147,6 +151,8 @@ class ServerSpec(BaseModel):
         if (
             self.internal_tools
             or self.asked_only
+            or self.confirm_after_untrusted
+            or self.untrusted_tools
             or self.approval_tools
             or self.behind
             or self.auth == "google"
@@ -156,6 +162,10 @@ class ServerSpec(BaseModel):
 
     def permission_for(self, tool_name: str) -> PermissionLevel:
         return self.tool_permissions.get(tool_name, self.permission)
+
+    def untrusted(self, tool_name: str) -> bool:
+        """Whether what this tool returns may be other people's text."""
+        return self.untrusted_content or tool_name in self.untrusted_tools
 
     def stdio_command(self) -> tuple[str, list[str]] | None:
         if self.module:

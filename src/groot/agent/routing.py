@@ -11,6 +11,7 @@ import re
 from enum import StrEnum
 
 from groot.agent.instant import installed_app, is_browser, phrase
+from groot.agent.made import MAKE_TOOL, RUN_MADE_TOOL, TOOLBOX
 from groot.domain.intent import SITES, normal
 from groot.llm.base import ToolSpec
 from groot.tools.hub import SEPARATOR
@@ -86,6 +87,8 @@ def selected(tools: list[ToolSpec], scope: Scope) -> list[ToolSpec]:
     if scope == Scope.ALL:
         return tools
     servers = {"memory", "recall", "desk", "rules", "reminders", "todos"}
+    # A made tool may be about anything.
+    servers.update((TOOLBOX, MAKE_TOOL, RUN_MADE_TOOL))
     if scope == Scope.WORK:
         servers.update(("workspace", "tasks"))
     return [t for t in tools if t.name.partition(SEPARATOR)[0] in servers]

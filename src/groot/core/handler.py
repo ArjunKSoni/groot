@@ -264,6 +264,7 @@ class EventHandler:
         if (
             ready is not None
             and (ready.profile, ready.effort) == (profile, effort)
+            and ready.made == self._agent.made_index
             and covers(ready.scope, scope)
         ):
             return ready

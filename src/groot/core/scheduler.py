@@ -20,6 +20,7 @@ MAX_NAP = timedelta(minutes=1)
 PURGE_AT = time(3, 0)
 REMINDER_CHECK = timedelta(minutes=1)
 HEADS_UP_CHECK = timedelta(minutes=15)
+MADE_TOOLS_CHECK = timedelta(minutes=1)
 # How often to look for something to learn: most looks find nothing and cost nothing.
 LEARN_CHECK = timedelta(minutes=5)
 
@@ -58,6 +59,8 @@ def schedules_from(settings: Settings) -> list[Schedule]:
         schedules.append(Schedule("reminders", every=REMINDER_CHECK))
         if settings.heads_ups_per_day > 0:
             schedules.append(Schedule("heads_up", every=HEADS_UP_CHECK))
+        if settings.make_tools:
+            schedules.append(Schedule("made_tools", every=MADE_TOOLS_CHECK))
     if settings.learns:
         schedules.append(Schedule("learn", every=LEARN_CHECK))
     return schedules

@@ -12,6 +12,7 @@ import logging
 import shutil
 import signal
 import sys
+import textwrap
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -295,6 +296,11 @@ def cmd_actions(settings: Settings, args: argparse.Namespace) -> None:
 
 
 def cmd_confirm(settings: Settings, args: argparse.Namespace) -> None:
+    if args.json:
+        # For the helper, which has already shown it in full and asked.
+        outcome = client.request(settings, "POST", f"/actions/{args.action_id}/confirm")
+        print(json.dumps(outcome))
+        return
     proposals: list[dict[str, Any]] = client.request(settings, "GET", "/actions")
     proposal = next((p for p in proposals if p["id"] == args.action_id), None)
     if proposal is None:
@@ -376,6 +382,59 @@ def _known_since(fact: dict[str, str]) -> str:
         return ""
     how = {"asked": "you asked, ", "learned": "picked up, "}.get(fact.get("how", ""), "")
     return f"  ({how}{date.fromisoformat(fact['since']):%d %b %Y})"
+
+
+def cmd_tools(settings: Settings, args: argparse.Namespace) -> None:
+    """The tools Groot made for itself: listed, or one of them changed."""
+    listing = client.request(settings, "GET", "/tools")
+    if args.action == "cancel-timer":
+        client.request(settings, "DELETE", f"/timers/{args.timer_id}")
+        print("Cancelled.")
+        return
+    if args.action is not None:
+        among = listing["deleted"] if args.action == "restore" else listing["tools"]
+        tool = next((t for t in among if args.tool in (t["id"], t["name"])), None)
+        if tool is None:
+            raise GrootError(f"no made tool {args.tool!r}; `groot tools` lists them")
+        _change_tool(settings, args, tool)
+        return
+    if args.json:
+        print(json.dumps(listing))
+        return
+    if listing["why_not"]:
+        print(f"None can run: {listing['why_not']}")
+    if not listing["tools"]:
+        print("Groot hasn't made any tools yet.")
+    for tool in listing["tools"]:
+        print(f"[{tool['id']}] {tool['name']}{'' if tool['on'] else ' (off)'}: {tool['purpose']}")
+        reach = [*tool["sites"], *tool["folders"], *tool["uses"]]
+        print(f"    may read: {', '.join(reach) or 'nothing'}")
+        runs = f"    {tool['runs']} run(s)"
+        if tool["last_run"]:
+            runs += f", last {datetime.fromisoformat(tool['last_run']):%a %d %b %H:%M}"
+        print(runs + (f", failed ({tool['last_error']})" if tool["last_error"] else ""))
+        for timer in tool["timers"]:
+            when = timer.get("repeats") or f"{datetime.fromisoformat(timer['next']):%a %d %b %H:%M}"
+            stopped = " (stopped: it kept failing)" if timer["paused"] else ""
+            print(f"    timer [{timer['id']}] {timer['title']}: {when}{stopped}")
+    for tool in listing["deleted"]:
+        print(f"[{tool['id']}] {tool['name']} (deleted): {tool['purpose']}")
+
+
+def _change_tool(settings: Settings, args: argparse.Namespace, tool: dict[str, Any]) -> None:
+    path = f"/tools/{tool['id']}"
+    match args.action:
+        case "show":
+            print(tool["script"])
+        case "delete":
+            client.request(settings, "DELETE", path)
+            print(f"Deleted {tool['name']}. `groot tools restore {tool['id']}` brings it back.")
+        case "remove-access":
+            client.request(settings, "DELETE", f"{path}/access", {"access": args.access})
+            print(f"{tool['name']} may no longer read {args.access}, and is off.")
+        case action:
+            client.request(settings, "POST", f"{path}/{action}")
+            print(f"{tool['name']}: done.")
 
 
 def cmd_run_job(settings: Settings, args: argparse.Namespace) -> None:
@@ -858,8 +917,12 @@ def _print_proposal(proposal: dict[str, Any]) -> None:
         print("Shares the brief and listed files with the agent provider. Usage may cost money.")
         print(json.dumps(proposal["arguments"], indent=2, ensure_ascii=False, sort_keys=True))
         return
-    for key, value in sorted(proposal["arguments"].items()):
+    arguments = dict(proposal["arguments"])
+    script = arguments.pop("script", None) if proposal["tool"].startswith("toolbox__") else None
+    for key, value in sorted(arguments.items()):
         print(f"  {key}: {value}")
+    if script is not None:
+        print(f"  script:\n{textwrap.indent(str(script), '    ')}")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -916,6 +979,9 @@ def _parser() -> argparse.ArgumentParser:
     confirm = sub.add_parser("confirm", help="show a pending write in full, then run it")
     confirm.add_argument("action_id")
     confirm.add_argument("--yes", action="store_true", help="skip the y/N prompt")
+    confirm.add_argument(
+        "--json", action="store_true", help="run it at once and print the outcome, for the helper"
+    )
     reject = sub.add_parser("reject", help="drop a pending write")
     reject.add_argument("action_id")
     todos = sub.add_parser("todos", help="list your open to-dos")
@@ -931,6 +997,24 @@ def _parser() -> argparse.ArgumentParser:
     memory_add.add_argument("fact", nargs="?")
     memory_forget = memory_sub.add_parser("forget", help="forget one fact, by its id")
     memory_forget.add_argument("fact_id")
+    tools = sub.add_parser("tools", help="the small tools Groot made for itself")
+    tools.add_argument("--json", action="store_true", help="machine-readable")
+    tools_sub = tools.add_subparsers(dest="action")
+    for action, about in (
+        ("show", "print its script"),
+        ("on", "turn it on"),
+        ("off", "turn it off, and its timers"),
+        ("back", "go back to its script before the last change"),
+        ("delete", "delete it and its timers"),
+        ("restore", "bring a deleted one back"),
+        ("remove-access", "take a website or folder away, which turns it off"),
+    ):
+        one = tools_sub.add_parser(action, help=about)
+        one.add_argument("tool", help="its id or name")
+        if action == "remove-access":
+            one.add_argument("access", help="the website or folder, as listed")
+    cancel = tools_sub.add_parser("cancel-timer", help="cancel one of their timers")
+    cancel.add_argument("timer_id")
     run_job = sub.add_parser("run-job", help="run a scheduled job now")
     run_job.add_argument("job", choices=JOBS)
 
@@ -1047,6 +1131,7 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "tasks": cmd_tasks,
     "todo-done": cmd_todo_done,
     "memory": cmd_memory,
+    "tools": cmd_tools,
     "run-job": cmd_run_job,
     "voice": cmd_voice,
     "voice-ctl": cmd_voice_ctl,

@@ -21,7 +21,7 @@ Choose the machine's role before running the installer.
 
 - **Assistant host and voice client.** A fresh install creates a private
   `.env` using the system time zone, fixture data and an enabled scheduler.
-  Configure your [model](../README.md#quick-start) on this machine. For
+  Configure your [model](setup.md#choose-a-model) on this machine. For
   Claude through OCP, follow [OCP setup](ocp.md) and select
   `openai_compatible` with the local OCP URL. The installer enables the
   proxy unit for this configuration. For ChatGPT, sign in on the host using

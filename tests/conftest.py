@@ -1,6 +1,7 @@
 import json
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -31,6 +32,9 @@ from groot.llm.base import (
 from groot.servers.computer.helper import HelperReply, Screenshot
 from groot.servers.rules.server import build_server
 from groot.servers.rules.sources import FixtureCalendarSource, FixtureMailSource
+from groot.servers.toolbox.gate import Gate
+from groot.servers.toolbox.server import build_server as build_toolbox_server
+from groot.servers.toolbox.store import ToolboxStore
 from groot.tools.registry import ServerSpec, load_servers
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -63,6 +67,32 @@ def rules_server(holds: HoldCalendar | None = None) -> MCPServer:
         mail=FixtureMailSource(MAIL_FIXTURE, IST),
         rulebook_path=RULEBOOK_EXAMPLE,
         holds=holds,
+    )
+
+
+PUBLIC_ADDRESS = "93.184.215.14"
+
+
+def web(
+    answer: Callable[[httpx2.Request], httpx2.Response], *addresses: str, home: Path, data: Path
+) -> Gate:
+    """The gate over a stand-in for the web, where every name leads to `addresses`."""
+
+    async def resolve(host: str) -> Sequence[str]:
+        return addresses or (PUBLIC_ADDRESS,)
+
+    return Gate(data_dir=data, home=home, transport=httpx2.MockTransport(answer), resolve=resolve)
+
+
+def toolbox_server(
+    settings: Settings, store: ToolboxStore | None = None, gate: Gate | None = None
+) -> MCPServer:
+    """The toolbox server, in-process, in memory unless given a store."""
+    return build_toolbox_server(
+        store or ToolboxStore(None),
+        gate or Gate(data_dir=settings.data_dir),
+        tz=IST,
+        retention=timedelta(days=30),
     )
 
 

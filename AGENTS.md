@@ -53,6 +53,23 @@ above all, stay listed directly. Before changing what is listed or the
 instructions for code, run `benchmarks/live_model.py`: Mac tasks must not get
 slower (`docs/code-mode.md`).
 
+### Made Tools Are Data, Run In The Sandbox
+
+When Groot is missing something, the model writes a small script with `make_tool`
+and runs it later with `run_made_tool` (`agent/made.py`, `docs/made-tools.md`). The
+toolbox server (`servers/toolbox/`) keeps it; it never runs one. A script gets only
+the Groot tools named in its `uses`, each call through `_execute`, and for approved
+websites and folders the gate's `fetch`, `list_files` and `read_file`
+(`servers/toolbox/gate.py`): internal tools, called only by the runner, which adds
+the tool's id outside the script; the server checks what is approved on every call.
+The gate only reads: never add a method but GET, a header of the user's, a write or
+a sign-in to it. A tool with a website or folder is saved only by
+`save_tool_with_access`, always a proposal; `save_tool` must keep refusing one.
+The server is `confirm_after_untrusted`: after other people's text every change is a
+proposal. Turning on, going back and restoring are the user's clicks, so internal.
+On a timer (`core/jobs/made_tools.py`) nobody can say yes: only `read` calls run.
+Prefer teaching Groot nothing new in code when a made tool could do it.
+
 ### The Rules Layer Is The Only Route To Personal Data
 
 The model never calls Google's tools. It calls the rules server, which queries
@@ -122,13 +139,15 @@ reads and reports are untrusted data. Local edits must remain reversible.
 Starting and cancelling an agent are confirmed actions. Keep worker inputs
 explicit, file reads scoped, web search opt-in and code changes as proposed
 patches. Never execute agent output or let the model select a shell command. The
-one exception to running what a model writes is the sandbox of code mode.
+one exception to running what a model writes is the sandbox (`tools/sandbox.py`):
+code for one question, and the made tools kept for next time.
 
 ### Security Invariants
 
 - The service binds to loopback only (enforced in `config.py`) and requires the bearer token.
 - No first-party outbound tool that runs unasked: nothing of Groot's own fetches
-  URLs or calls webhooks. The only first-party tool that sends messages is
+  URLs or calls webhooks, but for one: a made tool may GET from a host the user
+  approved for that tool, through the toolbox gate, and nowhere else. The only first-party tool that sends messages is
   `send_email` (off unless `mail_send_enabled`): `irreversible_write`, so every
   message is a proposal shown in full and sent from the assistant account only
   once the user confirms it. Only jobs use `notify/`, sending link-free text to
@@ -179,6 +198,8 @@ one exception to running what a model writes is the sandbox of code mode.
   it starts tainted; a step taints it. Screenshots
   never show Groot's own windows or an off-limits app, and are never stored.
 - Mail-derived rows are deleted after `retention_days` (`core/jobs/purge.py`).
+- What a made tool returned on its timer is never kept: a digest tells one result
+  from the next. Logs name a made tool by its id only.
 - Heads-ups (`core/jobs/heads_up.py`) use no model, say each thing once, keep to
   the daily limit and quiet hours, and store only ids and dates of what they said.
 
@@ -196,7 +217,7 @@ fix the cause. Remove unused code instead of commenting it out.
 - `config/` — the server registry, MCP presets, the example rulebook and the offline fixtures.
 - `clients/` — thin clients: the macOS hold-to-talk helper (`clients/macos`).
 - `deploy/` — the launchd user service (laptop), the Linux installer and systemd units (Ubuntu, Raspberry Pi) and Docker compose (always-on box).
-- `docs/` — architecture, features, Google setup and one guide per area (mail, voice, Linux, always-on, holds, events and email, control, MCP servers, code mode).
+- `docs/` — architecture, features, Google setup and one guide per area (mail, voice, Linux, always-on, holds, events and email, control, MCP servers, code mode, made tools).
 - `benchmarks/` — what Groot itself adds (`control_latency.py`) and the real model's speed, tokens and right answers (`live_model.py`, uses the model account).
 - `tests/` — pytest, async tests via the anyio plugin.
 

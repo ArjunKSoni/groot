@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 
 from groot.core.deadlines import deadlines
-from groot.core.jobs.base import JobResult, local_iso
+from groot.core.jobs.base import JobResult, local_iso, within
 from groot.errors import GrootError
 from groot.notify.base import Notifier
 from groot.storage.proactive import ProactiveLog
@@ -83,7 +83,7 @@ class HeadsUpJob:
         """Why nothing may be said now, checked before anything is read."""
         if not self._notifier.enabled:
             return "No notification channel configured."
-        if self._quiet_hours and _within(now.time(), *self._quiet_hours):
+        if self._quiet_hours and within(now.time(), *self._quiet_hours):
             return "Quiet hours."
         today = now.replace(hour=0, minute=0, second=0, microsecond=0)
         sent = self._log.heads_ups_since(min(today, now - MIN_GAP))
@@ -128,13 +128,6 @@ class HeadsUpJob:
             for name in sorted(self._hub.problems)
             if SEPARATOR not in name
         ]
-
-
-def _within(moment: time, begin: time, end: time) -> bool:
-    """Whether a time of day falls in a window that may run past midnight."""
-    if begin < end:
-        return begin <= moment < end
-    return moment >= begin or moment < end
 
 
 def _body(lines: list[str]) -> str:

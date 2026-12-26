@@ -7,7 +7,6 @@ import secrets
 import shutil
 import signal
 import sqlite3
-import stat
 from collections.abc import Sequence
 from contextlib import suppress
 from datetime import datetime, timedelta
@@ -16,6 +15,7 @@ from tempfile import TemporaryDirectory
 from typing import Any, Literal
 
 from groot.errors import ToolError
+from groot.servers.files import read_inside
 from groot.servers.process import is_elsewhere
 from groot.servers.workspace.store import BODY_LIMIT, Notebook
 
@@ -102,35 +102,6 @@ def command(agent: Agent, web: bool) -> list[str]:
     ]
 
 
-def _read_file(root: Path, path: Path, remaining: int) -> bytes:
-    if (
-        not path.parts
-        or path.is_absolute()
-        or any(part.startswith(".") for part in path.parts)
-        or path.suffix.lower() in {".pem", ".key", ".p12", ".pfx"}
-    ):
-        raise ToolError("Use relative, non-hidden source files inside the configured directory")
-    directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        for part in path.parts[:-1]:
-            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
-            os.close(directory)
-            directory = child
-        descriptor = os.open(
-            path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
-        )
-        try:
-            info = os.fstat(descriptor)
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise ToolError("Expected a regular file without links")
-            with os.fdopen(descriptor, "rb", closefd=False) as source:
-                return source.read(remaining + 1)
-        finally:
-            os.close(descriptor)
-    finally:
-        os.close(directory)
-
-
 def sources(root: Path | None, directory: str, files: list[str]) -> dict[str, str]:
     if not files:
         if directory != ".":
@@ -142,7 +113,7 @@ def sources(root: Path | None, directory: str, files: list[str]) -> dict[str, st
     remaining = INPUT_BYTES
     for name in files:
         try:
-            raw = _read_file(root, Path(directory) / name, remaining)
+            raw = read_inside(root, Path(directory) / name, remaining)
             remaining -= len(raw)
             if remaining < 0 or b"\0" in raw:
                 raise ToolError("Supply at most 256 KB of text")

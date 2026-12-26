@@ -30,6 +30,12 @@ LABELS = {
     "memory__learn": "Picked up a fact",
     "memory__forget": "Forgot a fact",
     "memory__revise": "Rewrote a fact",
+    "toolbox__save_tool": "Made or changed a tool",
+    "toolbox__save_tool_with_access": "Made or changed a tool",
+    "toolbox__turn_off_tool": "Turned off a tool",
+    "toolbox__delete_tool": "Deleted a tool",
+    "toolbox__schedule_tool": "Put a tool on a timer",
+    "toolbox__cancel_timer": "Cancelled a tool's timer",
     "desk__fill_field": "Typed into a field",
     "rules__create_hold": "Added a hold",
     "rules__remove_hold": "Removed a hold",
@@ -44,6 +50,7 @@ _LISTS = (
     ("reminders__list_reminders", "reminders", "text"),
     ("todos__list_todos", "todos", "text"),
     ("memory__list_memories", "facts", "fact"),
+    ("toolbox__show_tools", "tools", "name"),
 )
 
 GONE = "(no longer listed)"
@@ -99,6 +106,8 @@ class History:
             except ToolError:
                 continue
             texts.update({item["id"]: item[text_key] for item in items})
+            # A made tool's timers are listed with it, each by its own title.
+            texts.update({t["id"]: t["title"] for item in items for t in item.get("timers", ())})
         return texts
 
     @staticmethod
@@ -112,6 +121,9 @@ class History:
     def _confirmed(action: PendingAction) -> HistoryEntry:
         # Confirmed writes are already stored in full: show what ran, title first.
         args = action.arguments
+        if action.tool.startswith("toolbox__save_tool"):
+            # Not its script: Settings, Made by Groot has that.
+            args = {k: args[k] for k in ("name", "purpose", "sites", "folders") if k in args}
         first = [k for k in _ARGUMENT_ORDER if k in args]
         keys = first + sorted(k for k in args if k not in _ARGUMENT_ORDER)
         detail = " · ".join(_text(args[k]) for k in keys if args[k] not in ("", [], None))

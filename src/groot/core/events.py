@@ -42,7 +42,9 @@ class UserMessage(BaseModel):
     timings: dict[VoiceStage, Annotated[int, Field(ge=0, le=600_000)]] = {}
 
 
-JobName = Literal["morning_briefing", "mail_alerts", "heads_up", "purge", "reminders", "learn"]
+JobName = Literal[
+    "morning_briefing", "mail_alerts", "heads_up", "purge", "reminders", "learn", "made_tools"
+]
 
 
 class TimerEvent(BaseModel):

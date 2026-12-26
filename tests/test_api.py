@@ -20,6 +20,8 @@ from groot.core.jobs.base import JobResult
 from groot.core.memories import Memories
 from groot.core.tasks import TaskBoard
 from groot.core.todos import TodoList
+from groot.core.toolbox import Toolbox
+from groot.domain.made import plan_from
 from groot.domain.permissions import PermissionLevel
 from groot.errors import LLMError
 from groot.llm.base import LLMSession, ModelTurn, TextSink
@@ -27,6 +29,7 @@ from groot.servers.desk.server import build_server as build_desk_server
 from groot.servers.memory.server import build_server as build_memory_server
 from groot.servers.todos.server import build_server as build_todos_server
 from groot.servers.todos.store import TodoStore
+from groot.servers.toolbox.store import ToolboxStore
 from groot.storage.actions import ActionStore
 from groot.storage.database import connect
 from groot.storage.request_log import RequestLog
@@ -40,6 +43,7 @@ from tests.conftest import (
     shipped_spec,
     text_turn,
     tool_turn,
+    toolbox_server,
 )
 
 
@@ -97,6 +101,7 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
             (shipped_spec("todos"), todos),
             (shipped_spec("desk"), build_desk_server()),
             (shipped_spec("memory"), build_memory_server(s.profile_path)),
+            (shipped_spec("toolbox"), toolbox_server(s, ToolboxStore(s.toolbox_path))),
         ]
         async with ToolHub(servers) as hub:
             writes = WriteLog(conn)
@@ -109,6 +114,7 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
                 tasks=TaskBoard(hub),
                 history=History(hub, writes, store),
                 memories=Memories(hub),
+                toolbox=Toolbox(hub, agent.made_changed),
             )
 
     create_token(settings.api_token_path)
@@ -412,3 +418,56 @@ def test_a_streamed_event_needs_the_token(client: TestClient) -> None:
 
     # Assert
     assert response.status_code == 401
+
+
+def _made(settings: Settings, name: str) -> None:
+    """A made tool kept from before, as the service finds it when it starts."""
+    plan = plan_from(
+        {
+            "name": name,
+            "purpose": "Reads a page.",
+            "script": "async def main():\n    return 1",
+            "sites": ["api.example.com"],
+        }
+    )
+    ToolboxStore(settings.toolbox_path).add(plan, datetime.now(IST))
+
+
+def test_made_tools_are_listed_and_changed(settings: Settings) -> None:
+    # Arrange
+    _made(settings, "reader")
+
+    # Act
+    with build_client(settings, ScriptedProvider(settings, [])) as client:
+        headers = auth(settings)
+        (tool,) = client.get("/tools", headers=headers).json()["tools"]
+        path = f"/tools/{tool['id']}"
+        off = client.post(f"{path}/off", headers=headers)
+        on = client.post(f"{path}/on", headers=headers)
+        access = {"access": "api.example.com"}
+        removed = client.request("DELETE", f"{path}/access", json=access, headers=headers)
+        (after,) = client.get("/tools", headers=headers).json()["tools"]
+        deleted = client.delete(path, headers=headers)
+        gone = client.get("/tools", headers=headers).json()
+        restored = client.post(f"{path}/restore", headers=headers)
+
+    # Assert
+    assert [r.status_code for r in (off, on, removed, deleted, restored)] == [204] * 5
+    assert (tool["name"], tool["on"], tool["sites"]) == ("reader", True, ["api.example.com"])
+    assert (after["on"], after["sites"]) == (False, [])
+    assert (gone["tools"], gone["deleted"][0]["name"]) == ([], "reader")
+
+
+def test_made_tools_say_what_is_wrong_and_need_the_token(
+    client: TestClient, settings: Settings
+) -> None:
+    # Act
+    unknown = client.post("/tools/nope/on", headers=auth(settings))
+    missing = client.delete("/tools/nope", headers=auth(settings))
+    timer = client.delete("/timers/nope", headers=auth(settings))
+    odd = client.post("/tools/nope/explode", headers=auth(settings))
+    unauthenticated = client.get("/tools")
+
+    # Assert
+    answers = (unknown, missing, timer, odd, unauthenticated)
+    assert [r.status_code for r in answers] == [409, 404, 404, 422, 401]
