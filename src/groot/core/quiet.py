@@ -1,7 +1,8 @@
 """What still reaches the user during quiet hours, for Settings and `groot quiet-hours`.
 
-Quiet hours hold back heads-ups only. This says so for everything Groot sends,
-from the same schedule the timer runs, so the preview and what happens agree.
+Quiet hours hold back heads-ups and "tell me when", nothing you set a time for.
+This says so for everything Groot sends, from the same schedule the timer runs,
+so the preview and what happens agree.
 """
 
 from dataclasses import dataclass
@@ -9,6 +10,7 @@ from datetime import time
 from typing import Literal
 
 from groot.config import Settings
+from groot.core.jobs.base import within
 from groot.core.scheduler import schedules_from
 
 # held: waits for quiet hours to end. arrives: sent during them. outside: its
@@ -32,13 +34,6 @@ class Preview:
     notices: tuple[Notice, ...] = ()
 
 
-def within(moment: time, begin: time, end: time) -> bool:
-    """Whether a time of day falls in a window that may run past midnight."""
-    if begin < end:
-        return begin <= moment < end
-    return moment >= begin or moment < end
-
-
 def preview(settings: Settings) -> Preview:
     window = settings.quiet_window
     if window is None:
@@ -53,12 +48,21 @@ def preview(settings: Settings) -> Preview:
         settings.notify_channel.split(",")
     )
     due = "Arrive when due, and are read aloud." if spoken else "Arrive when due."
+    waits = f"Wait until {end:%H:%M}."
+    made_off = "Turned off: make tools is off."
+    made = "made_tools" in jobs
     return Preview(
-        f"From {begin:%H:%M} to {end:%H:%M}, only heads-ups wait.",
+        f"From {begin:%H:%M} to {end:%H:%M}, this is what waits and what still arrives.",
         (
-            Notice("Heads-ups", "held", f"Wait until {end:%H:%M}.")
+            Notice("Heads-ups", "held", waits)
             if "heads_up" in jobs
             else Notice("Heads-ups", "off", "Turned off: heads-ups per day is 0."),
+            Notice("“Tell me when” tools", "held", waits)
+            if made
+            else Notice("“Tell me when” tools", "off", made_off),
+            Notice("Tools set for a time", "arrives", "Arrive at the time you set.")
+            if made
+            else Notice("Tools set for a time", "off", made_off),
             Notice("Reminders", "arrives", due),
             Notice("To-do nudges", "arrives", due),
             Notice("Background run results", "arrives", "Arrive when a run ends."),

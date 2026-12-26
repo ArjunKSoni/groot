@@ -28,9 +28,9 @@ your Mac.
 The helper starts the Groot service and, when Groot reaches Claude through
 OCP, OCP too, unless they are already running. It restarts either one if it
 stops (giving up after three quick failures, shown in its menu), and stops
-what it started when you choose **Quit Groot**. Their output goes to
-`.groot/logs/serve.log` and `.ocp/ocp.log`, the voice runtime's to
-`.groot/logs/voice.log` and the helper's own to `.groot/logs/helper.log`; the
+what it started when you choose **Quit Groot**. The service, the voice runtime and
+the helper write `serve.log`, `voice.log` and `helper.log` in `logs/` in Groot's data
+folder (`~/.groot` by default), and OCP writes `.ocp/ocp.log`; the
 menu's **Logs…** shows them all. With **Open at Login** on, logging
 in to your Mac starts all of it. The helper only runs this repo's
 `.venv/bin/groot` and `deploy/ocp/start.sh`; it holds no logic of its own.
@@ -38,8 +38,20 @@ in to your Mac starts all of it. The helper only runs this repo's
 Apps opened at login get a bare `PATH`, so `build.sh` records where `node` and
 `claude` are. Rebuild after they move (a new nvm Node version, for example).
 
-If another app already owns ⌥/, the helper uses ⌃⌥/; its menu shows
-which. ⌥⇧Space opens the Groot panel for a typed question.
+## Shortcuts
+
+| Shortcut | What it does |
+| --- | --- |
+| Hold **⌥/** | Speak, then let go: the answer is spoken. |
+| Hold **⌥⇧S** | The same, with your front window's text and a screenshot. |
+| **⌥⇧/** | Arm or disarm listening for “Groot” or “Hey Groot” ([conversation mode](#conversation-mode)). |
+| **⌥⇧Space** | Type a question in the Groot panel. Tick "Include the … window" to send the window you were in. |
+| **⌥⇧T** | Show your to-do list. |
+| **⌥⇧B** | Turn the buddy, the seedling by your cursor, off or on. |
+| **Esc** | Stop an answer. Taken only while Groot is answering. |
+
+If another app already owns a shortcut, the helper adds ⌃ to it (⌃⌥/ for ⌥/); its
+menu shows the real keys.
 
 ## Conversation mode
 

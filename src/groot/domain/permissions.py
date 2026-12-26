@@ -60,17 +60,30 @@ class RunState:
     profile: str = ""
 
 
-def decide(level: PermissionLevel, run: RunState, *, asked_only: bool = False) -> Decision:
+def decide(
+    level: PermissionLevel,
+    run: RunState,
+    *,
+    asked_only: bool = False,
+    confirm_after_untrusted: bool = False,
+) -> Decision:
     """Decide whether a tool call may run now.
 
     `asked_only` marks servers whose changes must come from the user, never
     from what other people wrote, such as memory. Having read other people's
     text is no reason to refuse the user: it only means their own words, or
     their yes to the exact change, must be behind it.
+
+    `confirm_after_untrusted` marks servers whose changes are too hard to judge
+    from the user's words, such as a script Groot wrote: after other people's
+    text, only a yes to the exact change will do.
     """
     if level not in _NO_CONFIRMATION:
         # Writes others can see, and every physical action.
         return Decision.CONFIRM
-    if asked_only and run.read_untrusted and level is not PermissionLevel.READ:
-        return Decision.IF_ASKED
+    if run.read_untrusted and level is not PermissionLevel.READ:
+        if confirm_after_untrusted:
+            return Decision.CONFIRM
+        if asked_only:
+            return Decision.IF_ASKED
     return Decision.ALLOW

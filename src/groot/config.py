@@ -241,6 +241,12 @@ class Settings(BaseSettings):
         help="Reach the tools of MCP servers you add from sandboxed code, so many of them "
         "don't slow Groot down.",
     )
+    # Small tools Groot writes for itself (servers/toolbox/, agent/made.py).
+    make_tools: bool = setting(
+        True,
+        group="Made by Groot",
+        help="Let Groot write small tools for what it can't do yet, and use them again.",
+    )
     # The journal (storage/journal.py): each question and its answer in two short,
     # redacted lines, so a new conversation knows what came before it.
     journal_days: int = setting(
@@ -320,7 +326,7 @@ class Settings(BaseSettings):
     quiet_hours: str = setting(
         "22:00-08:00",
         group="Notifications",
-        help="No heads-ups between these local times, HH:MM-HH:MM. Empty: any time. "
+        help="No heads-ups or “tell me when” between these local times. Empty: any time. "
         "Everything else still arrives.",
         examples=("23:00-07:00",),
     )
@@ -691,6 +697,11 @@ class Settings(BaseSettings):
     @property
     def workspace_path(self) -> Path:
         return self.data_dir / "workspace.db"
+
+    @property
+    def toolbox_path(self) -> Path:
+        """The tools Groot made for itself (owner-only)."""
+        return self.data_dir / "toolbox.db"
 
     @property
     def mail_labels_path(self) -> Path:

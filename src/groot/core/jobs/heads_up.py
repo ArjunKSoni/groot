@@ -11,8 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 
 from groot.core.deadlines import deadlines
-from groot.core.jobs.base import JobResult, local_iso
-from groot.core.quiet import within
+from groot.core.jobs.base import JobResult, local_iso, within
 from groot.errors import GrootError
 from groot.notify.base import Notifier
 from groot.storage.proactive import ProactiveLog

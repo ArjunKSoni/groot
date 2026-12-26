@@ -16,7 +16,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from groot.agent.code import RUN_CODE, CodeMode, kept_for_code
 from groot.agent.loop import CODE_PROPOSALS, AgentLoop, AgentRun, Outcome
 from groot.agent.steering import Steering
-from groot.bootstrap import open_code_mode
+from groot.bootstrap import code_mode, open_sandbox
 from groot.config import Settings
 from groot.errors import ConfigError
 from groot.llm.base import ModelTurn
@@ -236,8 +236,9 @@ async def test_a_small_added_server_is_listed_like_any_other(settings: Settings)
     spec = ServerSpec(name="notes", command="x", untrusted_content=True, added=True)
 
     # Act
-    async with ToolHub([(spec, server)]) as hub, open_code_mode(settings, hub) as mode:
+    async with ToolHub([(spec, server)]) as hub, open_sandbox(settings, hub) as sandbox:
         kept = kept_for_code(hub)
+        mode = code_mode(settings, hub, sandbox)
 
     # Assert
     assert kept == {}
@@ -572,9 +573,10 @@ async def test_without_a_working_sandbox_the_tools_are_listed_as_before(
     # Act
     async with (
         ToolHub([(tickets.spec, tickets.server)]) as hub,
-        open_code_mode(settings, hub) as mode,
+        open_sandbox(settings, hub) as sandbox,
     ):
         kept = kept_for_code(hub)
+        mode = code_mode(settings, hub, sandbox)
 
     # Assert
     assert kept
@@ -589,9 +591,9 @@ async def test_code_mode_can_be_turned_off(settings: Settings) -> None:
     # Act
     async with (
         ToolHub([(tickets.spec, tickets.server)]) as hub,
-        open_code_mode(off, hub) as mode,
+        open_sandbox(off, hub) as sandbox,
     ):
-        pass
+        mode = code_mode(off, hub, sandbox)
 
     # Assert
     assert mode is None

@@ -25,6 +25,7 @@ def test_shipped_registry_loads() -> None:
     # Assert
     assert set(specs) == {
         "rules",
+        "toolbox",
         "google_calendar",
         "gmail",
         "memory",

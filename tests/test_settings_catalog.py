@@ -412,5 +412,5 @@ def test_the_catalog_previews_quiet_hours(settings: Settings, env: Path) -> None
     found = catalog(settings, env)["quiet_hours"]
 
     # Assert
-    assert "only heads-ups wait" in found["summary"]
+    assert "what still arrives" in found["summary"]
     assert found["notices"][0]["fate"] == "held"

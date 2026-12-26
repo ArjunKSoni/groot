@@ -5,7 +5,8 @@ from typing import Any
 import pytest
 
 from groot.config import Settings
-from groot.core.quiet import preview, within
+from groot.core.jobs.base import within
+from groot.core.quiet import preview
 
 
 def make(tmp_path: Path, **values: Any) -> Settings:
@@ -17,7 +18,7 @@ def fates(settings: Settings) -> dict[str, str]:
     return {notice.name: notice.fate for notice in preview(settings).notices}
 
 
-def test_only_heads_ups_wait_for_quiet_hours_to_end(tmp_path: Path) -> None:
+def test_only_what_has_no_set_time_waits_for_quiet_hours_to_end(tmp_path: Path) -> None:
     # Arrange
     settings = make(tmp_path, briefing_time="07:30", quiet_hours="22:00-08:00")
 
@@ -27,6 +28,8 @@ def test_only_heads_ups_wait_for_quiet_hours_to_end(tmp_path: Path) -> None:
     # Assert
     assert found == {
         "Heads-ups": "held",
+        "“Tell me when” tools": "held",
+        "Tools set for a time": "arrives",
         "Reminders": "arrives",
         "To-do nudges": "arrives",
         "Background run results": "arrives",
@@ -48,14 +51,19 @@ def test_a_briefing_after_quiet_hours_is_not_an_exception(tmp_path: Path) -> Non
 
 def test_what_is_turned_off_is_shown_as_off(tmp_path: Path) -> None:
     # Arrange
-    settings = make(tmp_path, briefing_time="", alert_interval_minutes=0, heads_ups_per_day=0)
+    settings = make(
+        tmp_path, briefing_time="", alert_interval_minutes=0, heads_ups_per_day=0, make_tools=False
+    )
 
     # Act
     found = fates(settings)
 
     # Assert
-    assert {found[name] for name in ("Heads-ups", "Mail alerts", "Morning briefing")} == {"off"}
-    assert found["Reminders"] == "arrives"
+    assert [name for name, fate in found.items() if fate != "off"] == [
+        "Reminders",
+        "To-do nudges",
+        "Background run results",
+    ]
 
 
 def test_reminders_say_when_they_are_also_read_aloud(tmp_path: Path) -> None:

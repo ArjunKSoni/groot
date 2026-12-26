@@ -5,14 +5,24 @@ import json
 import logging
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import StrEnum
 
 from groot.agent.asked import asked_for
 from groot.agent.code import RUN_CODE, CodeMode
+from groot.agent.code_run import Call, Ran
 from groot.agent.instant import Instant, is_browser
+from groot.agent.made import (
+    MAKE_TOOL,
+    PRETENDED,
+    RUN_MADE_TOOL,
+    TOOLBOX,
+    Changes,
+    MadeTools,
+    failed_outcome,
+)
 from groot.agent.prompt import (
     EXPAND,
     NOT_FOR_ME,
@@ -88,6 +98,8 @@ class AgentRun:
     finished: str | None = None
     # What the user answered the latest step's card with, in their own words.
     replied: str = ""
+    # A tool was made or changed for this question: one is enough.
+    made: bool = False
     # The user asked for a fact to be saved and whether they did couldn't be
     # checked: it is learned from their own words instead (core/jobs/learn.py).
     to_learn: bool = False
@@ -124,6 +136,8 @@ class Conversation:
     # What a new conversation is told of the ones before it (core/recap.py),
     # with its first question.
     recap: str = ""
+    # The made tools it was told of when it opened.
+    made: str = ""
 
     def history(self) -> str:
         if not self.recent:
@@ -158,6 +172,8 @@ CODE_PROPOSALS = 10
 _TOO_MANY = (
     f"Not proposed: at most {CODE_PROPOSALS} changes at once. Ask the user before proposing more."
 )
+_NOBODY_THERE = "Not run: this runs on a timer, and nobody is there to say yes to a change."
+_ONE_TOOL = "Not made: one tool per question. Ask the user before making or changing another."
 _LEARNED_LATER = "It will be saved shortly, from the user's own words. Just say “Noted.”"
 RELEASE_ALL = "release_all"
 # Internal: ends whatever step the helper is doing for a run the user stopped.
@@ -189,11 +205,13 @@ class AgentLoop:
         trace: Trace = NO_TRACE,
         learns: bool = False,
         code: CodeMode | None = None,
+        made: MadeTools | None = None,
     ) -> None:
         """`control_rounds` is the budget once a run starts a task on the Mac,
         one round per step; without it a task gets `max_rounds` like a question.
         `learns` says lasting facts are saved from the user's words afterwards.
-        `code`, when given, has the tools the model calls from code it writes."""
+        `code`, when given, has the tools the model calls from code it writes, and
+        `made` the tools it made to keep."""
         self._provider = provider
         self._hub = hub
         self._actions = actions
@@ -203,10 +221,16 @@ class AgentLoop:
         self._trace = trace
         self._learns = learns
         self._code = code
+        self._made = made
 
     @property
     def provider(self) -> BaseLLMProvider:
         return self._provider
+
+    @property
+    def made_index(self) -> str:
+        """The made tools a conversation opened now is told of."""
+        return self._made.index if self._made else ""
 
     def start(
         self, profile: str, *, effort: Effort | None = None, scope: Scope = Scope.ALL
@@ -214,15 +238,29 @@ class AgentLoop:
         """Open a new conversation. The system prompt and tool list stay fixed for its
         life; `effort`, when given, replaces the setting for it."""
         code = self._code if scope == Scope.ALL else None
+        tools = code.specs if code else self._hub.specs()
+        if self._made is None:
+            tools = [t for t in tools if t.name.partition(SEPARATOR)[0] != TOOLBOX]
+        else:
+            tools = sorted([*tools, *self._made.specs], key=lambda spec: spec.name)
         session = self._provider.open_session(
             system=build_system_prompt(
-                profile, learns=self._learns, scope=scope, code_tools=code.index if code else ""
+                profile,
+                learns=self._learns,
+                scope=scope,
+                code_tools=code.index if code else "",
+                made_tools=self.made_index if self._made else None,
             ),
-            tools=selected(code.specs if code else self._hub.specs(), scope),
+            tools=selected(tools, scope),
             effort=effort,
         )
         return Conversation(
-            session, RunState(profile=profile), scope=scope, effort=effort, profile=profile
+            session,
+            RunState(profile=profile),
+            scope=scope,
+            effort=effort,
+            profile=profile,
+            made=self.made_index,
         )
 
     async def run(
@@ -456,6 +494,11 @@ class AgentLoop:
                 return asyncio.ensure_future(
                     self._run_code(self._code, call, state, run, steer, now, request_id)
                 )
+            if self._made is not None and call.name in (MAKE_TOOL, RUN_MADE_TOOL):
+                work = self._make_tool if call.name == MAKE_TOOL else self._run_made_tool
+                return asyncio.ensure_future(
+                    work(self._made, call, state, run, steer, now, request_id)
+                )
             return asyncio.ensure_future(
                 self._execute(
                     call,
@@ -510,23 +553,154 @@ class AgentLoop:
         now: datetime,
         request_id: str,
     ) -> ToolOutcome:
-        """The model's own code. Each tool call in it is one of the run's, through
-        every check in `_execute`: here it only gets there another way."""
-        started = time.monotonic()
-        elsewhere, proposed = run.timings.total_ms(), len(run.proposals)
-        run.tools_called.append(call.name)
-        run.finished, run.replied = None, ""
+        """The model's own code."""
+        inner = self._from_code(call.id, state, run, steer, now, request_id)
+        written = str(call.arguments.get("code", ""))
+        return await self._timed(call, run, request_id, code.run(call.id, written, inner))
+
+    async def _make_tool(
+        self,
+        made: MadeTools,
+        call: ToolCall,
+        state: RunState,
+        run: AgentRun,
+        steer: Steering,
+        now: datetime,
+        request_id: str,
+    ) -> ToolOutcome:
+        """A tool the model wrote: checked, tried if it reaches nothing new, and
+        saved through the same checks as any change (`_execute`)."""
+
+        async def make() -> ToolOutcome:
+            if run.made:
+                return ToolOutcome(call.id, _ONE_TOOL, is_error=True)
+            # Its script was written before it was tried: what that reads can't
+            # have had a hand in it.
+            written = replace(state)
+            try:
+                ready = await made.check(call.arguments)
+                tried = ""
+                if not ready.plan.has_access:
+                    trial = self._from_code(
+                        call.id, state, run, steer, now, request_id, changes=Changes.PRETEND
+                    )
+                    ran = await made.try_out(ready.plan, call.id, trial)
+                    if ran.outcome.is_error:
+                        content = f"Nothing was saved: it failed.\n{ran.outcome.content}"
+                        return replace(ran.outcome, content=content)
+                    tried = f"\nIt returned:\n{ran.outcome.content}"
+            except ToolError as exc:
+                return failed_outcome(call.id, exc)
+            if steer.stopped or steer.corrected:
+                why = "stopped" if steer.stopped else "corrected"
+                return ToolOutcome(call.id, _NOT_RUN[why], is_error=True)
+            waiting = len(run.proposals)
+            saved = await self._execute(
+                ToolCall(f"{call.id}-save", ready.saver.spec.name, ready.arguments()),
+                written,
+                run,
+                can_fill=False,
+                can_control=False,
+                now=now,
+                request_id=request_id,
+                tool=ready.saver,
+            )
+            if saved.is_error:
+                return ToolOutcome(call.id, saved.content, is_error=True)
+            run.made = True
+            if len(run.proposals) > waiting:
+                return ToolOutcome(call.id, f"{saved.content}{tried}")
+            await made.refresh()
+            return ToolOutcome(call.id, f"Saved as {ready.plan.name}.{tried}")
+
+        return await self._timed(call, run, request_id, make())
+
+    async def _run_made_tool(
+        self,
+        made: MadeTools,
+        call: ToolCall,
+        state: RunState,
+        run: AgentRun,
+        steer: Steering,
+        now: datetime,
+        request_id: str,
+    ) -> ToolOutcome:
+        """A tool it made before, run for this question."""
+        inner = self._from_code(call.id, state, run, steer, now, request_id)
+
+        async def work() -> ToolOutcome:
+            given = call.arguments.get("arguments") or {}
+            try:
+                if not isinstance(given, dict):
+                    raise ToolError("arguments must be an object")
+                tool = await made.find(name=str(call.arguments.get("name", "")))
+                return (await made.run(tool, given, call.id, inner)).outcome
+            except ToolError as exc:
+                return failed_outcome(call.id, exc)
+
+        return await self._timed(call, run, request_id, work())
+
+    async def run_made(
+        self,
+        tool_id: str,
+        arguments: dict[str, object],
+        *,
+        now: datetime,
+        request_id: str,
+        tainted: bool = False,
+        unattended: bool = False,
+    ) -> tuple[Ran, AgentRun]:
+        """Run a made tool without the model, through the same checks: once the user
+        has approved it, or on a timer (`unattended`), where nothing may be changed.
+        Raises ToolError when it can't be started."""
+        if self._made is None:
+            raise ToolError("made tools are off")
+        await self._made.refresh()
+        run = AgentRun()
+        inner = self._from_code(
+            f"made-{tool_id}",
+            RunState(read_untrusted=tainted),
+            run,
+            Steering(),
+            now,
+            request_id,
+            changes=Changes.REFUSE if unattended else Changes.ASK,
+        )
+        tool = await self._made.find(tool_id=tool_id)
+        return await self._made.run(tool, arguments, f"made-{tool_id}", inner), run
+
+    async def made_changed(self) -> None:
+        """The user changed the made tools: later conversations are told."""
+        if self._made is not None:
+            await self._made.refresh()
+
+    def _from_code(
+        self,
+        call_id: str,
+        state: RunState,
+        run: AgentRun,
+        steer: Steering,
+        now: datetime,
+        request_id: str,
+        *,
+        changes: Changes = Changes.ASK,
+    ) -> Call:
+        """How code calls a tool: each call is one of the run's, through every
+        check in `_execute`. Here it only gets there another way."""
+        proposed = len(run.proposals)
 
         async def execute(tool: RegisteredTool, arguments: dict[str, object]) -> ToolOutcome:
-            inner = ToolCall(f"{call.id}-{len(run.tools_called)}", tool.spec.name, arguments)
+            inner = ToolCall(f"{call_id}-{len(run.tools_called)}", tool.spec.name, arguments)
             if steer.stopped or steer.corrected:
                 why = "stopped" if steer.stopped else "corrected"
                 return ToolOutcome(inner.id, _NOT_RUN[why], is_error=True)
-            if (
-                tool.permission is not PermissionLevel.READ
-                and len(run.proposals) - proposed >= CODE_PROPOSALS
-            ):
-                return ToolOutcome(inner.id, _TOO_MANY, is_error=True)
+            if tool.permission is not PermissionLevel.READ:
+                if changes is Changes.PRETEND:
+                    return ToolOutcome(inner.id, PRETENDED)
+                if changes is Changes.REFUSE:
+                    return ToolOutcome(inner.id, _NOBODY_THERE, is_error=True)
+                if len(run.proposals) - proposed >= CODE_PROPOSALS:
+                    return ToolOutcome(inner.id, _TOO_MANY, is_error=True)
             return await self._execute(
                 inner,
                 state,
@@ -536,11 +710,22 @@ class AgentLoop:
                 now=now,
                 request_id=request_id,
                 whole=True,
+                tool=tool,
             )
 
-        outcome = await code.run(call.id, str(call.arguments.get("code", "")), execute)
+        return execute
+
+    async def _timed(
+        self, call: ToolCall, run: AgentRun, request_id: str, work: Awaitable[ToolOutcome]
+    ) -> ToolOutcome:
+        """Runs code for the model, with its step on the trace. The tools it calls
+        have stages of their own."""
+        started = time.monotonic()
+        elsewhere = run.timings.total_ms()
+        run.tools_called.append(call.name)
+        run.finished, run.replied = None, ""
+        outcome = await work
         elapsed = (time.monotonic() - started) * 1000
-        # The tools it called have stages of their own.
         inside = run.timings.total_ms() - elsewhere
         run.timings.add(TOOL + call.name, max(0.0, elapsed - inside))
         self._trace.step(
@@ -637,9 +822,13 @@ class AgentLoop:
         now: datetime,
         request_id: str,
         whole: bool = False,
+        tool: RegisteredTool | None = None,
     ) -> ToolOutcome:
         """One tool call, through every check, and its step on the trace. `whole`
-        is for a call from code: a long result isn't cut short (`ToolHub.call`)."""
+        is for a call from code: a long result isn't cut short (`ToolHub.call`).
+        `tool` is given only by Groot's own code, and may be an internal one; the
+        model's calls are looked up by name, where those can't be found."""
+        tool = tool or self._hub.get(call.name)
         started = time.monotonic()
         proposed = len(run.proposals)
         outcome = await self._run_tool(
@@ -651,8 +840,8 @@ class AgentLoop:
             now=now,
             request_id=request_id,
             whole=whole,
+            tool=tool,
         )
-        tool = self._hub.get(call.name)
         detail: dict[str, object] = {
             "level": tool.permission.value if tool is not None else "unknown",
             # What would be typed into the user's field is kept as a length only.
@@ -690,10 +879,10 @@ class AgentLoop:
         now: datetime,
         request_id: str,
         whole: bool,
+        tool: RegisteredTool | None,
     ) -> ToolOutcome:
         run.tools_called.append(call.name)
         run.finished, run.replied = None, ""
-        tool = self._hub.get(call.name)
         if tool is None:
             return ToolOutcome(call.id, f"Unknown tool {call.name!r}.", is_error=True)
         if tool.tool_name in tool.server.approval_tools:
@@ -716,7 +905,12 @@ class AgentLoop:
                 is_error=True,
             )
 
-        decision = decide(tool.permission, state, asked_only=tool.server.asked_only)
+        decision = decide(
+            tool.permission,
+            state,
+            asked_only=tool.server.asked_only,
+            confirm_after_untrusted=tool.server.confirm_after_untrusted,
+        )
         if decision is Decision.IF_ASKED:
             try:
                 asked = await self._user_asked(call, tool, state, run, request_id)
@@ -758,7 +952,7 @@ class AgentLoop:
             elapsed = (time.monotonic() - started) * 1000
             run.timings.add(TOOL + call.name, elapsed)
             log.warning("tool %s (%s) failed in %d ms", call.name, tool.permission, elapsed)
-            if tool.server.untrusted_content:
+            if tool.server.untrusted(tool.tool_name):
                 # Why it failed is in the server's own words too.
                 state.read_untrusted = True
             return ToolOutcome(call.id, str(exc), is_error=True)
@@ -774,7 +968,7 @@ class AgentLoop:
         run.timings.split(
             TOOL + call.name, (time.monotonic() - started) * 1000, dict(result.timings)
         )
-        if tool.server.untrusted_content:
+        if tool.server.untrusted(tool.tool_name):
             state.read_untrusted = True
         if controlling:
             # Clicks and keys change nothing Groot keeps: the request log
@@ -795,6 +989,8 @@ class AgentLoop:
                     ref_of(call.arguments, result.content),
                 )
             )
+            if tool.server.name == TOOLBOX:
+                await self.made_changed()
         if filling and not result.is_error:
             # The client types this after the answer arrives; it never submits.
             run.fills.append(json.loads(result.content)["fill"])
