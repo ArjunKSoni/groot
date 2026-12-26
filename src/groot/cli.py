@@ -13,6 +13,7 @@ import shutil
 import signal
 import sys
 from collections.abc import Callable
+from dataclasses import asdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, get_args
@@ -22,9 +23,9 @@ from pydantic import ValidationError
 
 from groot import client
 from groot.api.auth import create_token
-from groot.config import LOOPBACK_HOSTS, REPO_ROOT, Settings
+from groot.config import LOOPBACK_HOSTS, NOTIFY_CHANNELS, REPO_ROOT, Settings
 from groot.core.events import JobName
-from groot.errors import ConfigError, GrootError
+from groot.errors import ConfigError, GrootError, NotifyError
 from groot.memory.profile import PROFILE_TEMPLATE
 
 if TYPE_CHECKING:
@@ -140,16 +141,31 @@ def cmd_rules_check(settings: Settings, _: argparse.Namespace) -> None:
         print(f"  {rule.name:<16}{rule.action.value:<9}{matches}")
 
 
-def cmd_notify_test(settings: Settings, _: argparse.Namespace) -> None:
-    from groot.notify.registry import build_notifier
+def cmd_notify_test(settings: Settings, args: argparse.Namespace) -> None:
+    from groot.notify.registry import try_channels
 
-    notifier = build_notifier(settings, require_all=True)
-    if not notifier.enabled:
+    selected = [] if settings.notify_channel == "none" else settings.notify_channel.split(",")
+    names = [args.channel] if args.channel else selected
+    if not names:
         raise ConfigError("Select one or more notification channels in Settings first")
-    asyncio.run(
-        notifier.send("Groot test", "Briefings and alerts will arrive here. Nothing to do.")
-    )
-    print(f"Sent a test message through {notifier.name}.")
+    outcomes = asyncio.run(try_channels(settings, names))
+    if args.json:
+        print(json.dumps([asdict(outcome) for outcome in outcomes]))
+        return
+    for outcome in outcomes:
+        print(f"{outcome.channel}: {outcome.message}")
+    failed = [outcome.channel for outcome in outcomes if not outcome.ok]
+    if failed:
+        raise NotifyError(f"the test failed on {', '.join(failed)}")
+
+
+def cmd_quiet_hours(settings: Settings, _: argparse.Namespace) -> None:
+    from groot.core.quiet import preview
+
+    found = preview(settings)
+    print(found.summary)
+    for notice in found.notices:
+        print(f"  {notice.name:<24}{notice.detail}")
 
 
 # Client commands: they talk to the running service
@@ -535,6 +551,9 @@ def cmd_settings(settings: Settings, args: argparse.Namespace) -> None:
             choices = f"  [{' | '.join(entry['choices'])}]" if entry["choices"] else ""
         print(f"  {entry['name']} = {value}{choices}")
         print(f"      {entry['help']}")
+        hints = [entry["range"], *(f"e.g. {example}" for example in entry["examples"])]
+        if any(hints):
+            print(f"      {' · '.join(hint for hint in hints if hint)}")
     print(f"\nChange one with `groot settings set NAME VALUE` (written to {path}).")
 
 
@@ -872,7 +891,10 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("chatgpt-login", help="use your ChatGPT plan for the model, no API key")
     sub.add_parser("chatgpt-logout", help="revoke the ChatGPT sign-in and delete its tokens")
     sub.add_parser("rules-check", help="validate your mail rulebook and list its rules")
-    sub.add_parser("notify-test", help="send a test message to every selected channel")
+    notify_test = sub.add_parser("notify-test", help="send a test message to each selected channel")
+    notify_test.add_argument("channel", nargs="?", choices=NOTIFY_CHANNELS, help="only this one")
+    notify_test.add_argument("--json", action="store_true", help="each result, for the helper")
+    sub.add_parser("quiet-hours", help="what still arrives during your quiet hours")
 
     ask = sub.add_parser("ask", help="ask a question")
     ask.add_argument("question")
@@ -1035,6 +1057,7 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "chatgpt-logout": cmd_chatgpt_logout,
     "rules-check": cmd_rules_check,
     "notify-test": cmd_notify_test,
+    "quiet-hours": cmd_quiet_hours,
     "ask": cmd_ask,
     "new-conversation": cmd_new_conversation,
     "history": cmd_history,

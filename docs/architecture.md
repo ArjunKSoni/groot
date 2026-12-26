@@ -38,7 +38,7 @@ those.
 | `storage/` | SQLite schema and repositories: request log with stage timings, pending actions, the write log, alerts, briefings, what heads-ups told, the journal of what was asked and answered (its own `journal.db`), the conversation trace (its own `trace.db`, written on a background thread) | domain, llm |
 | `memory/` | Reading `profile.md`, what you wrote apart from what was learned | config |
 | `agent/` | The loop, prompts, instant commands, code mode (`code.py`, `signatures.py`), mail triage | domain, llm, tools, storage |
-| `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, evals, the `groot perf` report, what is due (`deadlines.py`), what a new conversation is told of earlier ones (`recap.py`), the conversation timeline's wording (`timeline.py`) | agent and everything below it |
+| `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, evals, the `groot perf` report, what is due (`deadlines.py`), what quiet hours hold back (`quiet.py`), what a new conversation is told of earlier ones (`recap.py`), the conversation timeline's wording (`timeline.py`) | agent and everything below it |
 | `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP | domain, errors, tools.connect |
 | `servers/` | First-party MCP servers (`rules`, `memory`, `recall`, `reminders`, `todos`, `tasks`, `workspace`, `computer`, `desk`), each runnable as `python -m` | domain, integrations, memory, storage.journal, tools.registry |
 | `voice/` | Shared microphone, wake detection, endpointing, transcription, speech engines, steering a running task, client commands | client, config, domain, errors |

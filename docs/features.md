@@ -247,7 +247,9 @@ list such as `GROOT_NOTIFY_CHANNEL=macos,discord`. Each selected channel receive
 briefings, mail alerts, heads-ups, reminders, to-do nudges and how background
 runs ended. The model cannot choose a
 destination. Groot strips links from every message. `groot notify-test`, or
-**Send a Test** on the Mac's Notifications page, tests all selected channels. See [delivery and retries](always-on.md#1-choose-notification-channels).
+**Test All** on the Mac's Notifications page, tests every selected channel and says
+how each one did; **Test** beside a channel, or `groot notify-test telegram`, tests
+only that one. See [delivery and retries](always-on.md#1-choose-notification-channels).
 
 | Channel | Description |
 | --- | --- |
@@ -305,7 +307,8 @@ destination. Groot strips links from every message. `groot notify-test`, or
 | `google-login` | Signs in to the assistant's Google account. |
 | `chatgpt-login` / `chatgpt-logout` | Signs in with ChatGPT to use your plan for the model, or revokes that sign-in and deletes its tokens. |
 | `rules-check` | Validates and lists your mail rules. |
-| `notify-test` | Sends a test notification. |
+| `notify-test` | Sends a test to each selected channel and reports each result; name a channel to test only it (`--json`). |
+| `quiet-hours` | What still arrives during your quiet hours, and what waits. |
 | `ask "…"` | Asks a question (`--speak` to hear it, `--client` to label it, `--new` to start fresh instead of following up, `--session` to follow up however long the pause, `--timing` to see where the time went, `--steer` to say it to the running task (stop, pause, continue, a correction, "then …"); `--screen <file>`, `--fill`, `--control` and `--json` are for the helper). |
 | `new-conversation` | Makes the next question start fresh. |
 | `actions` | Lists pending writes (`--json` for the helper). |
@@ -461,7 +464,7 @@ All in `.env` (see `.env.example`).
 | `GROOT_RETENTION_DAYS` | `30` | When old records are deleted. |
 | `GROOT_NOTIFY_CHANNEL` | `none` | Comma-separated `macos` or `linux`, `telegram`, `discord`, or `none` alone. |
 | `GROOT_HEADS_UPS_PER_DAY` | `3` | Heads-ups a day about deadlines, clashes and problems; 0 turns them off. |
-| `GROOT_QUIET_HOURS` | `22:00-08:00` | No heads-ups between these local times; empty: any time. |
+| `GROOT_QUIET_HOURS` | `22:00-08:00` | No heads-ups between these local times; empty: any time. Everything else still arrives: `groot quiet-hours`, or Settings → Notifications, lists it. |
 | `GROOT_REMINDERS_ALOUD` | `true` | Chime and read reminders aloud, on the `macos` and `linux` channels. |
 | `GROOT_TELEGRAM_BOT_TOKEN` / `GROOT_TELEGRAM_CHAT_ID` | empty | Telegram channel. |
 | `GROOT_DISCORD_WEBHOOK_URL` | empty | Discord channel. |

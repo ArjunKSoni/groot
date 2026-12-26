@@ -34,6 +34,7 @@ def setting(
     provider: str | None = None,
     section: str | None = None,
     when: dict[str, tuple[str, ...]] | None = None,
+    examples: tuple[str, ...] = (),
     default_factory: Callable[[], Any] | None = None,
     **constraints: Any,
 ) -> Any:
@@ -42,13 +43,15 @@ def setting(
     this machine, or both), so a change restarts the right program. A setting
     for one model provider names it, and Settings shows it only while that
     provider is chosen. `section` groups rows into cards on a page, and `when`
-    shows a row only while another setting matches one of the listed values."""
+    shows a row only while another setting matches one of the listed values.
+    `examples` show what to type where the default doesn't."""
     extra: JsonDict = {
         "group": group,
         "scope": scope,
         "provider": provider,
         "section": section,
         "when": {key: list(values) for key, values in when.items()} if when else None,
+        "examples": list(examples),
     }
     if default_factory is not None:
         return Field(
@@ -102,6 +105,7 @@ class Settings(BaseSettings):
         "",
         group="Service",
         help="The service on another machine (its https address). Empty: this one.",
+        examples=("https://groot.example.ts.net",),
         scope="client",
     )
 
@@ -174,7 +178,7 @@ class Settings(BaseSettings):
         help="How hard the model thinks in an armed conversation (⌥⇧/), where speed matters most.",
     )
     max_tool_rounds: int = setting(
-        8, group="Model", help="Tool calls a question may take before Groot gives up."
+        8, group="Model", help="Tool calls a question may take before Groot gives up.", ge=1
     )
     # Rounds a task on the Mac may take (one step each), once it has started.
     control_max_steps: int = setting(
@@ -226,6 +230,7 @@ class Settings(BaseSettings):
         "",
         group="Advanced",
         help="Absolute folder for files shared with confirmed agent runs. Empty disables files.",
+        examples=("/Users/you/Documents/Groot",),
     )
     servers_file: Path = setting(
         REPO_ROOT / "config" / "servers.toml", group="Advanced", help="The tool server registry."
@@ -278,7 +283,7 @@ class Settings(BaseSettings):
     )
     holds_calendar_id: str = setting("primary", group="Holds", help="Calendar holds go on.")
     action_ttl_minutes: int = setting(
-        30, group="Holds", help="Minutes a proposed write waits for your OK."
+        30, group="Holds", help="Minutes a proposed write waits for your OK.", ge=1
     )
 
     # Timers, briefings and alerts. Turn on for the always-on box.
@@ -286,12 +291,17 @@ class Settings(BaseSettings):
         False, group="Schedule", help="Run briefings, alerts, reminders and the purge."
     )
     briefing_time: str = setting(
-        "07:30", group="Schedule", help="Morning briefing, local HH:MM. Empty: no briefing."
+        "07:30",
+        group="Schedule",
+        help="Morning briefing, local HH:MM. Empty: no briefing.",
+        examples=("06:45", "18:30"),
     )
     alert_interval_minutes: int = setting(
-        10, group="Schedule", help="Minutes between mail alert checks. 0: no alerts."
+        10, group="Schedule", help="Minutes between mail alert checks. 0: no alerts.", ge=0
     )
-    retention_days: int = setting(30, group="Schedule", help="Days mail-derived records are kept.")
+    retention_days: int = setting(
+        30, group="Schedule", help="Days mail-derived records are kept.", ge=1
+    )
     task_retention_days: int = setting(
         7, group="Schedule", help="Days finished tasks and their notes are kept.", ge=1
     )
@@ -311,7 +321,8 @@ class Settings(BaseSettings):
         "22:00-08:00",
         group="Notifications",
         help="No heads-ups between these local times, HH:MM-HH:MM. Empty: any time. "
-        "Reminders you set still arrive.",
+        "Everything else still arrives.",
+        examples=("23:00-07:00",),
     )
 
     # Voice: the runtime (`groot voice`) every client uses: the Mac helper,
@@ -321,7 +332,8 @@ class Settings(BaseSettings):
         "en-IN",
         group="Voice",
         section="Speaking",
-        help="The language you speak: en-IN, en-US, hi-IN...",
+        help="The language you speak.",
+        examples=("en-US", "hi-IN"),
         scope="client",
     )
     voice_stt: str = setting(
@@ -359,6 +371,7 @@ class Settings(BaseSettings):
         group="Voice",
         section="Conversation",
         help="What wakes Groot while armed, comma separated.",
+        examples=("hey groot, okay groot",),
         scope="client",
     )
     voice_sleep_phrases: str = setting(
@@ -475,11 +488,19 @@ class Settings(BaseSettings):
         "Clear all to turn notifications off.",
     )
     telegram_bot_token: SecretStr = setting(
-        SecretStr(""), group="Notifications", help="Telegram bot token."
+        SecretStr(""),
+        group="Notifications",
+        help="Telegram bot token.",
+        examples=("123456789:AAE…",),
     )
-    telegram_chat_id: str = setting("", group="Notifications", help="Your Telegram chat id.")
+    telegram_chat_id: str = setting(
+        "", group="Notifications", help="Your Telegram chat id.", examples=("123456789",)
+    )
     discord_webhook_url: SecretStr = setting(
-        SecretStr(""), group="Notifications", help="Discord webhook URL."
+        SecretStr(""),
+        group="Notifications",
+        help="Discord webhook URL.",
+        examples=("https://discord.com/api/webhooks/…",),
     )
 
     # The calendars to read, comma separated: your own address once it is
@@ -489,6 +510,7 @@ class Settings(BaseSettings):
         "primary",
         group="Google",
         help="The calendars to read, comma separated: usually your own address.",
+        examples=("you@example.com, team@example.com",),
     )
     calendar_writes_enabled: bool = setting(
         False,
@@ -505,7 +527,12 @@ class Settings(BaseSettings):
         SecretStr(""), group="Google", help="Google sign-in app client secret."
     )
     google_redirect_port: int = setting(
-        8766, group="Google", help="Local port for the Google sign-in redirect.", scope="client"
+        8766,
+        group="Google",
+        help="Local port for the Google sign-in redirect.",
+        scope="client",
+        ge=1,
+        le=65535,
     )
 
     @field_validator("notify_channel")

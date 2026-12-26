@@ -10,7 +10,26 @@ private struct Catalog: Decodable {
     let service_here: Bool
     /// Whether the ChatGPT plan is signed in to, for the Model page.
     let chatgpt_signed_in: Bool
+    let quiet_hours: QuietPreview
     let settings: [Setting]
+}
+
+/// What still arrives during quiet hours, worked out by the CLI.
+private struct QuietPreview: Decodable {
+    struct Notice: Decodable, Identifiable {
+        let name, fate, detail: String
+        var id: String { name }
+    }
+
+    let summary: String
+    let notices: [Notice]
+}
+
+/// How one channel's test went.
+private struct ChannelTest: Decodable {
+    let channel: String
+    let ok: Bool
+    let message: String
 }
 
 private struct Setting: Identifiable, Decodable {
@@ -29,6 +48,10 @@ private struct Setting: Identifiable, Decodable {
     let labels: [String: String]?
     /// Values worth offering for free text; any other value still goes.
     let suggestions: [String]
+    /// The numbers it takes, values to copy, and what a change restarts.
+    let range: String
+    let examples: [String]
+    let restarts: String
     let in_env_file, from_environment: Bool
     let `default`: JSONValue?
 
@@ -36,6 +59,17 @@ private struct Setting: Identifiable, Decodable {
     var initial: String { kind == "secret" ? "" : value.text }
     var typed: Bool { !["bool", "choice", "multiselect"].contains(kind) }
     var resettable: Bool { in_env_file && `default` != nil }
+
+    /// One line under the help: "5 to 300 · Default 20 · Restarts voice".
+    var hint: String {
+        let usual = kind == "secret" || !typed ? "" : `default`?.text ?? ""
+        return [
+            range.isEmpty ? "" : "Takes \(range)",
+            examples.isEmpty ? "" : "For example \(examples.joined(separator: " or "))",
+            usual.isEmpty ? "" : "Default \(usual)",
+            restarts,
+        ].filter { !$0.isEmpty }.joined(separator: "  ·  ")
+    }
 
     func label(for choice: String) -> String {
         labels?[choice] ?? choice
@@ -117,6 +151,8 @@ private final class Preferences: ObservableObject {
     @Published var asked: [String: [String]] = [:]
     /// The browser sign-in to ChatGPT under way, so it can be cancelled.
     @Published var signingIn: Process?
+    /// Each channel's last test since the window opened or its settings changed.
+    @Published var channelTests: [String: ChannelTest] = [:]
     private var voiceSuggestionsGeneration = 0
     let apply: (String, String) async -> Void
 
@@ -203,16 +239,25 @@ private final class Preferences: ObservableObject {
         message = done
     }
 
-    /// Sends a test message to every selected channel, as `groot notify-test`.
-    func testNotifications() {
+    /// Sends a test message to one channel, or to each selected one, as `groot notify-test`.
+    func testNotifications(_ channel: String? = nil) {
         busy = true
         failed = false
         message = "Sending a test message…"
         Task {
             defer { busy = false }
-            let output = await Groot.run(["notify-test"])
-            failed = output.status != 0
-            message = failed ? output.error : output.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            let output = await Groot.run(["notify-test"] + (channel.map { [$0] } ?? []) + ["--json"])
+            guard output.status == 0,
+                let results = try? JSONDecoder().decode([ChannelTest].self, from: Data(output.stdout.utf8))
+            else {
+                failed = true
+                message = output.error
+                return
+            }
+            for result in results { channelTests[result.channel] = result }
+            let broken = results.filter { !$0.ok }.count
+            failed = broken > 0
+            message = broken == 0 ? "Test sent." : "\(broken) of \(results.count) failed: see above."
         }
     }
 
@@ -242,6 +287,8 @@ private final class Preferences: ObservableObject {
             }
         }
         message = "\(entry.title) saved."
+        // An earlier result says nothing about the new destination.
+        if entry.group == "Notifications" { channelTests = [:] }
         await apply(entry.scope, entry.name)
         await reload()
         if entry.name == "voice_tts" {
@@ -274,6 +321,10 @@ private struct SettingRow: View {
                 }
                 Text(entry.help)
                     .font(Typeface.detail)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(entry.hint)
+                    .font(Typeface.key)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let note = entry.note, !note.isEmpty {
@@ -591,6 +642,116 @@ private struct PaneHeader<Trailing: View>: View {
     }
 }
 
+/// A test for each selected channel, with how its last one went.
+private struct ChannelTests: View {
+    let channels: Setting?
+    @ObservedObject var preferences: Preferences
+
+    private var selected: [String] {
+        guard let channels else { return [] }
+        let on = channels.value.text.split(separator: ",").map(String.init)
+        return channels.choices.filter(on.contains)
+    }
+
+    var body: some View {
+        if let channels, !selected.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                CardTitle("Test each channel")
+                Card {
+                    ForEach(selected, id: \.self) { channel in
+                        if channel != selected.first { Divider().padding(.leading, 14) }
+                        row(channel, title: channels.label(for: channel))
+                    }
+                }
+                if selected.count > 1 {
+                    HStack {
+                        Spacer()
+                        Button("Test All") { preferences.testNotifications() }
+                            .buttonStyle(.secondary)
+                            .disabled(preferences.busy)
+                    }
+                }
+            }
+        }
+    }
+
+    private func row(_ channel: String, title: String) -> some View {
+        let result = preferences.channelTests[channel]
+        return HStack(spacing: 14) {
+            Image(systemName: result.map { $0.ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill" } ?? "circle.dashed")
+                .foregroundStyle(result.map { $0.ok ? Palette.accent : Palette.problem } ?? Color.secondary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(Typeface.body)
+                Text(result?.message ?? "Not tested since this window opened.")
+                    .font(Typeface.detail)
+                    .foregroundStyle(result?.ok == false ? Palette.problem : Color.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Test") { preferences.testNotifications(channel) }
+                .buttonStyle(.secondary)
+                .disabled(preferences.busy)
+                .accessibilityLabel("Test \(title)")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+    }
+}
+
+/// What still arrives during quiet hours, and what waits.
+private struct QuietHours: View {
+    let preview: QuietPreview
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            CardTitle("During quiet hours")
+            Card {
+                Text(preview.summary)
+                    .font(Typeface.body)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                ForEach(preview.notices) { notice in
+                    Divider().padding(.leading, 14)
+                    HStack(spacing: 14) {
+                        Image(systemName: Self.symbols[notice.fate] ?? "bell")
+                            .foregroundStyle(notice.fate == "arrives" ? Palette.accent : Color.secondary)
+                            .frame(width: 18)
+                            .accessibilityHidden(true)
+                        Text(notice.name).font(Typeface.body)
+                        Spacer(minLength: 12)
+                        Text(notice.detail)
+                            .font(Typeface.detail)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                }
+            }
+        }
+    }
+
+    private static let symbols = [
+        "arrives": "bell.fill", "held": "moon.fill", "outside": "sun.max", "off": "bell.slash",
+    ]
+}
+
+/// The name over a card.
+private struct CardTitle: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(Typeface.detail.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
+    }
+}
+
 /// The line along the bottom: what is happening, or what went wrong.
 private struct StatusBar: View {
     let busy: Bool
@@ -704,13 +865,8 @@ private struct SettingsView: View {
             }
         }
         if group == "Notifications" {
-            HStack {
-                Spacer()
-                Button("Send a Test", action: preferences.testNotifications)
-                    .buttonStyle(.secondary)
-                    .disabled(preferences.busy)
-                    .help("One message to every selected channel")
-            }
+            ChannelTests(channels: catalog.settings.first { $0.name == "notify_channel" }, preferences: preferences)
+            QuietHours(preview: catalog.quiet_hours)
         }
     }
 
@@ -726,10 +882,7 @@ private struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(buckets, id: \.title) { bucket in
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(bucket.title)
-                                .font(Typeface.detail.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 4)
+                            CardTitle(bucket.title)
                             Card {
                                 ForEach(bucket.entries) { entry in
                                     if entry.id != bucket.entries.first?.id { Divider().padding(.leading, 14) }
@@ -824,6 +977,7 @@ final class SettingsWindow {
         if !window.isVisible && !preferences.busy {
             preferences.message = ""
             preferences.failed = false
+            preferences.channelTests = [:]
             Task { await preferences.reload() }
             // Slower (it may ask the model provider): fills in the menus when it arrives.
             Task { await preferences.askSuggestions() }
