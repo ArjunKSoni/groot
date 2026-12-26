@@ -84,7 +84,7 @@ The helper runs `groot` commands from this repo.
 | **Fill safety** | Refused in terminals (Terminal, iTerm2, Ghostty, Warp, kitty, Alacritty, WezTerm) and password fields. Line breaks are kept only in multi-line fields, and never in code editors with built-in terminals (VS Code, Cursor, Zed, Xcode, JetBrains). If the field lost focus, the text is copied instead. Apps that refuse typed text get it through their own Edit > Paste item, and your clipboard is put back. |
 | **Changes in the Last Day** | A menu item: what Groot changed in the last 24 hours in the panel, newest first under a heading for each day, with the changes you confirmed marked. |
 | **To-do list (⌥⇧T)** | Your open to-dos in the panel, with the count in its title and overdue ones in red, each with a circle to tick it off. A ticked to-do stays struck through for a few seconds with **Undo** before it is marked done. ⌥⇧T or Esc closes it. |
-| **Tasks** | A menu item: what Groot is doing, what is queued and the latest finished, each with your corrections and its progress notes, then what it saved for later tasks. The same as `groot tasks`. |
+| **Tasks** | A menu item: what Groot is doing, what is queued and the latest finished, each with your corrections, its progress notes and, for a long one, its plan and what each part turned up, then what it saved for later tasks. The same as `groot tasks`. |
 | **ChatGPT sign-in** | **Settings → Model**, once ChatGPT is the provider: whether you are signed in, with **Sign in with ChatGPT** and **Sign Out**. The same as `groot chatgpt-login` and `chatgpt-logout`. |
 | **Permissions** | While Accessibility (fill, window text) or Screen Recording (screenshot) is missing, the menu offers **Allow Accessibility…** or **Allow Screen Recording…**. Without them everything else still works. |
 | **Stable signing** | `clients/macos/make-cert.sh` creates a "Groot Local" signing certificate once, in your login keychain; builds signed with it keep their permissions. Without it the build is signed ad hoc and macOS asks again after each build. |
@@ -480,6 +480,7 @@ All in `.env` (see `.env.example`).
 | `GROOT_CODE_MODE` | `true` | Call the tools of big added servers from sandboxed code ([code-mode.md](code-mode.md)). |
 | `GROOT_MAX_TOOL_ROUNDS` | `8` | Tool-call rounds per question. |
 | `GROOT_CONTROL_MAX_STEPS` | `40` | Rounds a task on your Mac may take once its first step has run. |
+| `GROOT_PLANNED_MAX_STEPS` | `200` | Rounds a long task may take once Groot has made a plan for it ([control.md](control.md#long-tasks)). |
 | `GROOT_VOICE_EARLY_TRANSCRIPTION` | `true` | Whisper and MLX recognizers start during the pause at the end of a question, so it is recognized sooner. |
 | `GROOT_INSTANT_COMMANDS` | `true` | Scrolling, tab switching, going back, moving a window to another display, and clicking or typing something you name run at once, without the model. |
 | `GROOT_CONVERSATION_MINUTES` | `5` | How long after an answer a question follows up on it; 0 turns follow-ups off. |

@@ -83,6 +83,30 @@ up again, and keep context notes for later tasks ("the budget is the Q3
 tab"). See them with `groot tasks`. They live in `tasks.db`, only on your
 Mac, and finished ones go after `task_retention_days` (7).
 
+## Long tasks
+
+"Go through my Google Cloud project and tell me what is set up" takes many
+looks. For a request like that Groot first writes a plan (`tasks__plan_task`),
+then does each part and writes down what it found (`tasks__finish_part`). The
+plan is kept with the task, so you can follow it in **Tasks** or `groot tasks`.
+
+- **More steps.** A planned task may take `GROOT_PLANNED_MAX_STEPS` (200)
+  rounds. It ends sooner if 32 rounds go by with nothing written down.
+- **Nothing depends on old screens.** Only the last few screenshots are kept, so
+  after 8 rounds without a note Groot is reminded to write down what it saw. Past
+  100,000 tokens (or `GROOT_CONTEXT_TOKEN_BUDGET`, if set) it goes on in a new
+  transcript that starts from your request, the plan and what was found.
+- **An obstacle is a finding.** A page it can't open is closed as blocked, with
+  the reason, and the other parts still get done. If Groot tries to answer with
+  parts open, it is told once to go on.
+- **Carrying on.** When it runs out of steps, or you stop it, say "carry on":
+  finished parts are not done again, even after a restart.
+
+Every guard below stays as it is: Esc and "stop" end it at once, and a step that
+needs your yes still waits for it. What a part found is kept in `tasks.db`,
+readable only by you, without links, keys or passwords, for
+`GROOT_TASK_RETENTION_DAYS`.
+
 ## Several displays
 
 With more than one display, every screenshot tells the model which one it
@@ -433,6 +457,7 @@ first ([features.md](features.md#18-safety-and-privacy)).
   app's own windows, menus and shortcuts.
 - After Shut Down or Restart, macOS asks once more, with a countdown, in a
   window of its own.
-- A task may take up to `GROOT_CONTROL_MAX_STEPS` (40) rounds.
+- A task may take up to `GROOT_CONTROL_MAX_STEPS` (40) rounds, a planned one 200
+  ([Long tasks](#long-tasks)), and an hour in all.
 - The confirmation rule for Return knows desktop messaging apps by name. In a
   web app such as WhatsApp Web, it relies on the model asking first.

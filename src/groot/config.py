@@ -198,7 +198,15 @@ class Settings(BaseSettings):
     )
     # Rounds a task on the Mac may take (one step each), once it has started.
     control_max_steps: int = setting(
-        40, group="Model", help="Steps a task on the Mac may take.", ge=1
+        40, group="Advanced", section="Model limits", help="Steps a task on the Mac may take.", ge=1
+    )
+    # Rounds a long task may take once the model has planned it (agent/plan.py).
+    planned_max_steps: int = setting(
+        200,
+        group="Advanced",
+        section="Model limits",
+        help="Steps a long task may take once Groot has made a plan for it.",
+        ge=1,
     )
     # "Scroll down", "next tab", "go back": done at once, without the model.
     instant_commands: bool = setting(

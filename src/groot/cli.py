@@ -357,6 +357,9 @@ def cmd_tasks(settings: Settings, args: argparse.Namespace) -> None:
         print("No tasks yet.")
     for task in board["tasks"]:
         print(f"[{task['id']}] {task['status']:<11} {task['title']}  ({task['updated']})")
+        for part in task["plan"]:
+            found = f": {part['found']}" if part["found"] else ""
+            print(f"    {part['part']}. [{part['status']}] {part['text']}{found}")
         for note in task["notes"]:
             print(f"    {note['kind']}: {note['text']}")
     for context in board["context"]:

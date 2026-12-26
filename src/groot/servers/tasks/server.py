@@ -3,9 +3,13 @@
 Groot's own bookkeeping opens a task for each request, queues one said while
 another runs, records the user's corrections, closes it with its outcome and
 drops it when the words were not meant for Groot (the internal tools
-`track_task`, `update_task`, `add_correction` and `drop_task`). The model sees
-the list and keeps it useful: a better title, progress notes on a long task so
-it can be resumed, and context notes later tasks can reuse.
+`track_task`, `update_task`, `add_correction`, `drop_task` and `show_plan`). The model sees
+the list and keeps it useful: a better title, a plan and progress notes on a
+long task, and context notes later tasks can reuse.
+
+The plan is what a long task goes by: the agent loop gives a planned task more
+steps, and can start the model's transcript over from `show_plan` when it has
+grown too long (`agent/plan.py`). So what a part found has to be written here.
 
 All of it is Groot's own local data, so changes run without a confirmation
 step. Notes may repeat what was on the screen, so the registry marks the
@@ -20,11 +24,18 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
+from groot.domain.redact import redact_text
 from groot.domain.text import strip_links, truncate
-from groot.servers.tasks.store import NoteKind, Status, Task, TaskStore
+from groot.servers.tasks.store import NoteKind, PartStatus, Status, Task, TaskStore
 
 TITLE_LIMIT = 100
 NOTE_LIMIT = 500
+PART_LIMIT = 200
+# What one part of a plan turned up: enough for its facts, not a page of text.
+FOUND_LIMIT = 1500
+MAX_PARTS = 20
+# A task that ended before its plan did: it is done once the plan is.
+_LEFT_OFF = (Status.INTERRUPTED, Status.STOPPED, Status.FAILED)
 # Finished tasks shown with the open ones.
 RECENT = 10
 
@@ -47,7 +58,23 @@ def build_server(store: TaskStore, *, tz: ZoneInfo, retention: timedelta) -> MCP
                 for n in task.notes
                 if n.kind is not NoteKind.CONTEXT
             ],
+            "plan": [
+                {"part": p.number, "text": p.text, "status": p.status.value, "found": p.found}
+                for p in task.plan
+            ],
         }
+
+    def existing(task_id: str) -> Task:
+        task = store.get(task_id)
+        if task is None:
+            raise ToolError(f"no task {task_id!r}")
+        return task
+
+    def standing(task_id: str) -> dict[str, Any]:
+        """What the model is told after each change to a plan: only what is left."""
+        task = existing(task_id)
+        parts = [f"{p.number}. {p.text}" for p in task.plan if p.status is PartStatus.TODO]
+        return {"left": task.left, "to_do": parts}
 
     def clean(text: str, limit: int) -> str:
         cleaned = truncate(strip_links(" ".join(text.split())), limit)
@@ -75,6 +102,44 @@ def build_server(store: TaskStore, *, tz: ZoneInfo, retention: timedelta) -> MCP
         except KeyError:
             raise ToolError(f"no task {task_id!r}") from None
         return {"noted": saved.id}
+
+    @server.tool()
+    def plan_task(
+        task_id: TaskId,
+        parts: Annotated[list[str], Field(min_length=1, max_length=MAX_PARTS)],
+    ) -> dict[str, Any]:
+        """Plan a long task: many pages, items or checks, more than about ten steps.
+        parts: one for each section, page or item to go through, in order, one short
+        line each with the exact name to find it by, none for summing up. It gives the task
+        many more steps. Called again, it replaces the parts still to do and keeps the
+        finished ones. Never for something quick. Runs straight away."""
+        existing(task_id)
+        store.set_plan(task_id, [clean(part, PART_LIMIT) for part in parts], datetime.now(tz))
+        return standing(task_id)
+
+    @server.tool()
+    def finish_part(
+        task_id: TaskId, part: int, found: str, blocked: bool = False
+    ) -> dict[str, Any]:
+        """Close one part of a plan with what it found: the names, numbers and
+        states the final answer needs, as earlier screens and results are not kept.
+        blocked: it could not be done, and found says why. Never passwords or keys.
+        Runs straight away."""
+        existing(task_id)
+        status = PartStatus.BLOCKED if blocked else PartStatus.DONE
+        kept = clean(redact_text(found, FOUND_LIMIT, emails=False), FOUND_LIMIT)
+        now = datetime.now(tz)
+        if not store.finish_part(task_id, part, status, kept, now):
+            raise ToolError(f"the plan of {task_id} has no part {part}")
+        task = existing(task_id)
+        if not task.left and task.status in _LEFT_OFF:
+            store.set_status(task_id, Status.DONE, now)
+        return standing(task_id)
+
+    @server.tool()
+    def show_plan(task_id: TaskId) -> dict[str, Any]:
+        """Internal: a task with its plan, what was found, and its notes."""
+        return shown(existing(task_id))
 
     @server.tool()
     def set_title(task_id: TaskId, title: str) -> dict[str, Any]:

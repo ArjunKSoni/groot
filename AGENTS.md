@@ -131,6 +131,15 @@ other people is at least `reversible_write`. Such a tool becomes a `PendingActio
 runs only through `core/actions.py` after the user confirms it, exactly as
 stored.
 
+### Long Tasks Go By Their Plan
+
+A long task's plan and findings live in the tasks server; `agent/plan.py` holds
+what the loop does with them (more rounds, reminders, going on past an obstacle,
+starting the transcript over). A task without a plan must run exactly as before.
+Starting over keeps the `RunState`: a shorter transcript never makes a
+conversation less tainted. More rounds are never more power: every step still
+goes through `_execute`.
+
 ### Workspace And Delegation
 
 Long-running work belongs in generic workspace entries. Keep personal facts
