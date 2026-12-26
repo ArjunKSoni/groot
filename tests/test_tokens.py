@@ -168,6 +168,42 @@ def test_only_clear_questions_get_a_narrow_tool_set(question: str, scope: Scope)
 
 
 @pytest.mark.parametrize(
+    "question",
+    [
+        "Add a meeting on my calendar in Chrome",
+        "Message the agent in Slack",
+        "Find the repo on github and star it",
+        "Check the schedule on example.com",
+    ],
+)
+def test_a_request_naming_an_app_or_site_gets_every_tool(
+    monkeypatch: pytest.MonkeyPatch, question: str
+) -> None:
+    # Arrange
+    apps = {"chrome": "Google Chrome", "slack": "Slack"}
+    monkeypatch.setattr("groot.agent.routing.installed_app", apps.get)
+
+    # Act
+    result = scope_for(question, can_control=True)
+
+    # Assert
+    assert result == Scope.ALL
+
+
+def test_a_calendar_question_naming_the_calendar_app_stays_narrow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Arrange
+    monkeypatch.setattr("groot.agent.routing.installed_app", {"calendar": "Calendar"}.get)
+
+    # Act
+    result = scope_for("What's in the calendar on Friday?", can_control=True)
+
+    # Assert
+    assert result == Scope.PERSONAL
+
+
+@pytest.mark.parametrize(
     ("question", "previous", "scope"),
     [
         ("Who's in the second one?", Scope.PERSONAL, Scope.PERSONAL),
@@ -261,7 +297,7 @@ async def test_a_question_said_aloud_keeps_its_head_start(settings: Settings) ->
 async def test_mac_commands_in_a_row_stay_in_one_session(settings: Settings) -> None:
     # Arrange
     questions = [
-        "Open YouTube",
+        "Click the second video",
         "Play the second one",
         "Make it full screen",
         "Scroll to the comments section",
@@ -332,6 +368,39 @@ async def test_more_tools_can_be_asked_for_after_acting(settings: Settings) -> N
     assert reply.answer == "Done."
     assert len(provider.systems) == 2
     assert "Already done for this request: rules__schedule." in provider.user_texts[-1]
+
+
+@pytest.mark.anyio
+async def test_a_long_mac_conversation_stays_whole_by_default(settings: Settings) -> None:
+    # Arrange
+    heavy = replace(text_turn("Done."), usage=Usage(input_tokens=40_000, output_tokens=5))
+    async with service(settings, [heavy, heavy, heavy]) as (handler, provider, _):
+        # Act
+        for question in ("Click the second video", "Play the second one", "Make it full screen"):
+            await handler.handle(UserMessage(text=question, can_control=True))
+
+    # Assert
+    assert settings.context_token_budget == 0
+    assert len(provider.systems) == 1
+
+
+@pytest.mark.anyio
+async def test_over_the_budget_the_next_session_is_got_ready_while_speaking(
+    settings: Settings,
+) -> None:
+    # Arrange
+    settings = settings.model_copy(update={"context_token_budget": 10})
+    turns = [text_turn("Opened."), text_turn("Playing.")]
+    async with service(settings, turns) as (handler, provider, _):
+        await handler.handle(UserMessage(text="Click the second video", can_control=True))
+        handler.prepare(in_session=False)
+
+        # Act
+        await handler.handle(UserMessage(text="Play the second one", can_control=True))
+
+    # Assert
+    assert len(provider.prepared) == 1
+    assert len(provider.systems) == 2
 
 
 @pytest.mark.anyio

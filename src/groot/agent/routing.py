@@ -1,16 +1,17 @@
 """Choose a stable subset of the registry. Routing never authorizes execution.
 
-Anything that can be about the Mac gets every tool: a Mac conversation runs
-in one session, so its transcript, screenshots and open connection survive
-from one command to the next. Only a clear calendar or workspace question
-gets a smaller set, and a conversation's set only ever widens.
+Anything that can be about the Mac, a request naming an app or site
+included, gets every tool: a Mac conversation runs in one session, so its
+transcript, screenshots and open connection survive from one command to the
+next. Only a clear calendar or workspace question gets a smaller set, and a
+conversation's set only ever widens.
 """
 
 import re
 from enum import StrEnum
 
-from groot.agent.instant import phrase
-from groot.domain.intent import normal
+from groot.agent.instant import installed_app, is_browser, phrase
+from groot.domain.intent import SITES, normal
 from groot.llm.base import ToolSpec
 from groot.tools.hub import SEPARATOR
 
@@ -34,11 +35,34 @@ _MAC = re.compile(
     r"button|link|one)\b|\b(on|in) (the|my|this) (screen|window|browser)\b|\bhere\b"
 )
 
+# "in Chrome", "on github", "using Slack": an app or site the request names.
+_NAMED = re.compile(r"\b(?:in|on|using|via|through) (?:the )?([a-z0-9]+)(?: ([a-z0-9]+))?")
+_NOT_NAMES = frozenset({"my", "your", "our", "their", "a", "an", "this", "that", "it"})
+_DOMAINS = frozenset({"com", "org", "net", "io", "dev"})
+
+
+def _names_app(words: str) -> bool:
+    """Whether the request names an app on this Mac or a site to do it in."""
+    for first, second in _NAMED.findall(words):
+        if first in _NOT_NAMES:
+            continue
+        if first in SITES or second in _DOMAINS:
+            return True
+        names = [f"{first} {second}", first] if second else [first]
+        if any(
+            not _PERSONAL.search(name)
+            and not _WORK.search(name)
+            and (is_browser(name) or installed_app(name))
+            for name in names
+        ):
+            return True
+    return False
+
 
 def scope_for(question: str, *, can_control: bool, previous: Scope | None = None) -> Scope:
     """`previous` is the scope of the conversation this question follows up on."""
     words = normal(phrase(question))
-    if can_control and _MAC.search(words):
+    if can_control and (_MAC.search(words) or _names_app(words)):
         return Scope.ALL
     matches = {
         scope

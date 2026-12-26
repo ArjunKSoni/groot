@@ -192,7 +192,7 @@ class Settings(BaseSettings):
         help="A smaller prompt for clear calendar and workspace questions.",
     )
     context_token_budget: int = setting(
-        32000,
+        0,
         group="Model",
         ge=0,
         help="Compact context between questions above this token count. Zero turns it off.",

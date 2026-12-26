@@ -239,10 +239,13 @@ prompts retain handwritten profile text, common preferences and the learned
 facts for that set, the same for every question so the prompt cache holds. Older information
 remains available through the existing memory and recall tools.
 
-Context token budget defaults to 32,000. Groot checks the most recent round's
-reported context size between questions. Above the budget it starts a new
-session with up to three short, redacted exchanges. The permission state
-and pending notes carry forward. Set the budget to 0 to disable this limit.
+Context token budget is off (0) by default: a conversation stays whole, so a
+Mac task keeps its screenshots (up to 12 before the oldest are cleared) and its
+prompt cache. Set it, for example to 32,000, to use fewer tokens in long
+conversations. Groot then checks the most recent round's reported context size
+between questions. Above the budget it starts a new session with up to three
+short, redacted exchanges, got ready while you speak like any new one. The
+permission state and pending notes carry forward.
 Switch off Smart context to keep the full prompt for every question.
 
 Local text model is optional. Leave it empty unless you run a trusted

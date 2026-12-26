@@ -241,11 +241,11 @@ class EventHandler:
         conversation = self._conversations.current(
             datetime.now(self._settings.tz), in_session=in_session
         )
-        if conversation is not None:
-            if not self._over_budget(conversation):
-                conversation.session.prepare()
+        if conversation is not None and not self._over_budget(conversation):
+            conversation.session.prepare()
             return
-        # With every tool: it serves any question, a narrow one included.
+        # With every tool: it serves any question, a narrow one included. Over the
+        # budget, the next question starts a new session (`_compact`) and takes this.
         ready = self._start(in_session=in_session)
         if ready.session.prepare():
             self._ready = ready
