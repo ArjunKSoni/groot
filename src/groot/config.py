@@ -93,17 +93,28 @@ class Settings(BaseSettings):
     )
 
     host: str = setting(
-        "127.0.0.1", group="Service", help="Loopback address the service binds to.", scope="both"
+        "127.0.0.1",
+        group="Advanced",
+        section="Connection",
+        help="Loopback address the service binds to.",
+        scope="both",
     )
     port: int = setting(
-        8765, group="Service", help="Port the service listens on.", scope="both", ge=1, le=65535
+        8765,
+        group="Advanced",
+        section="Connection",
+        help="Port the service listens on.",
+        scope="both",
+        ge=1,
+        le=65535,
     )
     # Client side only: where `groot ask` and the other client commands send
     # requests. Empty means this machine. Set it on the laptop once the service
     # runs on the always-on box, to its `tailscale serve` HTTPS address.
     service_url: str = setting(
         "",
-        group="Service",
+        group="Advanced",
+        section="Connection",
         help="The service on another machine (its https address). Empty: this one.",
         examples=("https://groot.example.ts.net",),
         scope="client",
@@ -165,7 +176,8 @@ class Settings(BaseSettings):
     # Groot clears old screenshots and tool results to stay under this.
     compat_max_request_chars: int = setting(
         5_000_000,
-        group="Model",
+        group="Advanced",
+        section="Model limits",
         help="Longest request the compatible server takes, in characters.",
         provider="openai_compatible",
         ge=100_000,
@@ -178,7 +190,11 @@ class Settings(BaseSettings):
         help="How hard the model thinks in an armed conversation (⌥⇧/), where speed matters most.",
     )
     max_tool_rounds: int = setting(
-        8, group="Model", help="Tool calls a question may take before Groot gives up.", ge=1
+        8,
+        group="Advanced",
+        section="Model limits",
+        help="Tool calls a question may take before Groot gives up.",
+        ge=1,
     )
     # Rounds a task on the Mac may take (one step each), once it has started.
     control_max_steps: int = setting(
@@ -197,7 +213,8 @@ class Settings(BaseSettings):
     )
     context_token_budget: int = setting(
         0,
-        group="Model",
+        group="Advanced",
+        section="Model limits",
         ge=0,
         help="Compact context between questions above this token count. Zero turns it off.",
     )
@@ -210,7 +227,8 @@ class Settings(BaseSettings):
         11434,
         ge=1,
         le=65535,
-        group="Model",
+        group="Advanced",
+        section="Connection",
         help="Local Chat Completions port on 127.0.0.1 for text edits.",
     )
     conversation_minutes: int = setting(
@@ -223,21 +241,27 @@ class Settings(BaseSettings):
     data_dir: Path = setting(
         Path.home() / ".groot",
         group="Advanced",
+        section="Files and tools",
         help="Groot's data: token, profile, rulebook, databases, logs, voice models.",
         scope="both",
     )
     agent_root: str = setting(
         "",
         group="Advanced",
+        section="Files and tools",
         help="Absolute folder for files shared with confirmed agent runs. Empty disables files.",
         examples=("/Users/you/Documents/Groot",),
     )
     servers_file: Path = setting(
-        REPO_ROOT / "config" / "servers.toml", group="Advanced", help="The tool server registry."
+        REPO_ROOT / "config" / "servers.toml",
+        group="Advanced",
+        section="Files and tools",
+        help="The tool server registry.",
     )
     code_mode: bool = setting(
         True,
         group="Advanced",
+        section="Files and tools",
         help="Reach the tools of MCP servers you add from sandboxed code, so many of them "
         "don't slow Groot down.",
     )
@@ -251,13 +275,13 @@ class Settings(BaseSettings):
     # redacted lines, so a new conversation knows what came before it.
     journal_days: int = setting(
         30,
-        group="General",
+        group="Privacy",
         help="Days Groot remembers what you asked and what it answered. 0: not at all.",
         ge=0,
     )
     learn_from_talk: bool = setting(
         True,
-        group="General",
+        group="Privacy",
         help="Learn lasting facts about you from what you say, without being told to.",
     )
 
@@ -265,11 +289,11 @@ class Settings(BaseSettings):
     # step, redacted, for the Logs window. Owner-only, written off the answer's path.
     trace_enabled: bool = setting(
         True,
-        group="Advanced",
+        group="Privacy",
         help="Keep a redacted timeline of questions, replies and steps for Logs.",
     )
     trace_retention_days: int = setting(
-        7, group="Advanced", help="Days the conversation timeline is kept.", ge=1
+        7, group="Privacy", help="Days the conversation timeline is kept.", ge=1
     )
 
     # "fixture" serves config/fixtures/*.json so everything runs before Google is set up.
@@ -279,7 +303,10 @@ class Settings(BaseSettings):
         help="'fixture' answers from sample data; 'google' after `groot google-login`.",
     )
     fixtures_dir: Path = setting(
-        REPO_ROOT / "config" / "fixtures", group="Advanced", help="Sample calendar and mail."
+        REPO_ROOT / "config" / "fixtures",
+        group="Advanced",
+        section="Files and tools",
+        help="Sample calendar and mail.",
     )
 
     # Holds on the assistant's own calendar. Needs the calendar.events
@@ -306,10 +333,10 @@ class Settings(BaseSettings):
         10, group="Schedule", help="Minutes between mail alert checks. 0: no alerts.", ge=0
     )
     retention_days: int = setting(
-        30, group="Schedule", help="Days mail-derived records are kept.", ge=1
+        30, group="Privacy", help="Days mail-derived records are kept.", ge=1
     )
     task_retention_days: int = setting(
-        7, group="Schedule", help="Days finished tasks and their notes are kept.", ge=1
+        7, group="Privacy", help="Days finished tasks and their notes are kept.", ge=1
     )
     # With the macos channel, a due reminder also chimes and is read aloud.
     reminders_aloud: bool = setting(
@@ -534,7 +561,8 @@ class Settings(BaseSettings):
     )
     google_redirect_port: int = setting(
         8766,
-        group="Google",
+        group="Advanced",
+        section="Connection",
         help="Local port for the Google sign-in redirect.",
         scope="client",
         ge=1,
@@ -697,6 +725,11 @@ class Settings(BaseSettings):
     @property
     def workspace_path(self) -> Path:
         return self.data_dir / "workspace.db"
+
+    @property
+    def workspace_files(self) -> Path:
+        """Groot's copies of the files the user added to a workspace (owner-only)."""
+        return self.data_dir / "workspace-files"
 
     @property
     def toolbox_path(self) -> Path:

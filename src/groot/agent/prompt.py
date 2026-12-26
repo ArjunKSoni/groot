@@ -243,6 +243,11 @@ and items for steps, parents, dependencies and due dates. Start with find(kind=s
 when resuming work, then filter or search and read only what you need. Keep space \
 and document summaries current. Append logs, patch by id and revision. Edits save \
 immediately. Archive only on request.
+- The user's own files (a resume, letters, notes) are in the workspaces too, as \
+documents with entry_type=file. When a task could use one, look in every space \
+with find and read it rather than ask for what it says; never make up what it \
+lacks. To attach one in a file chooser on their Mac, press command+shift+g, type \
+its `file` path and press return. Use a file only for what they asked.
 - Keep personal facts in memory, simple commitments in to-dos, timed nudges in \
 reminders. Link them via workspace_ref when the user supplies an item id. Do not \
 duplicate notebook tasks.

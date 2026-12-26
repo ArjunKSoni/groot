@@ -64,7 +64,7 @@ The helper runs `groot` commands from this repo.
 | --- | --- |
 | **Hold to talk (⌥/)** | Listens only while you hold the keys. If another app owns ⌥/, it uses ⌃⌥/. The menu shows which one it got. |
 | **Conversation mode (⌥⇧/)** | Arm or disarm wake-word listening. “Groot” or “Hey Groot” wakes it. “Thanks Groot” puts it back to sleep. It keeps the conversation while armed. While it speaks, say “stop”, “wait” or “hold on” (or press Esc) and it stops and listens; noise and other people talking don't stop it. |
-| **Settings…** | The same settings as `groot settings`, one page per topic, plus the helper's own **Appearance** (Match System, Light or Dark) under General, kept on this Mac. A switch or a menu applies at once; a field applies on Return (Esc puts it back), and the round arrow restores the default. Model names, the time zone, Whisper and Vosk models, the hold calendar, audio devices and `say` voices have a menu beside the field: models the provider lists for your key or server (`groot settings suggest`), the devices and voices on this Mac, or known values; you can still type any other. Each change restarts the affected local processes managed by the helper. |
+| **Settings…** | The same settings as `groot settings`, one page per topic, plus the helper's own **Appearance** (Match System, Light or Dark) and **Text size** (Standard, Large or Larger) under General, kept on this Mac. **Search** (⌘F) finds a setting on any page, and changes it there. Connections, limits and folders are together under **Advanced**. A switch or a menu applies at once; a field applies on Return (Esc puts it back), and the round arrow restores the default. Model names, the time zone, Whisper and Vosk models, the hold calendar, audio devices and `say` voices have a menu beside the field: models the provider lists for your key or server (`groot settings suggest`), the devices and voices on this Mac, or known values; you can still type any other. Each change restarts the affected local processes managed by the helper. |
 | **Talk about your screen (⌥⇧S)** | The same, and the front window is captured the moment you press: its text (password fields skipped) and a screenshot. |
 | **Shortcuts** | ⌥⇧T to-do list, ⌥⇧B buddy, Esc stops an answer. Any that another app owns gets ⌃ added; the menu shows the real keys. Hotkeys go through Carbon, so no other key you press is ever seen. |
 | **On-device speech recognition** | Apple speech on Mac, Vosk or faster-whisper. Only the recognized question goes to the service. [Ubuntu and the Raspberry Pi](linux.md) share these engines where supported. |
@@ -138,6 +138,10 @@ the brief and files before it starts. You are notified when it ends; find the
 report in its space. A run that was cut off can be picked up again.
 To-dos and reminders can link to notebook items by id.
 
+Settings → **Workspace** lists every workspace and what is in it. Add your own
+files there, such as a resume: Groot reads them when a task needs them and can
+attach them on your Mac ([more](workspace.md#your-own-files)).
+
 | Feature | Description |
 | --- | --- |
 | **Set by asking** | "Remind me to call the bank tomorrow at 5" sets it straight away. No confirmation: reminders are Groot's own list on your Mac. |
@@ -188,6 +192,7 @@ To-dos and reminders can link to notebook items by id.
 | **Remembers on request** | "Remember that Ariel is my manager" is saved at once ("Noted: …"), also when the conversation has seen your screen or mail. |
 | **Update, merge, forget and list** | "Merge the two about coffee" or "Ariel is now my director, update that" rewrites the facts in one step. "Forget that Ariel is my manager" removes the closest learned fact; "what do you remember about me?" lists them. All of it works at any point in a conversation. What you wrote yourself in `profile.md` is never changed. |
 | **Settings → Memory** | Lists what Groot has learned, adds a fact in your own words and forgets one (with a few seconds to undo), or opens `profile.md`. The same from a terminal: `groot memory`, `groot memory add "…"`, `groot memory forget <id>`. Forgetting here removes exactly that fact, never a similar one. |
+| **Settings → Privacy** | Everything Groot keeps about you in one place: facts, workspaces, past conversations, the timeline, finished tasks and mail records, with how many, the oldest, how long they stay and in which file. Delete all past conversations or the whole timeline, after a card that says what goes. The same from a terminal: `groot privacy`. |
 | **Why Groot knows something** | Each learned fact says since when, and whether you asked for it ("asked") or it was picked up from what you said ("learned"): in `profile.md`, in Settings → Memory and in `groot memory`. "Why do you think that?" gets the same answer, with your own words while the journal still has them. Facts saved by an older version show only the day. |
 | **Only from you** | It only remembers facts you state yourself, up to 300 characters, links removed, never the same fact twice, at most 200 learned facts. |
 | **Others' text needs your yes** | Once a conversation has read mail, calendar or your screen, Groot checks each change to memory against what you said. If you asked for it, it is done. If you didn't, or it would save something you never said, you see the exact change first and nothing is saved until you click Run. Learning reads only your own words, never Groot's answers, and never keeps passwords, codes or card numbers. |
@@ -333,6 +338,8 @@ only that one. See [delivery and retries](always-on.md#1-choose-notification-cha
 | `timeline` | Questions, replies and what went wrong, redacted (`--steps`, `--search`, `--hours`). |
 | `tools` | The tools Groot made: list (`--json`), `show`, `on`, `off`, `back`, `delete`, `restore` a tool by id or name, `remove-access <tool> <site or folder>`, `cancel-timer <id>`. |
 | `tokens` | Tokens used per day and model over `--days` (`--json`). |
+| `privacy` | What Groot keeps about you, how much and for how long (`--json`). `delete journal` or `delete trace` empties one for good, after asking. |
+| `workspace` | Your workspaces and what is in them (`--json`). `new <title>` makes one, `add <workspace> <files>` keeps copies of files in it, `delete <id>` deletes a document or a whole workspace for good, after asking. |
 | `run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `heads_up`, `reminders`, `made_tools`, `learn` or `purge` now. |
 | `stats` | Weekly usage (`--weeks N`). |
 | `perf` | Where the time goes (`--days N`, `--slowest N`). |
@@ -363,6 +370,12 @@ Local only, and every route except `/health` needs the bearer token from
 | `GET /memory` | What Groot has learned about you. |
 | `POST /memory` | Save a fact you typed (`fact`). |
 | `DELETE /memory/{fact_id}` | Forget one. |
+| `GET /workspaces` | Your workspaces with their documents: titles and summaries, never the text. |
+| `POST /workspaces` | Make one (`title`, `summary`). |
+| `POST /workspaces/{space}/files` | Keep a copy of a file, sent as the body, under `name`. 25 MB at most. |
+| `DELETE /workspaces/{ref}` | Delete a document, or a workspace with everything in it, for good. |
+| `GET /privacy` | What Groot keeps about you and for how long: counts and dates, never contents. |
+| `DELETE /privacy/{kind}` | Delete all past conversations (`journal`) or the whole timeline (`trace`). |
 | `GET /tools` | The tools Groot made, with their scripts, access and timers. |
 | `POST /tools/{tool_id}/{action}` | Turn one `on` or `off`, go `back` to its script before, or `restore` a deleted one. |
 | `DELETE /tools/{tool_id}/access` | Take a website or folder away (`access`), which turns it off. |
@@ -392,7 +405,8 @@ the repo, set it to the full path of `.groot/` here, which git ignores.
 | `reminders.db` | Your reminders. |
 | `todos.db` | Your to-dos. |
 | `tasks.db` | Tasks you asked for: title, status, your corrections, progress and context notes. Finished ones go after `GROOT_TASK_RETENTION_DAYS` (7). |
-| `workspace.db` | Notebook entries, revision history, full-text search and agent runs. |
+| `workspace.db` | Notebook entries, the text of files you added, revision history, full-text search and agent runs. |
+| `workspace-files/` | Groot's copies of the files you added to a workspace. |
 | `profile.md` | Your memory: what you wrote, then what Groot learned. |
 | `toolbox.db` | The tools Groot made, what you approved for each and their timers (owner-only). Never what a tool returned. |
 | `rulebook.toml` | Your mail rules. |

@@ -120,8 +120,9 @@ internal_tools = ["save_tool", "save_tool_with_access", "check_tool", "made_tool
 module = "groot.servers.workspace"
 permission = "irreversible_write"
 untrusted_content = true
-tool_permissions = { performance_backlog = "read", find = "read", read = "read", edit = "private_write", runs = "read", start_run = "irreversible_write", cancel_run = "irreversible_write", untold_runs = "read", mark_runs_told = "private_write" }
-internal_tools = ["untold_runs", "mark_runs_told"]
+tool_permissions = { performance_backlog = "read", find = "read", read = "read", edit = "private_write", runs = "read", start_run = "irreversible_write", cancel_run = "irreversible_write", untold_runs = "read", mark_runs_told = "private_write", overview = "read", add_file = "private_write", remove = "private_write" }
+# Adding a file and deleting for good are the user's own clicks.
+internal_tools = ["untold_runs", "mark_runs_told", "overview", "add_file", "remove"]
 
 [servers.desk]
 module = "groot.servers.desk"

@@ -23,9 +23,11 @@ from groot.core.jobs.mail_alerts import MailAlertJob
 from groot.core.jobs.purge import PurgeJob
 from groot.core.jobs.reminders import ReminderJob
 from groot.core.memories import Memories
+from groot.core.privacy import Privacy
 from groot.core.tasks import TaskBoard
 from groot.core.todos import TodoList
 from groot.core.toolbox import Toolbox, after_confirming
+from groot.core.workspaces import Workspaces
 from groot.errors import ConfigError
 from groot.llm.openai_compatible import local_text_provider
 from groot.llm.registry import build_provider
@@ -54,6 +56,8 @@ class Services:
     history: History
     memories: Memories
     toolbox: Toolbox
+    privacy: Privacy
+    workspaces: Workspaces
 
 
 @asynccontextmanager
@@ -224,10 +228,12 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                         quiet_hours=settings.quiet_window,
                     )
                 board = TaskBoard(hub)
+                workspaces = Workspaces(hub, settings.workspace_files)
+                handler = EventHandler(
+                    settings, agent, request_log, jobs, board, trace, journal, local=local
+                )
                 yield Services(
-                    handler=EventHandler(
-                        settings, agent, request_log, jobs, board, trace, journal, local=local
-                    ),
+                    handler=handler,
                     request_log=request_log,
                     actions=ActionExecutor(
                         hub,
@@ -246,6 +252,15 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                         works=made is not None,
                         why_not=_why_none_run(settings, sandbox),
                     ),
+                    privacy=Privacy(
+                        settings,
+                        memories,
+                        workspaces,
+                        journal,
+                        trace,
+                        handler.forget_conversation,
+                    ),
+                    workspaces=workspaces,
                 )
     finally:
         conn.close()

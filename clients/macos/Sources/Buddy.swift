@@ -21,6 +21,7 @@ final class BuddyMessage: ObservableObject {
 private struct BuddyView: View {
     @ObservedObject var model: SeedlingModel
     @ObservedObject var message: BuddyMessage
+    @AppStorage(TextSize.key) private var textSize = TextSize.standard
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
@@ -34,6 +35,7 @@ private struct BuddyView: View {
         }
         .fixedSize()
         .padding(4)
+        .id(textSize)
     }
 
     private var seedling: some View {
@@ -65,7 +67,7 @@ private struct BuddyView: View {
 @MainActor
 final class Buddy {
     static let bubbleWidth: CGFloat = 300
-    static let fontSize: CGFloat = 13
+    static var fontSize: CGFloat { 13 * TextSize.saved.scale }
 
     /// As wide as the text on one line, up to the bubble's width: a short
     /// "Stopped." gets a small bubble, a long answer wraps.

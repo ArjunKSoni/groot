@@ -18,7 +18,7 @@ from dataclasses import asdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, get_args
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from pydantic import ValidationError
 
@@ -391,6 +391,102 @@ def cmd_memory(settings: Settings, args: argparse.Namespace) -> None:
         print("Groot hasn't learned anything about you yet.")
     for fact in facts:
         print(f"[{fact['id']}] {fact['fact']}{_known_since(fact)}")
+
+
+def cmd_privacy(settings: Settings, args: argparse.Namespace) -> None:
+    """What Groot keeps about you; `delete` empties one of them for good."""
+    listing: list[dict[str, Any]] = client.request(settings, "GET", "/privacy")
+    if args.action == "delete":
+        kept = next(entry for entry in listing if entry["id"] == args.kind)
+        if not kept["deleting"]:
+            print(f"{kept['title']}: nothing to delete.")
+            return
+        print(f"{kept['title']} ({kept['count']}). {kept['deleting']} This can't be undone.")
+        if not args.yes and input("Delete? [y/N] ").strip().lower() not in {"y", "yes"}:
+            print("Not deleted.")
+            return
+        client.request(settings, "DELETE", f"/privacy/{args.kind}")
+        print(f"Deleted: {kept['title'].lower()}.")
+        return
+    if args.json:
+        print(json.dumps(listing))
+        return
+    for kept in listing:
+        count = "" if kept["count"] is None else f" ({kept['count']})"
+        print(f"{kept['title']}{count}: {kept['kept_for']}")
+        print(f"    {kept['what']}\n    {kept['where']}")
+
+
+def cmd_workspace(settings: Settings, args: argparse.Namespace) -> None:
+    """The workspaces and what is in them; add your own files, or delete for good."""
+    if args.action == "new":
+        client.request(settings, "POST", "/workspaces", {"title": args.title})
+        print(f"Made {args.title}.")
+        return
+    spaces: list[dict[str, Any]] = client.request(settings, "GET", "/workspaces")
+    if args.action == "add":
+        _add_files(settings, _workspace_named(spaces, args.space), args.files)
+        return
+    if args.action == "delete":
+        _delete_from_workspace(settings, spaces, args)
+        return
+    if args.json:
+        print(json.dumps(spaces))
+        return
+    if not spaces:
+        print("No workspaces yet: `groot workspace new <title>` makes one.")
+    for space in spaces:
+        print(f"[{space['id']}] {space['title']}")
+        for document in space["documents"]:
+            unread = (
+                " (kept, not readable)" if "file" in document and not document["readable"] else ""
+            )
+            print(f"    [{document['id']}] {document['title']}, {document['type']}{unread}")
+
+
+def _workspace_named(spaces: list[dict[str, Any]], wanted: str) -> dict[str, Any]:
+    for space in spaces:
+        if wanted == space["id"] or wanted.casefold() == space["title"].casefold():
+            return space
+    raise GrootError(f"no workspace {wanted!r}; `groot workspace` lists them")
+
+
+def _add_files(settings: Settings, space: dict[str, Any], files: list[Path]) -> None:
+    from groot.core.workspaces import FILE_BYTES
+
+    for file in files:
+        try:
+            if file.stat().st_size > FILE_BYTES:
+                raise GrootError(f"{file.name}: over {FILE_BYTES // 1_000_000} MB")
+            data = file.read_bytes()
+        except OSError as exc:
+            raise GrootError(f"cannot read {file.name}: {exc.strerror}") from None
+        path = f"/workspaces/{space['id']}/files?name={quote(file.name, safe='')}"
+        try:
+            added = client.request(settings, "POST", path, content=data)
+        except GrootError as exc:
+            raise GrootError(f"{file.name}: {exc}") from None
+        done = "Replaced" if added["replaced"] else "Added"
+        unread = (
+            f" Kept, but Groot can't read its text: {added['unread']}." if added["unread"] else ""
+        )
+        print(f"{done} {file.name}.{unread}")
+
+
+def _delete_from_workspace(
+    settings: Settings, spaces: list[dict[str, Any]], args: argparse.Namespace
+) -> None:
+    title = next(
+        (e["title"] for s in spaces for e in (s, *s["documents"]) if e["id"] == args.ref), None
+    )
+    if title is None:
+        raise GrootError(f"nothing in a workspace has the id {args.ref!r}")
+    print(f"{title}, with everything in it. This can't be undone.")
+    if not args.yes and input("Delete? [y/N] ").strip().lower() not in {"y", "yes"}:
+        print("Not deleted.")
+        return
+    client.request(settings, "DELETE", f"/workspaces/{args.ref}")
+    print(f"Deleted {title}.")
 
 
 def _known_since(fact: dict[str, str]) -> str:
@@ -1037,6 +1133,26 @@ def _parser() -> argparse.ArgumentParser:
             one.add_argument("access", help="the website or folder, as listed")
     cancel = tools_sub.add_parser("cancel-timer", help="cancel one of their timers")
     cancel.add_argument("timer_id")
+    privacy = sub.add_parser("privacy", help="what Groot keeps about you, and deleting it")
+    privacy.add_argument("--json", action="store_true", help="for the helper")
+    privacy_sub = privacy.add_subparsers(dest="action")
+    privacy_delete = privacy_sub.add_parser("delete", help="delete all of one kind, for good")
+    privacy_delete.add_argument("kind", choices=["journal", "trace"])
+    privacy_delete.add_argument("--yes", action="store_true", help="don't ask")
+    workspace = sub.add_parser("workspace", help="your workspaces, and adding files to them")
+    workspace.add_argument("--json", action="store_true", help="for the helper")
+    workspace_sub = workspace.add_subparsers(dest="action")
+    workspace_new = workspace_sub.add_parser("new", help="make a workspace")
+    workspace_new.add_argument("title")
+    workspace_add = workspace_sub.add_parser("add", help="keep a copy of files in a workspace")
+    workspace_add.add_argument("space", help="its title or id")
+    workspace_add.add_argument("files", nargs="+", type=Path)
+    workspace_delete = workspace_sub.add_parser(
+        "delete", help="delete a document, or a whole workspace, for good"
+    )
+    workspace_delete.add_argument("ref", help="its id")
+    workspace_delete.add_argument("--yes", action="store_true", help="don't ask")
+
     run_job = sub.add_parser("run-job", help="run a scheduled job now")
     run_job.add_argument("job", choices=JOBS)
 
@@ -1154,6 +1270,8 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "tasks": cmd_tasks,
     "todo-done": cmd_todo_done,
     "memory": cmd_memory,
+    "privacy": cmd_privacy,
+    "workspace": cmd_workspace,
     "tools": cmd_tools,
     "run-job": cmd_run_job,
     "voice": cmd_voice,

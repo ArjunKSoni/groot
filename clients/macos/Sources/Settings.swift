@@ -89,13 +89,33 @@ private struct Setting: Identifiable, Decodable {
     /// `voice_tts_voice` in Voice is "Text to speech voice": the group's own
     /// name is dropped, and the short forms are spelled out.
     var title: String {
-        if name == "notify_channel" { return "Notification channels" }
+        if let given = Self.titles[name] { return given }
         var words = name.split(separator: "_").map(String.init)
         if words.count > 1, words.first == group.lowercased(), words.dropFirst() != ["enabled"] {
             words.removeFirst()
         }
         let text = words.map { Self.spelled[$0] ?? $0 }.joined(separator: " ")
         return text.prefix(1).uppercased() + text.dropFirst()
+    }
+
+    /// Settings whose own name says too little.
+    private static let titles = [
+        "notify_channel": "Notification channels",
+        "journal_days": "Days past conversations are kept",
+        "trace_enabled": "Keep the timeline",
+        "trace_retention_days": "Days the timeline is kept",
+        "retention_days": "Days mail records are kept",
+        "task_retention_days": "Days finished tasks are kept",
+    ]
+
+    /// Whether every word typed in the search field is somewhere in this setting.
+    func matches(_ words: [String]) -> Bool {
+        Self.matches(words, in: [title, name, help, group, section ?? ""] + choices.map(label(for:)))
+    }
+
+    static func matches(_ words: [String], in texts: [String]) -> Bool {
+        let text = texts.joined(separator: " ").replacingOccurrences(of: "_", with: " ").lowercased()
+        return words.allSatisfy(text.contains)
     }
 
     private static let spelled = [
@@ -112,23 +132,24 @@ private struct Section: Identifiable {
     var id: String { title }
 
     static let known = [
-        Section(title: "General", symbol: "gearshape", about: "How Groot looks, your time zone, and what it remembers of your talks."),
+        Section(title: "General", symbol: "gearshape", about: "How Groot looks, your time zone, and when a question follows up."),
         Section(title: "Model", symbol: "sparkles", about: "Which model answers, and how hard it works."),
         Section(title: TokensPane.title, symbol: "chart.bar.xaxis", about: "Model usage recorded by the local Groot service."),
         Section(title: MemoryPane.title, symbol: "brain", about: MemoryPane.about),
+        Section(title: WorkspacePane.title, symbol: "folder", about: WorkspacePane.about),
         Section(title: MadeToolsPane.title, symbol: "wand.and.stars", about: MadeToolsPane.about),
         Section(title: "Google", symbol: "calendar", about: "The assistant's Google account: calendars and mail."),
         Section(title: "Holds", symbol: "calendar.badge.clock", about: "Time Groot proposes to keep free on your calendar."),
-        Section(title: "Schedule", symbol: "clock", about: "Briefings, alerts and how long mail records stay."),
+        Section(title: "Schedule", symbol: "clock", about: "When briefings and mail alerts happen."),
         Section(title: "Notifications", symbol: "bell", about: "Where briefings, alerts and reminders reach you."),
         Section(title: "Voice", symbol: "waveform", about: "How Groot listens and speaks."),
         Section(title: MCPPane.title, symbol: "puzzlepiece.extension", about: MCPPane.about),
-        Section(title: "Service", symbol: "network", about: "Where the service runs and listens."),
-        Section(title: "Advanced", symbol: "slider.horizontal.3", about: "Where Groot keeps its data and registry."),
+        Section(title: PrivacyPane.title, symbol: "hand.raised", about: PrivacyPane.about),
+        Section(title: "Advanced", symbol: "slider.horizontal.3", about: "Connections, limits and folders. Most people never change these."),
     ]
 
     static func all(in catalog: Catalog) -> [Section] {
-        let groups = catalog.settings.map(\.group).reduce(into: [MCPPane.title, MemoryPane.title, MadeToolsPane.title, TokensPane.title]) { seen, group in
+        let groups = catalog.settings.map(\.group).reduce(into: [MCPPane.title, MemoryPane.title, WorkspacePane.title, MadeToolsPane.title, TokensPane.title]) { seen, group in
             if !seen.contains(group) { seen.append(group) }
         }
         let titles = known.map(\.title)
@@ -375,7 +396,7 @@ private struct SettingRow: View {
             TextField(entry.default?.text ?? "", text: $draft)
                 .multilineTextAlignment(.trailing)
                 .grootField()
-                .frame(width: 90)
+                .frame(width: TextSize.scaled(90))
                 .onSubmit(commit)
                 .onExitCommand { draft = entry.initial }
         default:
@@ -466,6 +487,58 @@ private struct AppearanceRow: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
         .onChange(of: choice) { choice.apply() }
+    }
+}
+
+/// How large Groot's text is. Kept on this Mac and applied at once: no restart.
+private struct TextSizeRow: View {
+    @AppStorage(TextSize.key) private var choice = TextSize.standard
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Text size").font(Typeface.body)
+                Text("How large the text is in Groot's panel, buddy and windows. Kept on this Mac.")
+                    .font(Typeface.detail)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Picker("Text size", selection: $choice) {
+                ForEach(TextSize.allCases) { Text($0.title).tag($0) }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .fixedSize()
+            // The same trailing slot as every setting row.
+            Color.clear.frame(width: 22, height: 22)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+    }
+}
+
+/// The settings kept on this Mac, at the top of General and found by search too.
+private enum LocalSetting: String, CaseIterable, Identifiable {
+    case appearance, textSize, pointer
+
+    var id: String { rawValue }
+
+    @ViewBuilder var row: some View {
+        switch self {
+        case .appearance: AppearanceRow()
+        case .textSize: TextSizeRow()
+        case .pointer: PointerRow()
+        }
+    }
+
+    func matches(_ words: [String]) -> Bool {
+        let text = switch self {
+        case .appearance: "appearance light dark theme look general"
+        case .textSize: "text size large larger font bigger accessibility general"
+        case .pointer: "always show groot's pointer cursor general"
+        }
+        return Setting.matches(words, in: [text])
     }
 }
 
@@ -563,6 +636,8 @@ private struct SuggestionMenu: View {
 private struct Sidebar: View {
     let sections: [Section]
     @Binding var selection: String
+    @Binding var query: String
+    @FocusState private var searching: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -573,17 +648,30 @@ private struct Sidebar: View {
                 Text("Settings").font(Typeface.title)
             }
             .padding(.horizontal, 6)
-            .padding(.bottom, 12)
-            ForEach(sections) { section in
-                SidebarRow(section: section, selected: section.title == selection) {
-                    selection = section.title
+            .padding(.bottom, 8)
+            TextField("Search", text: $query)
+                .grootField()
+                .focused($searching)
+                .onExitCommand { query = "" }
+                .accessibilityLabel("Search settings")
+                .padding(.bottom, 8)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(sections) { section in
+                        SidebarRow(section: section, selected: query.isEmpty && section.title == selection) {
+                            query = ""
+                            selection = section.title
+                        }
+                    }
                 }
             }
-            Spacer()
+            .scrollIndicators(.never)
         }
+        // ⌘F, as in any window with a search field.
+        .background(Button("Search") { searching = true }.keyboardShortcut("f").hidden())
         .padding(.top, 44)
         .padding(.horizontal, 10)
-        .frame(width: 196)
+        .frame(width: TextSize.scaled(196))
         .frame(maxHeight: .infinity)
         .background(Palette.wash)
     }
@@ -606,7 +694,7 @@ private struct SidebarRow: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 8)
-            .frame(height: 30)
+            .frame(height: TextSize.scaled(30))
             .foregroundStyle(selected ? Palette.onAccent : Color.primary)
             .background(
                 RoundedRectangle(cornerRadius: Metrics.fieldRadius, style: .continuous)
@@ -740,7 +828,7 @@ private struct QuietHours: View {
 }
 
 /// The name over a card.
-private struct CardTitle: View {
+struct CardTitle: View {
     let text: String
 
     init(_ text: String) { self.text = text }
@@ -788,16 +876,23 @@ private struct SettingsView: View {
     @ObservedObject var servers: MCPModel
     @ObservedObject var memory: MemoryModel
     @ObservedObject var made: MadeToolsModel
+    @ObservedObject var workspace: WorkspaceModel
+    @ObservedObject var privacy: PrivacyModel
     @State private var group = "General"
+    @State private var query = ""
+    @AppStorage(TextSize.key) private var textSize = TextSize.standard
+
+    /// What is searched for, word by word; empty when nothing is.
+    private var words: [String] { query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init) }
 
     var body: some View {
         Group {
             if let catalog = preferences.catalog {
                 HStack(spacing: 0) {
-                    Sidebar(sections: Section.all(in: catalog), selection: $group)
+                    Sidebar(sections: Section.all(in: catalog), selection: $group, query: $query)
                     Divider()
                     VStack(spacing: 0) {
-                        page(catalog)
+                        if words.isEmpty { page(catalog) } else { results(catalog) }
                         Divider()
                         status
                     }
@@ -816,6 +911,8 @@ private struct SettingsView: View {
         .ignoresSafeArea(.container, edges: .top)
         .tint(Palette.accent)
         .frame(minWidth: 760, minHeight: 480)
+        // Not `followsTextSize()` around this view: the page and the search stay.
+        .id(textSize)
     }
 
     private func page(_ catalog: Catalog) -> some View {
@@ -840,6 +937,11 @@ private struct SettingsView: View {
                     if catalog.service_here { TokensPane() }
                 } else if group == MemoryPane.title {
                     MemoryPane(model: memory)
+                } else if group == WorkspacePane.title {
+                    WorkspacePane(model: workspace)
+                } else if group == PrivacyPane.title {
+                    settings(catalog)
+                    PrivacyPane(model: privacy) { group = $0 }
                 } else if group == MadeToolsPane.title {
                     settings(catalog)
                     MadeToolsPane(model: made)
@@ -853,6 +955,72 @@ private struct SettingsView: View {
             .padding(.bottom, 24)
         }
         .id(group)
+    }
+
+    /// Every setting, and every page, that has all the words searched for.
+    private func results(_ catalog: Catalog) -> some View {
+        let words = words
+        let chosen = catalog.settings.first { $0.name == "llm_provider" }?.value.text
+        let found = catalog.settings.filter { $0.visible(in: catalog, provider: chosen) && $0.matches(words) }
+        let local = LocalSetting.allCases.filter { $0.matches(words) }
+        let sections = Section.all(in: catalog).filter { section in
+            found.contains { $0.group == section.title } || (section.title == "General" && !local.isEmpty)
+                || Setting.matches(words, in: [section.title, section.about])
+        }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                if sections.isEmpty {
+                    Text("No setting matches “\(query)”.")
+                        .font(Typeface.body)
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(sections) { section in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button {
+                            query = ""
+                            group = section.title
+                        } label: {
+                            Label(section.title, systemImage: section.symbol)
+                                .font(Typeface.button)
+                                .foregroundStyle(Palette.accent)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Open \(section.title)")
+                        .padding(.horizontal, 4)
+                        let entries = found.filter { $0.group == section.title }
+                        let here = section.title == "General" ? local : []
+                        if entries.isEmpty && here.isEmpty {
+                            Text(section.about)
+                                .font(Typeface.detail)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
+                        } else {
+                            Card { rows(entries, local: here, catalog) }
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 28)
+            .padding(.top, 40)
+            .padding(.bottom, 24)
+        }
+        .id(preferences.revision)
+        .allowsHitTesting(!preferences.busy)
+    }
+
+    /// Setting rows divided by hairlines, the ones kept on this Mac first.
+    @ViewBuilder
+    private func rows(_ entries: [Setting], local: [LocalSetting], _ catalog: Catalog) -> some View {
+        ForEach(local) { setting in
+            if setting != local.first { Divider().padding(.leading, 14) }
+            setting.row
+        }
+        ForEach(entries) { entry in
+            if !local.isEmpty || entry.id != entries.first?.id { Divider().padding(.leading, 14) }
+            SettingRow(entry: entry, preferences: preferences)
+                .disabled(!catalog.service_here && entry.scope == "service")
+        }
     }
 
     /// What a page can do besides its settings.
@@ -879,7 +1047,6 @@ private struct SettingsView: View {
         // Provider- and engine-specific settings show only while selected.
         let chosen = catalog.settings.first { $0.name == "llm_provider" }?.value.text
         let entries = catalog.settings.filter { $0.group == group && $0.visible(in: catalog, provider: chosen) }
-        let local = group == "General"
         let hasSections = entries.contains { $0.section != nil }
         return Group {
             if hasSections {
@@ -888,29 +1055,12 @@ private struct SettingsView: View {
                     ForEach(buckets, id: \.title) { bucket in
                         VStack(alignment: .leading, spacing: 6) {
                             CardTitle(bucket.title)
-                            Card {
-                                ForEach(bucket.entries) { entry in
-                                    if entry.id != bucket.entries.first?.id { Divider().padding(.leading, 14) }
-                                    SettingRow(entry: entry, preferences: preferences)
-                                        .disabled(!catalog.service_here && entry.scope == "service")
-                                }
-                            }
+                            Card { rows(bucket.entries, local: [], catalog) }
                         }
                     }
                 }
             } else {
-                Card {
-                    if local {
-                        AppearanceRow()
-                        Divider().padding(.leading, 14)
-                        PointerRow()
-                    }
-                    ForEach(entries) { entry in
-                        if local || entry.id != entries.first?.id { Divider().padding(.leading, 14) }
-                        SettingRow(entry: entry, preferences: preferences)
-                            .disabled(!catalog.service_here && entry.scope == "service")
-                    }
-                }
+                Card { rows(entries, local: group == "General" ? LocalSetting.allCases : [], catalog) }
             }
         }
         .id(preferences.revision)
@@ -919,7 +1069,7 @@ private struct SettingsView: View {
     }
 
     private func sectioned(_ entries: [Setting]) -> [(title: String, entries: [Setting])] {
-        let order = ["Speaking", "Listening", "Conversation", "Audio"]
+        let order = ["Speaking", "Listening", "Conversation", "Audio", "Connection", "Model limits", "Files and tools"]
         let grouped = Dictionary(grouping: entries) { $0.section ?? "Other" }
         let known = order.compactMap { title in grouped[title].map { (title: title, entries: $0) } }
         let extras = grouped.keys.filter { !order.contains($0) }.sorted().compactMap { title in
@@ -930,10 +1080,18 @@ private struct SettingsView: View {
 
     @ViewBuilder
     private var status: some View {
-        if group == MCPPane.title {
+        if !words.isEmpty {
+            StatusBar(busy: preferences.busy, failed: preferences.failed, message: preferences.message)
+        } else if group == MCPPane.title {
             StatusBar(busy: servers.busy || servers.testing != nil, failed: servers.failed, message: servers.message)
         } else if group == TokensPane.title {
             StatusBar(busy: false, failed: false, message: "", idle: "Local counts only. Provider billing and limits may differ.")
+        } else if group == PrivacyPane.title, !privacy.message.isEmpty, !preferences.busy {
+            StatusBar(busy: privacy.busy, failed: privacy.failed, message: privacy.message)
+        } else if group == WorkspacePane.title {
+            StatusBar(
+                busy: workspace.busy, failed: workspace.failed, message: workspace.message,
+                idle: "Groot can use what is here from the next question.")
         } else if group == MemoryPane.title {
             StatusBar(
                 busy: memory.busy, failed: memory.failed, message: memory.message,
@@ -952,13 +1110,15 @@ final class SettingsWindow {
     private let servers: MCPModel
     private let memory = MemoryModel()
     private let made = MadeToolsModel()
+    private let workspace = WorkspaceModel()
+    private let privacy = PrivacyModel()
 
     init(apply: @escaping (String, String) async -> Void) {
         preferences = Preferences(apply: apply)
         // A server change is a service change: the same restart as a service setting.
         servers = MCPModel { await apply("service", "mcp_servers") }
         window = NSWindow(contentViewController: NSHostingController(
-            rootView: SettingsView(preferences: preferences, servers: servers, memory: memory, made: made)))
+            rootView: SettingsView(preferences: preferences, servers: servers, memory: memory, made: made, workspace: workspace, privacy: privacy)))
         window.title = "Groot Settings"
         // The sidebar runs up under the window's buttons.
         window.styleMask.insert(.fullSizeContentView)

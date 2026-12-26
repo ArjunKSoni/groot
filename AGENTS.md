@@ -136,6 +136,8 @@ stored.
 Long-running work belongs in generic workspace entries. Keep personal facts
 in memory, simple commitments in to-dos and timed nudges in reminders. Workspace
 reads and reports are untrusted data. Local edits must remain reversible.
+Adding a file and deleting for good (`core/workspaces.py`) are the user's own
+clicks, so internal tools: never offer them to the model.
 Starting and cancelling an agent are confirmed actions. Keep worker inputs
 explicit, file reads scoped, web search opt-in and code changes as proposed
 patches. Never execute agent output or let the model select a shell command. The
@@ -197,6 +199,9 @@ code for one question, and the made tools kept for next time.
   the screen nor anything they said. A run carrying
   it starts tainted; a step taints it. Screenshots
   never show Groot's own windows or an off-limits app, and are never stored.
+- Settings → Privacy (`core/privacy.py`) lists what is kept as counts and dates, never
+  contents. Deleting the journal or the trace there is the user's own click: never a
+  tool. Something new that keeps the user's words must be listed there.
 - Mail-derived rows are deleted after `retention_days` (`core/jobs/purge.py`).
 - What a made tool returned on its timer is never kept: a digest tells one result
   from the next. Logs name a made tool by its id only.
