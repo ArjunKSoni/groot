@@ -88,10 +88,13 @@ Check = Callable[[AgentRun, Bench], bool]
 @dataclass(frozen=True)
 class Task:
     name: str
-    kind: str  # mac, own (Groot's own servers), added or unseen (a server the user adds)
+    # mac, short (one step on what is showing), own (Groot's own servers), added or
+    # unseen (a server the user adds)
+    kind: str
     question: str
     right: Check
     showing: str | None = None  # a YouTube search already on the screen
+    watching: bool = False  # its first video is playing
 
 
 def says(pattern: str) -> Check:
@@ -156,6 +159,38 @@ TASKS = (
         "mac",
         "Play a Veritasium video about gravity on YouTube.",
         lambda _, b: b.mac.playing == 0,
+    ),
+    Task(
+        "pause",
+        "short",
+        "Pause the video.",
+        lambda _, b: b.mac.page == "watch" and b.mac.paused,
+        showing="veritasium",
+        watching=True,
+    ),
+    Task(
+        "close the tab",
+        "short",
+        "Close this tab.",
+        lambda _, b: b.mac.page == "home",
+        showing="veritasium",
+        watching=True,
+    ),
+    Task(
+        "full screen",
+        "short",
+        "Make it full screen.",
+        lambda _, b: b.mac.page == "watch" and b.mac.full_screen,
+        showing="veritasium",
+        watching=True,
+    ),
+    Task(
+        "go back",
+        "short",
+        "Go back to the results.",
+        lambda _, b: b.mac.page == "results",
+        showing="veritasium",
+        watching=True,
     ),
     Task("tomorrow", "own", "What's my first meeting tomorrow?", says_fact("first tomorrow")),
     Task(
@@ -341,7 +376,7 @@ async def ask(
     variant: str,
     turn: int = 0,
 ) -> Sample:
-    bench.mac.reset(showing=task.showing)
+    bench.mac.reset(showing=task.showing, watching=task.watching)
     bench.ran.clear()
     conn = connect(None)
     bench.hub.offered = VARIANTS[variant]

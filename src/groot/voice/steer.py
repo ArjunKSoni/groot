@@ -91,8 +91,7 @@ class SteerListener:
         self._endpointer.sounded(self._at, level)
         if stream.feed(frame):
             self._endpointer.heard(self._at)
-            if self._transcriber.streams_words:
-                self._endpointer.adjust(pause_scale(stream.partial()))
+        self._endpointer.adjust(pause_scale(stream.so_far()))
         if self._endpointer.finished(self._at):
             said = stream.finish()
             self._stream = self._transcriber.open()

@@ -619,8 +619,7 @@ class VoiceRuntime:
                 endpointer.sounded(at, level)
                 if stream.feed(fresh):
                     endpointer.heard(at)
-                    if self._engines.transcriber.streams_words:
-                        endpointer.adjust(pause_scale(stream.partial()))
+                endpointer.adjust(pause_scale(stream.so_far()))
                 if endpointer.finished(at):
                     return self._transcribed(stream, pause=endpointer.pause_used)
                 if not endpointer.started and at >= self._settings.voice_awake_seconds:

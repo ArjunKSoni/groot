@@ -51,11 +51,13 @@ which. ⌥⇧Space opens the Groot panel for a typed question.
    begins. Words start a turn; once started, the pause is timed from your
    voice, since recognizers report words late and in bursts. Sound with no
    new words for two seconds more (a TV) ends it anyway.
-   With a recognizer that reports words as they come (Apple Speech), the
-   pause follows what you said: “stop” or a sentence that ends with a full
-   stop or a question mark ends sooner (down to 0.3 s), and one that trails
-   off (“open the…”, “and”) waits longer, so Groot answers as soon as what
-   you want is clear.
+   The pause follows what you said: a command, a question or a short sentence
+   ends after about 0.7 s, “stop” after about 0.4 s, and one that trails off
+   (“open the…”, “and”) waits longer, about 1.9 s. After more than 15 words
+   you are telling Groot something, so a full stop there changes nothing.
+   Apple Speech and Vosk know your words as you say them. The others know them
+   early in the pause ([early recognition](#early-recognition)); with that
+   turned off they always wait the whole pause.
 3. Ask **“And Friday?”** without repeating the wake phrase. The microphone
    closes while Groot works out an answer and stays open while it speaks.
    While it does something on your Mac, it stays open too, for stopping,
@@ -231,6 +233,11 @@ is usually ready the moment the pause ends, so "speech to text" in `groot perf`
 drops to almost nothing. If you speak again, even quietly, the early text is
 dropped and the whole recording is recognized at the end, as before. The same
 engine reads the same audio, so the text is the same either way.
+
+The early text also decides how long that pause is. With `qwen3_asr` on an
+Apple silicon Mac, “Open notes.” ended 0.8 s after the last word instead of
+1.2 s, and “Stop” after 0.5 s. If you often stop to think in the middle of a
+sentence, raise `voice_pause_seconds`: every one of these waits grows with it.
 
 A dropped early run still finishes in the background (the engines handle one
 request at a time), so the full recognition after it can wait up to one

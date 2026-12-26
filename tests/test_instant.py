@@ -159,7 +159,9 @@ async def test_scroll_down_runs_at_once_without_the_model(settings: Settings) ->
         result = await g.ask("Scroll down.")
 
     # Assert
-    assert g.helper.commands == [{"action": "scroll", "direction": "down", "amount": 8}]
+    assert g.helper.commands == [
+        {"action": "scroll", "direction": "down", "amount": 8, "until": "change"}
+    ]
     assert result.answer == "Scrolled down."
     assert not result.speak
     assert g.provider.systems == []
@@ -190,7 +192,7 @@ async def test_go_back_in_a_browser_presses_command_bracket(settings: Settings) 
     # Assert
     assert g.helper.commands == [
         {"action": "screenshot"},
-        {"action": "key", "key": "[", "modifiers": ["command"]},
+        {"action": "key", "key": "[", "modifiers": ["command"], "until": "change"},
     ]
 
 
@@ -283,7 +285,7 @@ async def test_moving_a_window_needs_no_model(settings: Settings) -> None:
         result = await g.ask("move this to the other monitor")
 
     # Assert
-    assert g.helper.commands == [{"action": "move_window", "display": "next"}]
+    assert g.helper.commands == [{"action": "move_window", "display": "next", "until": "change"}]
     assert result.answer == "Moved it to the other display."
     assert not result.speak
 
@@ -550,7 +552,7 @@ async def test_a_click_by_name_runs_at_once_without_the_model(settings: Settings
 
     # Assert
     assert g.helper.commands == [
-        {"action": "click", "element": "Reply", "button": "left", "clicks": 1}
+        {"action": "click", "element": "Reply", "button": "left", "clicks": 1, "until": "change"}
     ]
     assert result.answer == "Clicked “Reply”."
     assert not result.speak
