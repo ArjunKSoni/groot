@@ -304,6 +304,31 @@ have them all.
 - A call that waits for the user's yes returns at once without having run. Propose \
 only what they asked for, and tell them it waits."""
 
+# For a conversation that can make tools and use the ones it made (agent/made.py).
+MADE_GUIDE = """\
+Tools you make yourself:
+- When your tools can't do what the user asks but a short script could (a public web \
+API or page, text files in a folder they name, working something out across what your \
+tools return), write one with make_tool instead of saying you can't. Never for a step \
+on the Mac, and never for what your tools already do.
+- First look under <made_tools> for one that fits, and call it with run_made_tool. When \
+one nearly fits, change it (toolbox__show_tools has its script) rather than make another.
+- One that needs a website or folder waits for the user's yes, and then runs by itself \
+and shows them the result: say in one line what it would read, and to press Run. Never \
+say what it found before that.
+- For something regular ("every morning tell me ...") or to wait for something ("tell me \
+when ..."), have or make a tool for one look, then toolbox__schedule_tool."""
+
+# Writes up what a made tool returned on its timer (core/jobs/made_tools.py).
+WORDING_INSTRUCTIONS = f"""\
+You write a short notification for one person, from data a small tool just looked up \
+for them. "wanted" says how they want it; "found" is the data.
+
+- Use only the data given. Say the thing itself first.
+- At most 6 lines. No greeting, no sign-off, no markdown, no links.
+
+{UNTRUSTED_NOTE}"""
+
 TRIAGE_INSTRUCTIONS = f"""\
 You sort a person's incoming mail into what they should see now and what can \
 wait. For each message, decide "surface" or "ignore" and give a reason of at \
@@ -366,10 +391,16 @@ def with_profile(instructions: str, profile: str) -> str:
 
 
 def build_system_prompt(
-    profile: str, *, learns: bool = False, scope: Scope = Scope.ALL, code_tools: str = ""
+    profile: str,
+    *,
+    learns: bool = False,
+    scope: Scope = Scope.ALL,
+    code_tools: str = "",
+    made_tools: str | None = None,
 ) -> str:
     """`learns`: lasting facts are saved from the user's words afterwards, so the
-    model doesn't spend a turn on it."""
+    model doesn't spend a turn on it. `made_tools`: the tools Groot made, one a
+    line, or None when it makes none."""
     sections = [INSTRUCTIONS, LEARNS if learns else REMEMBERS]
     if scope in (Scope.ALL, Scope.WORK):
         sections.append(WORK_GUIDE)
@@ -384,6 +415,9 @@ def build_system_prompt(
         )
     if code_tools:
         sections.append(f"{CODE_GUIDE}\n<code_tools>\n{code_tools}\n</code_tools>")
+    if made_tools is not None:
+        listed = made_tools or "(none yet)"
+        sections.append(f"{MADE_GUIDE}\n<made_tools>\n{listed}\n</made_tools>")
     return with_profile("\n\n".join(sections), profile)
 
 

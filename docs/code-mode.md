@@ -155,12 +155,21 @@ Background: Cloudflare's [Code Mode](https://blog.cloudflare.com/code-mode/)
 and Anthropic's
 [Code execution with MCP](https://www.anthropic.com/engineering/code-execution-with-mcp).
 
+## Tools Groot keeps
+
+The code above answers one question and is gone. When a script is worth keeping,
+or needs a website or folder, Groot makes a tool of it. It runs in this same
+sandbox: [made-tools.md](made-tools.md).
+
 ## Measure it yourself
 
 ```sh
 uv run --with pillow python benchmarks/live_model.py --tasks mac --variants own,all,code
 uv run --with pillow python benchmarks/live_model.py --tasks added,unseen --variants all,code
+uv run --with pillow python benchmarks/live_model.py --tasks mac,short --variants code,made
 ```
+
+The last one shows what being able to [make tools](made-tools.md) costs Mac tasks.
 
 A few minutes each. They use your model account (keep to a few runs an hour: a
 ChatGPT plan's allowance can run out) and nothing else of yours:

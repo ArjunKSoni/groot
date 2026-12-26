@@ -236,6 +236,12 @@ class Settings(BaseSettings):
         help="Reach the tools of MCP servers you add from sandboxed code, so many of them "
         "don't slow Groot down.",
     )
+    # Small tools Groot writes for itself (servers/toolbox/, agent/made.py).
+    make_tools: bool = setting(
+        True,
+        group="Made by Groot",
+        help="Let Groot write small tools for what it can't do yet, and use them again.",
+    )
     # The journal (storage/journal.py): each question and its answer in two short,
     # redacted lines, so a new conversation knows what came before it.
     journal_days: int = setting(
@@ -659,6 +665,11 @@ class Settings(BaseSettings):
     @property
     def workspace_path(self) -> Path:
         return self.data_dir / "workspace.db"
+
+    @property
+    def toolbox_path(self) -> Path:
+        """The tools Groot made for itself (owner-only)."""
+        return self.data_dir / "toolbox.db"
 
     @property
     def mail_labels_path(self) -> Path:

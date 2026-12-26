@@ -109,6 +109,11 @@ def is_secret_name(name: str) -> bool:
     )
 
 
+def holds_secret(text: str) -> bool:
+    """Whether `text` has a key, token or password written out in it."""
+    return any(pattern.search(text) for pattern, _ in _PATTERNS)
+
+
 def redact_text(text: str, limit: int = TEXT_LIMIT) -> str:
     for pattern, replacement in _PATTERNS:
         text = pattern.sub(replacement, text)

@@ -41,6 +41,7 @@ from fake_mac import FakeMac
 
 from groot.agent.code import CodeMode
 from groot.agent.loop import AgentLoop, AgentRun
+from groot.agent.made import MadeTools
 from groot.agent.routing import Scope, scope_for
 from groot.config import REPO_ROOT, Settings
 from groot.domain.intent import looks_at_screen
@@ -80,6 +81,7 @@ class Bench:
     ran: list[str]
     now: datetime
     code: CodeMode
+    made: MadeTools
     facts: dict[str, str] = field(default_factory=dict)
 
 
@@ -270,16 +272,19 @@ def only(*servers: str) -> Callable[[ToolSpec], bool]:
 
 
 # Each way of offering tools: which definitions the model is given. "all" lists the
-# added server's 59 tools, "own" is Groot without it, "code" is Groot as shipped.
-# "routed" is Groot as shipped with smart_context: each question gets the tools
+# added server's 59 tools, "own" is Groot without it, "code" has code mode too, and
+# "made" is Groot as shipped, which can also make tools of its own (docs/made-tools.md).
+# "routed" is "made" with smart_context: each question gets the tools
 # routing picks for it, as a typed one does (voice always gets a prepared full set).
 VARIANTS: dict[str, Callable[[ToolSpec], bool]] = {
     "all": lambda _: True,
     "own": lambda spec: not spec.name.startswith("tracker__"),
     "mac-only": only("computer", "desk"),
     "code": lambda _: True,
+    "made": lambda _: True,
     "routed": lambda _: True,
 }
+WITH_MADE = ("made", "routed")
 
 
 class LostConnections(logging.Handler):
@@ -354,7 +359,7 @@ async def open_bench(
     async with BenchHub([(computer, build_computer(mac)), (tracker.spec(), added)]) as hub:
         hub.share(own)
         facts = await calendar_facts(hub, now)
-        yield Bench(mac, hub, ran, now, CodeMode(hub, sandbox), facts)
+        yield Bench(mac, hub, ran, now, CodeMode(hub, sandbox), MadeTools(hub, sandbox), facts)
 
 
 async def calendar_facts(hub: ToolHub, now: datetime) -> dict[str, str]:
@@ -391,7 +396,8 @@ async def ask(
         writes=WriteLog(conn),
         max_rounds=settings.max_tool_rounds,
         control_rounds=settings.control_max_steps,
-        code=bench.code if variant in ("code", "routed") else None,
+        code=bench.code if variant == "code" or variant in WITH_MADE else None,
+        made=bench.made if variant in WITH_MADE else None,
     )
     routed = variant == "routed"
     scope = scope_for(task.question, can_control=True) if routed else Scope.ALL

@@ -428,6 +428,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func decide(_ proposal: Proposal, run: Bool) {
         panel.model.busy = true
         Task {
+            if run && proposal.isMadeTool {
+                await firstRun(proposal)
+                return
+            }
             let output = await Groot.run(run ? ["confirm", proposal.id, "--yes"] : ["reject", proposal.id])
             panel.model.busy = false
             panel.hide()
@@ -440,6 +444,22 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             await refreshProposals()
         }
+    }
+
+    /// Saves a tool Groot made and shows all that its first run returned: that is
+    /// the answer to what was asked.
+    private func firstRun(_ proposal: Proposal) async {
+        let output = await Groot.run(["confirm", proposal.id, "--json"])
+        panel.model.busy = false
+        panel.hide()
+        let outcome = try? JSONDecoder().decode(ActionOutcome.self, from: Data(output.stdout.utf8))
+        if output.status == 0, let outcome {
+            let failed = outcome.status != "executed"
+            tell(outcome.output, title: failed ? "Couldn't run it" : MadeTool.words(proposal.arguments["name"]?.text ?? "Done"), failed: failed)
+        } else {
+            tell("Couldn't run it. \(output.error)", title: "Couldn't run it", failed: true)
+        }
+        await refreshProposals()
     }
 
     // MARK: Menu
@@ -684,10 +704,11 @@ enum Main {
             let menus = MainActor.assumeIsolated { MenuNames.selfTest() }
             let annotate = AnnotationTests.run()
             let review = ReviewCountdown.selfTest()
+            let made = MadeTool.selfTest()
             let geometry = MainActor.assumeIsolated { GeometryTests.run() }
             let buddy = MainActor.assumeIsolated { BuddyTests.run() }
             let logs = LogParserTests.run()
-            exit(fill && control && confirm && consent && input && held && names && menus && annotate && review && geometry && logs && buddy ? 0 : 1)
+            exit(fill && control && confirm && consent && input && held && names && menus && annotate && review && made && geometry && logs && buddy ? 0 : 1)
         }
         if arguments.count >= 3, arguments[1] == "--listen" {
             Task {

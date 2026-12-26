@@ -50,6 +50,7 @@ own**, with **every outside write confirmed by you**.
 | **Remember you** | Facts you mention about yourself are saved as you talk ("Noted: …"); "forget that" undoes one. |
 | **Brief you** | A morning briefing and rule-triggered mail alerts, as a Mac banner, Telegram or Discord message. |
 | **Block time** | "Hold Friday 2 to 4 for the budget" proposes a calendar hold for you to confirm. |
+| **Make its own tools** | "Tell me when the visa page changes" has no built-in feature, so Groot writes a small script, tries it, and keeps it for next time. A website or folder only with your yes. All of them are in **Settings → Made by Groot**. |
 
 A small seedling, the **buddy**, sits by your cursor while Groot listens,
 thinks and speaks. Everything Groot shows you appears in one panel at the top
@@ -194,6 +195,8 @@ box with Docker, see [docs/always-on.md](docs/always-on.md).
   turn on holds or event changes, and permission to send mail only when you turn
   sending on. Never permission to change, draft or delete mail.
 - **Nothing goes out unasked:** the model can't fetch websites or call webhooks.
+  A tool it made can only read the websites you approved for that tool
+  ([docs/made-tools.md](docs/made-tools.md)).
   An event change or an email is only a proposal, shown in full, until you
   confirm it ([docs/events-and-email.md](docs/events-and-email.md)). Scheduled
   jobs send link-free text to your fixed destination on each selected channel.
@@ -232,12 +235,13 @@ you set one up.
 | `groot todos` / `groot todo-done <id>` | Lists your open to-dos, or marks one done. |
 | `groot actions` | Lists writes waiting for your confirmation. |
 | `groot confirm <id>` / `groot reject <id>` | Runs exactly the proposed write, or drops it. |
-| `groot run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `heads_up`, `reminders`, `learn` or `purge` now. |
+| `groot run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `heads_up`, `reminders`, `made_tools`, `learn` or `purge` now. |
 | `groot voice-ctl status` | Shows the local listening state. Also accepts `talk`, `arm`, `disarm`, `toggle` and `stop`. |
 | `groot tasks` / `groot history` | Lists running and recent tasks, or what Groot changed. |
 | `groot memory` | Lists what Groot has learned about you; `add` and `forget` change it. |
 | `groot timeline` | Shows questions, replies and what went wrong, redacted. |
 | `groot mcp` | Lists, adds, tests and sets the levels of MCP servers. |
+| `groot tools` | Lists the tools Groot made for itself; turns them on or off, takes away their access or deletes them. |
 | `groot settings` | Lists and edits validated settings. |
 | `groot tokens --days 7` | Token usage by day, activity and model. Also in Settings → Token Usage. |
 | `groot stats` | Weekly use: your questions, voice questions, tokens and typical speed. |
@@ -257,6 +261,7 @@ you set one up.
 | [docs/linux.md](docs/linux.md) | Ubuntu and Raspberry Pi: install, voice, shortcuts and reminders. |
 | [docs/always-on.md](docs/always-on.md) | Running on a home server with Docker, briefings, alerts, phone access. |
 | [docs/holds.md](docs/holds.md) | Calendar holds, and how a confirmed write works. |
+| [docs/made-tools.md](docs/made-tools.md) | The small tools Groot writes for itself: what they can do, and when it asks you. |
 | [docs/model-comparison.md](docs/model-comparison.md) | Comparing models on your own questions (`bakeoff`). |
 | [docs/performance.md](docs/performance.md) | Where Groot's time goes (`groot perf`), and what to change. |
 | [AGENTS.md](AGENTS.md) | Conventions for contributors and coding agents. |

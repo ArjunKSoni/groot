@@ -82,6 +82,7 @@ private struct Section: Identifiable {
         Section(title: "Model", symbol: "sparkles", about: "Which model answers, and how hard it works."),
         Section(title: TokensPane.title, symbol: "chart.bar.xaxis", about: "Model usage recorded by the local Groot service."),
         Section(title: MemoryPane.title, symbol: "brain", about: MemoryPane.about),
+        Section(title: MadeToolsPane.title, symbol: "wand.and.stars", about: MadeToolsPane.about),
         Section(title: "Google", symbol: "calendar", about: "The assistant's Google account: calendars and mail."),
         Section(title: "Holds", symbol: "calendar.badge.clock", about: "Time Groot proposes to keep free on your calendar."),
         Section(title: "Schedule", symbol: "clock", about: "Briefings, alerts and how long mail records stay."),
@@ -93,7 +94,7 @@ private struct Section: Identifiable {
     ]
 
     static func all(in catalog: Catalog) -> [Section] {
-        let groups = catalog.settings.map(\.group).reduce(into: [MCPPane.title, MemoryPane.title, TokensPane.title]) { seen, group in
+        let groups = catalog.settings.map(\.group).reduce(into: [MCPPane.title, MemoryPane.title, MadeToolsPane.title, TokensPane.title]) { seen, group in
             if !seen.contains(group) { seen.append(group) }
         }
         let titles = known.map(\.title)
@@ -597,6 +598,7 @@ private struct SettingsView: View {
     @ObservedObject var preferences: Preferences
     @ObservedObject var servers: MCPModel
     @ObservedObject var memory: MemoryModel
+    @ObservedObject var made: MadeToolsModel
     @State private var group = "General"
 
     var body: some View {
@@ -649,6 +651,9 @@ private struct SettingsView: View {
                     if catalog.service_here { TokensPane() }
                 } else if group == MemoryPane.title {
                     MemoryPane(model: memory)
+                } else if group == MadeToolsPane.title {
+                    settings(catalog)
+                    MadeToolsPane(model: made)
                 } else {
                     settings(catalog)
                     if catalog.service_here { extras(catalog) }
@@ -761,13 +766,14 @@ final class SettingsWindow {
     private let preferences: Preferences
     private let servers: MCPModel
     private let memory = MemoryModel()
+    private let made = MadeToolsModel()
 
     init(apply: @escaping (String, String) async -> Void) {
         preferences = Preferences(apply: apply)
         // A server change is a service change: the same restart as a service setting.
         servers = MCPModel { await apply("service", "mcp_servers") }
         window = NSWindow(contentViewController: NSHostingController(
-            rootView: SettingsView(preferences: preferences, servers: servers, memory: memory)))
+            rootView: SettingsView(preferences: preferences, servers: servers, memory: memory, made: made)))
         window.title = "Groot Settings"
         // The sidebar runs up under the window's buttons.
         window.styleMask.insert(.fullSizeContentView)

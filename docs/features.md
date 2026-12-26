@@ -222,6 +222,18 @@ To-dos and reminders can link to notebook items by id.
 | **Secrets** | Kept only in `~/.groot/servers.toml` (owner-only). Shown as names, never values. Leave a value blank when editing to keep it. |
 | **Takes effect** | The helper restarts the service after a change. Otherwise restart `groot serve`. Guide: [mcp-servers.md](mcp-servers.md). |
 
+## 8c. Tools Groot makes for itself
+
+| Feature | What it does |
+| --- | --- |
+| **Makes what is missing** | Ask for something Groot can't do yet ("what's the rupee at against the dollar?") and it writes a small tool for it, checks it, runs it and keeps it. The next time, in any conversation, it just runs. One new tool per question at most. |
+| **Asks before anything new** | A tool that needs a website or a folder waits for your yes on a card that names each one and shows the script. **Run** saves it, runs it and shows the result. One that only works with what Groot already has is saved without a card, unless Groot has just read mail, a page or your screen. Changing the script of a tool with access asks again. |
+| **Reads only** | A made tool can read the exact websites (https, no sign-in, no key) and the text files in the folders you approved, and use Groot's own tools under their usual rules. It has no other way out: it runs in the sandbox of [code mode](code-mode.md). Anything it wants to send or change outside Groot still asks every time. |
+| **On a timer** | "Every weekday at 8 tell me ..." is a briefing of your own. "Tell me when ..." looks again every 15 minutes or more and writes only when there is something, never in quiet hours and at most 6 times a day. Needs `GROOT_SCHEDULER_ENABLED` and a notification channel. A tool that changes anything can't have a timer. |
+| **Settings → Made by Groot** | Every tool with what it does, what it may reach, its runs, timers and script. Turn one off, take a website or folder away, go back to the script before, cancel a timer, or delete one (with a few seconds to undo). The same from a terminal: `groot tools`. |
+
+Everything about it: [made-tools.md](made-tools.md).
+
 ## 9. Briefings, alerts and other scheduled jobs
 
 All need `GROOT_SCHEDULER_ENABLED=true`. Any job can be run now with
@@ -315,7 +327,9 @@ destination. Groot strips links from every message. `groot notify-test`, or
 | `todo-done <id>` | Marks a to-do done. |
 | `memory` | What Groot has learned about you: list, `add "…"` or `forget <id>`. |
 | `timeline` | Questions, replies and what went wrong, redacted (`--steps`, `--search`, `--hours`). |
-| `run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `heads_up`, `reminders`, `learn` or `purge` now. |
+| `tools` | The tools Groot made: list (`--json`), `show`, `on`, `off`, `back`, `delete`, `restore` a tool by id or name, `remove-access <tool> <site or folder>`, `cancel-timer <id>`. |
+| `tokens` | Tokens used per day and model over `--days` (`--json`). |
+| `run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `heads_up`, `reminders`, `made_tools`, `learn` or `purge` now. |
 | `stats` | Weekly usage (`--weeks N`). |
 | `perf` | Where the time goes (`--days N`, `--slowest N`). |
 | `backlog` | Writes the performance backlog (`--watch` refreshes it every 15 minutes). |
@@ -345,6 +359,11 @@ Local only, and every route except `/health` needs the bearer token from
 | `GET /memory` | What Groot has learned about you. |
 | `POST /memory` | Save a fact you typed (`fact`). |
 | `DELETE /memory/{fact_id}` | Forget one. |
+| `GET /tools` | The tools Groot made, with their scripts, access and timers. |
+| `POST /tools/{tool_id}/{action}` | Turn one `on` or `off`, go `back` to its script before, or `restore` a deleted one. |
+| `DELETE /tools/{tool_id}/access` | Take a website or folder away (`access`), which turns it off. |
+| `DELETE /tools/{tool_id}` | Delete one and its timers. |
+| `DELETE /timers/{timer_id}` | Cancel a made tool's timer. |
 | `POST /jobs/{job}/run` | Run a scheduled job now. |
 
 ## 16. Running it
@@ -371,6 +390,7 @@ readable only by you.
 | `tasks.db` | Tasks you asked for: title, status, your corrections, progress and context notes. Finished ones go after `GROOT_TASK_RETENTION_DAYS` (7). |
 | `workspace.db` | Notebook entries, revision history, full-text search and agent runs. |
 | `profile.md` | Your memory: what you wrote, then what Groot learned. |
+| `toolbox.db` | The tools Groot made, what you approved for each and their timers (owner-only). Never what a tool returned. |
 | `rulebook.toml` | Your mail rules. |
 | `api-token`, `google-token.json`, `chatgpt-auth.json` | Secrets. |
 | `mail-labels.jsonl`, `bakeoff-*.md` | Eval labels and bakeoff reports. |
@@ -429,6 +449,11 @@ All in `.env` (see `.env.example`).
 | `GROOT_COMPAT_MAX_REQUEST_CHARS` | `5000000` | The longest request that server takes; old screenshots and tool results are cleared to stay under it. Keep it under OCP's `CLAUDE_MAX_BODY_SIZE`. |
 | `GROOT_EFFORT` | `medium` | How hard the model thinks. |
 | `GROOT_SESSION_EFFORT` | `low` | The same in an armed conversation, where answers should come fast. |
+| `GROOT_MAKE_TOOLS` | `true` | Let Groot write small tools for what it can't do yet, and use them again ([made-tools.md](made-tools.md)). |
+| `GROOT_SMART_CONTEXT` | `true` | A smaller prompt for clear calendar and workspace questions. |
+| `GROOT_CONTEXT_TOKEN_BUDGET` | `0` | Compact context between questions above this token count. 0 turns it off. |
+| `GROOT_LOCAL_TEXT_MODEL` | empty | Local model for short text edits. Empty uses the main model. |
+| `GROOT_LOCAL_TEXT_PORT` | `11434` | Local Chat Completions port on 127.0.0.1 for text edits. |
 | `GROOT_CODE_MODE` | `true` | Call the tools of big added servers from sandboxed code ([code-mode.md](code-mode.md)). |
 | `GROOT_MAX_TOOL_ROUNDS` | `8` | Tool-call rounds per question. |
 | `GROOT_CONTROL_MAX_STEPS` | `40` | Rounds a task on your Mac may take once its first step has run. |
@@ -519,6 +544,7 @@ and briefings are the same everywhere. What differs is what the client itself ca
 | Tasks | Menu | Terminal | `tasks` | `GET /tasks` |
 | Changes Groot made | Menu | Terminal | `history` | `GET /history` |
 | Memory | Settings → Memory | Terminal | `memory` | `GET /memory` |
+| Made tools | Settings → Made by Groot | Terminal | `tools` | `GET /tools` |
 | Settings and MCP servers | Settings… | Terminal | `settings`, `mcp` | On the host |
 | Google and ChatGPT sign-in | Settings… | Terminal | `google-login`, `chatgpt-login` | On the host |
 | What happened (logs) | Logs… | Terminal, `journalctl` | `timeline` | No |

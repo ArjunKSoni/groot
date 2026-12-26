@@ -6,7 +6,7 @@ import json
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import datetime, timedelta
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
@@ -36,6 +36,12 @@ class ActionOutcome(BaseModel):
 
 class NewFact(BaseModel):
     fact: str
+
+
+class Access(BaseModel):
+    """A website or folder, as a made tool lists it."""
+
+    access: str
 
 
 class ComingQuestion(BaseModel):
@@ -212,6 +218,60 @@ def create_app(settings: Settings, services_factory: ServicesFactory = open_serv
     async def forget(fact_id: str, svc: Svc) -> Response:
         try:
             await svc.memories.forget(fact_id)
+        except ToolError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.get("/tools", dependencies=protected)
+    async def list_tools(svc: Svc) -> dict[str, Any]:
+        """The tools Groot made: what each may reach, its script, timers and last run."""
+        return await svc.toolbox.listing()
+
+    @app.post(
+        "/tools/{tool_id}/{action}", dependencies=protected, status_code=status.HTTP_204_NO_CONTENT
+    )
+    async def change_tool(
+        tool_id: str, action: Literal["on", "off", "back", "restore"], svc: Svc
+    ) -> Response:
+        """Turn a made tool on or off, go back to its script before, or undelete it."""
+        try:
+            match action:
+                case "on" | "off":
+                    await svc.toolbox.turn(tool_id, on=action == "on")
+                case "back":
+                    await svc.toolbox.go_back(tool_id)
+                case "restore":
+                    await svc.toolbox.restore(tool_id)
+        except ToolError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.delete(
+        "/tools/{tool_id}/access", dependencies=protected, status_code=status.HTTP_204_NO_CONTENT
+    )
+    async def remove_access(tool_id: str, body: Access, svc: Svc) -> Response:
+        """Take a website or folder away from a made tool, which turns it off."""
+        try:
+            await svc.toolbox.remove_access(tool_id, body.access)
+        except ToolError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.delete("/tools/{tool_id}", dependencies=protected, status_code=status.HTTP_204_NO_CONTENT)
+    async def delete_tool(tool_id: str, svc: Svc) -> Response:
+        try:
+            await svc.toolbox.delete(tool_id)
+        except ToolError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.delete(
+        "/timers/{timer_id}", dependencies=protected, status_code=status.HTTP_204_NO_CONTENT
+    )
+    async def cancel_timer(timer_id: str, svc: Svc) -> Response:
+        """Cancel a made tool's timer."""
+        try:
+            await svc.toolbox.cancel_timer(timer_id)
         except ToolError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
         return Response(status_code=status.HTTP_204_NO_CONTENT)
