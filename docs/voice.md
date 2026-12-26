@@ -108,8 +108,8 @@ listening sounds (`voice_chimes`) and reminders (`reminders_aloud`).
    were doing; talk with friends, remarks and words that make no sense are left
    alone. It judges that in the same turn that would answer you: if the words
    weren't meant for it, it says nothing, does nothing, doesn't look at your
-   screen and goes on listening, so you can turn back to it without its name. After two
-   minutes in which nothing was meant for it, it waits for its name again. When something it overhears is really
+   screen and goes on listening, so you can turn back to it without its name. After 30
+   seconds of talk that wasn't meant for it, it waits for its name again. When something it overhears is really
    funny it may show one emoji by the buddy, at most once in five minutes. When it can't tell,
    it stays out: say “Groot” to be sure. The first thing you say after its name
    always counts as meant for it.
