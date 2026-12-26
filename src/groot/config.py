@@ -700,6 +700,11 @@ class Settings(BaseSettings):
         return self.data_dir / "groot.db"
 
     @property
+    def discord_seen_path(self) -> Path:
+        """The id of the last Discord message heard, to find those written since."""
+        return self.data_dir / "discord-seen"
+
+    @property
     def trace_db_path(self) -> Path:
         return self.data_dir / "trace.db"
 

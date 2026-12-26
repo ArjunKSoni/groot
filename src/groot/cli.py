@@ -1218,20 +1218,12 @@ async def _bakeoff(settings: Settings, questions_path: Path, provider_names: str
 
 
 def _print_proposal(proposal: dict[str, Any]) -> None:
-    print(f"Proposed action {proposal['id']}: {proposal['tool']} ({proposal['permission']})")
-    if proposal.get("tainted"):
-        print("Groot had read other people's text before this: check it is what you want.")
-    if proposal["tool"] == "workspace__start_run":
-        print("Shares the brief and listed entries and files with the agent provider.")
-        print("Usage may cost money.")
-        print(json.dumps(proposal["arguments"], indent=2, ensure_ascii=False, sort_keys=True))
-        return
-    arguments = dict(proposal["arguments"])
-    script = arguments.pop("script", None) if proposal["tool"].startswith("toolbox__") else None
-    for key, value in sorted(arguments.items()):
-        print(f"  {key}: {value}")
-    if script is not None:
-        print(f"  script:\n{textwrap.indent(str(script), '    ')}")
+    from groot.core.events import Proposal
+
+    shown = Proposal.model_validate(proposal)
+    print(f"Proposed action {shown.id}: {shown.tool} ({shown.permission})")
+    for line in (*shown.cautions, shown.details):
+        print(line)
 
 
 def _parser() -> argparse.ArgumentParser:
