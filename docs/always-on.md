@@ -4,7 +4,7 @@ A sleeping laptop can't brief you at 7:30. This guide moves the service to a
 small always-on machine at home (a mini PC or a Raspberry Pi 5 running Linux),
 adds a timer as a second event source, and sends you three kinds of message:
 
-- **The morning briefing**: today's calendar, what is due and the mail that matters since the last one. Code gathers the data; the model writes the text with no tools; code sends it, stripped of links.
+- **The morning briefing**: today's calendar, what is due, the mail that matters since the last one, and what you [had it ask the servers you added](mcp-servers.md#in-the-morning-briefing). Code gathers the data; the model writes the text with no tools; code sends it, stripped of links.
 - **Alerts**: sender and subject, when one of your `alert` rules fires. No model is involved. Each message alerts once.
 - **Heads-ups**: deadlines coming up, events that clash and things that failed, each said once, a few times a day at most. No model is involved.
 

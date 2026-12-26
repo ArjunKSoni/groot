@@ -863,7 +863,7 @@ async def test_steps_in_a_row_refuse_an_action_that_is_not_a_step() -> None:
         (
             "wait_for",
             {"element": "Export"},
-            {"action": "wait_for", "element": "Export", "seconds": 10},
+            {"action": "wait_for", "element": "Export", "seconds": 5},
         ),
         (
             "click",

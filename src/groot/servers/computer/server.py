@@ -165,10 +165,15 @@ class WaitStep(_Step):
     seconds: Annotated[float, Field(ge=0.1, le=10)] = 1
 
 
+# A control that comes at all comes in well under a second once the page has
+# settled. Waiting longer only delays seeing what is there instead.
+WAIT_FOR_SECONDS = 5
+
+
 class WaitForStep(_Step):
     action: Literal["wait_for"]
     element: Name
-    seconds: Annotated[float, Field(ge=0.5, le=30)] = 10
+    seconds: Annotated[float, Field(ge=0.5, le=30)] = WAIT_FOR_SECONDS
 
 
 class OpenAppStep(_Step):
@@ -515,7 +520,7 @@ def build_server(helper: Helper) -> MCPServer:
 
     @server.tool()
     async def wait_for(
-        element: Name, seconds: Annotated[float, Field(ge=0.5, le=30)] = 10
+        element: Name, seconds: Annotated[float, Field(ge=0.5, le=30)] = WAIT_FOR_SECONDS
     ) -> CallToolResult:
         """Wait until a control labelled `element` appears in the task app's window
         (up to `seconds`), then see the screen. Quicker and surer than a fixed wait."""

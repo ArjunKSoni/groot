@@ -209,10 +209,11 @@ To-dos and reminders can link to notebook items by id.
 | Feature | Description |
 | --- | --- |
 | **One list** | Settings → **MCP Servers** shows every server Groot uses: its own (rules, memory, reminders, to-dos, workspace, desk, computer) and the ones you added. Turn any of them off. |
-| **Add any MCP server** | **Add Server** → a preset (Jira and Confluence, Slack, GitHub) or **Custom**: a command on this Mac or an https web address, with tokens as environment values or headers. |
+| **Add any MCP server** | **Add Server** → a preset (Jira and Confluence, Slack, GitHub, Web search) or **Custom**: a command on this Mac or an https web address, with tokens as environment values or headers. |
 | **Asks first by default** | Every tool of a server you add is a proposal until you mark it. **Test** starts the server and lists its tools; choose **Runs at once (only reads)** for the ones that only read. |
 | **Always untrusted** | Results from servers you add count as other people's text: after reading them, a change to memory or to-dos you didn't ask for is shown to you first. Long results are cut at 20,000 characters. |
 | **Many tools without slowing down** | Past about ten tools, the model sees one line for each and calls them from code it writes, in a sandbox with no files, network or access to your data. It can page through a long list and return only the answer. Every call keeps its level: a tool that asks first still asks. On by default; `code_mode` turns it off. See [code-mode.md](code-mode.md). |
+| **Web search** | The **Web search** preset lets Groot look things up through Exa, with no key. Your search words go to Exa. It searches only: it can't open an address. See [mcp-servers.md](mcp-servers.md#web-search). |
 | **Kept apart** | A server you add gets only its own environment, has 30 seconds to answer, and if it fails to start it is skipped and logged: Groot keeps running. |
 | **Secrets** | Kept only in `~/.groot/servers.toml` (owner-only). Shown as names, never values. Leave a value blank when editing to keep it. |
 | **Takes effect** | The helper restarts the service after a change. Otherwise restart `groot serve`. Guide: [mcp-servers.md](mcp-servers.md). |
@@ -225,6 +226,7 @@ All need `GROOT_SCHEDULER_ENABLED=true`. Any job can be run now with
 | Feature | Description |
 | --- | --- |
 | **Morning briefing** | Daily at `GROOT_BRIEFING_TIME` (07:30; empty turns it off): today's events in order, to-dos and notebook items due today or overdue, then the mail that matters. At most 15 lines, no links. |
+| **More in the briefing** | Have it ask the servers you added too: the weather, reviews waiting for you, tickets due. `groot mcp brief NAME TOOL TITLE KEY=VALUE…`, only for tools you marked as reading. One that doesn't answer is named, and the rest still comes. See [mcp-servers.md](mcp-servers.md#in-the-morning-briefing). |
 | **Briefing is safe to write** | Groot gathers the data itself; the model that writes the text has no tools at all. |
 | **Briefing covers the gap** | Mail since the last briefing that was sent (or the last day). |
 | **Mail alerts** | Every `GROOT_ALERT_INTERVAL_MINUTES` (10; 0 turns it off): one notification per message an `alert` rule caught, sender and subject only, each message once. No model involved. |
@@ -287,7 +289,7 @@ all selected channels. See [delivery and retries](always-on.md#1-choose-notifica
 | Command | What it does |
 | --- | --- |
 | `settings` | Lists settings and engine choices. Use `--json`, `set NAME VALUE` or `unset NAME`. |
-| `mcp` | MCP servers, Groot's own and yours: `list`, `add NAME -- CMD…` or `--url URL` (with `--env`/`--header KEY`, asked without echo), `tools NAME` to start it and list its tools, `level NAME TOOL read`, `on`/`off`, `remove`, `presets`. |
+| `mcp` | MCP servers, Groot's own and yours: `list`, `add NAME -- CMD…` or `--url URL` (with `--env`/`--header KEY`, asked without echo), `tools NAME` to start it and list its tools, `level NAME TOOL read`, `brief NAME TOOL TITLE KEY=VALUE…` and `unbrief NAME TITLE` for the morning briefing, `on`/`off`, `remove`, `presets`. |
 | `voice` | Runs voice locally. `voice-devices` lists audio devices, `voice-setup` downloads selected models (voice also does this itself when it starts) and `voice-ctl` handles arm, disarm, toggle, stop and status. |
 | `init` | Creates the data folder, API token, `profile.md` and an example `rulebook.toml`. |
 | `serve` | Runs the service on `127.0.0.1:8765`. |
@@ -401,6 +403,7 @@ All in `.env` (see `.env.example`).
 | `GROOT_ANTHROPIC_MODEL` | `claude-opus-5-5` | Anthropic model. |
 | `GROOT_CHATGPT_MODEL` | `gpt-6.2-sol` | Model on your ChatGPT plan (`chatgpt`). |
 | `GROOT_CHATGPT_KEEP_CONNECTION` | `true` | Keeps a connection open during a conversation on your ChatGPT plan, so each step answers sooner. |
+| `GROOT_CHATGPT_FAST_MODE` | `false` | Answers your questions sooner and uses up your ChatGPT plan's allowance faster. Never used for background jobs. |
 | `GROOT_OPENAI_MODEL` | empty | OpenAI model (required for `openai`). |
 | `GROOT_COMPAT_BASE_URL` | `http://127.0.0.1:3456/v1` | Compatible server (OCP by default). |
 | `GROOT_COMPAT_MODEL` | `claude-opus-5-5` | Model on that server. |

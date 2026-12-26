@@ -30,6 +30,7 @@ from groot.memory.profile import PROFILE_TEMPLATE
 if TYPE_CHECKING:
     # Imported lazily at run time: it loads the MCP SDK, which most commands never need.
     from groot.tools.manage import Draft
+    from groot.tools.registry import BriefingEntry
     from groot.voice.models import Progress
 
 RULEBOOK_EXAMPLE = REPO_ROOT / "config" / "rulebook.example.toml"
@@ -563,6 +564,8 @@ def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
                 print(f"    secrets: {', '.join(secrets)}")
             for tool, level in server["tool_permissions"].items():
                 print(f"    {tool}: {level}")
+            for entry in server["briefing"]:
+                print(f"    in the briefing: {entry['title']} ({entry['tool']})")
         print("\nAdd one with `groot mcp add NAME -- COMMAND ARGS...` or `--url URL`.")
         return
     if action == "presets":
@@ -592,6 +595,10 @@ def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
         registry = registry.turned(args.name, on=action == "on")
     elif action == "level":
         registry = manage.set_level(registry, args.name, args.tool, args.level)
+    elif action == "brief":
+        registry = manage.brief(registry, args.name, _briefing_entry(args))
+    elif action == "unbrief":
+        registry = manage.unbrief(registry, args.name, args.title)
     save_registry(registry, settings.added_servers_path)
     print(f"Saved to {settings.added_servers_path}. Restart Groot for it to take effect.")
 
@@ -603,6 +610,29 @@ def _draft(text: str) -> "Draft":
         return Draft.model_validate_json(text)
     except ValidationError as exc:
         raise ConfigError(f"invalid server: {exc.error_count()} error(s)") from None
+
+
+def _briefing_entry(args: argparse.Namespace) -> "BriefingEntry":
+    """`KEY=VALUE` arguments: a value that is a JSON number, true, false or a
+    quoted string is that, and anything else is text as it stands."""
+    from groot.tools.registry import BriefingEntry
+
+    arguments: dict[str, object] = {}
+    for pair in args.arguments:
+        key, sep, value = pair.partition("=")
+        if not sep:
+            raise ConfigError(f"write {pair!r} as KEY=VALUE")
+        try:
+            read = json.loads(value, parse_constant=str)
+        except json.JSONDecodeError:
+            read = value
+        arguments[key] = read if isinstance(read, str | bool | int | float) else value
+    try:
+        return BriefingEntry.model_validate(
+            {"title": args.title, "tool": args.tool, "arguments": arguments}
+        )
+    except ValidationError as exc:
+        raise ConfigError(f"invalid briefing entry: {exc.errors()[0]['msg']}") from None
 
 
 def _draft_from_args(args: argparse.Namespace) -> "Draft":
@@ -915,6 +945,16 @@ def _parser() -> argparse.ArgumentParser:
     mcp_level.add_argument(
         "level", choices=["read", "reversible_write", "irreversible_write", "default"]
     )
+    mcp_brief = mcp_sub.add_parser(
+        "brief", help="have the morning briefing ask your server something"
+    )
+    mcp_brief.add_argument("name")
+    mcp_brief.add_argument("tool", help="one you marked read")
+    mcp_brief.add_argument("title", help="what the briefing calls it, such as Weather")
+    mcp_brief.add_argument("arguments", nargs="*", metavar="KEY=VALUE", help="given to the tool")
+    mcp_unbrief = mcp_sub.add_parser("unbrief", help="take an entry out of the briefing")
+    mcp_unbrief.add_argument("name")
+    mcp_unbrief.add_argument("title")
 
     stats = sub.add_parser("stats", help="weekly usage: questions, voice, tokens, speed")
     stats.add_argument("--weeks", type=int, default=4, help="how many weeks to show")

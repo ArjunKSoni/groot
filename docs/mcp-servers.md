@@ -17,8 +17,8 @@ mail; `google_calendar` stays on.
 
 **In the helper:** Settings… → **MCP Servers** → **Add Server**.
 
-1. Pick a preset (**Jira and Confluence**, **Slack**, **GitHub**) or **Custom**.
-2. A preset fills in the command or web address. Add your tokens. Read the
+1. Pick a preset (**Jira and Confluence**, **Slack**, **GitHub**, **Web search**) or **Custom**.
+2. A preset fills in the command or web address. Add your tokens, if it asks for any. Read the
    project it links to first: a preset runs third-party code with your token.
 3. **Save**. The helper restarts the service.
 4. **Test** starts the server and lists its tools. Every tool says **Asks me
@@ -34,11 +34,49 @@ groot mcp add jira --env JIRA_URL=https://acme.atlassian.net --env JIRA_USERNAME
 groot mcp add github --url https://api.githubcopilot.com/mcp/ --header Authorization
 groot mcp tools jira                            # start it, list tools and levels
 groot mcp level jira jira_search read           # runs at once from now on
+groot mcp brief jira jira_search Tickets jql="assignee = currentUser() AND due <= 1d"
 groot mcp off computer                          # any server, Groot's own too
 groot mcp list
 ```
 
 Restart `groot serve` after a change from the command line.
+
+## Web search
+
+Groot can't look anything up on the web by itself. The **Web search** preset
+adds Exa's hosted search, which needs no key for everyday use:
+
+```sh
+groot mcp add web --url "https://mcp.exa.ai/mcp?tools=web_search_exa"
+groot mcp level web web_search_exa read         # searches at once, without asking
+```
+
+- **Your search words go to Exa**, written by the model from your question.
+  Leave the tool on **Asks me first** if you want to see each search before it is made.
+- What it finds is other people's text, like every result from a server you add.
+- `?tools=web_search_exa` leaves out Exa's other tool, which opens any web
+  address. A page or a mail could trick the model into opening an address with
+  something private written in it.
+
+## In the morning briefing
+
+The [briefing](always-on.md) can ask the servers you added too, for the weather or the
+reviews waiting for you:
+
+```sh
+groot mcp brief web web_search_exa Weather query="Weather in Pune today" objective="Today's forecast"
+groot mcp brief github search_pull_requests Reviews query="is:open review-requested:@me"
+groot mcp unbrief web Weather                   # take it out again
+```
+
+After the server and the tool comes the title the briefing uses, then what the
+tool is given (`groot mcp tools NAME` lists the tools). Up to 5 for each server.
+
+- Only a tool you marked `read` can be asked, checked again every morning:
+  nobody is there to confirm anything else.
+- Groot asks, not the model. The model that writes the briefing still has no
+  tools, sees the first 4,000 characters of each answer, and links are removed.
+- If a server doesn't answer, the briefing says so and has everything else.
 
 ## What a server you add can and can't do
 
@@ -74,6 +112,7 @@ args = ["mcp-atlassian"]
 env = { "JIRA_URL" = "https://acme.atlassian.net", "JIRA_USERNAME" = "you@acme.com", "JIRA_API_TOKEN" = "…" }
 permission = "irreversible_write"
 tool_permissions = { "jira_search" = "read", "jira_get_issue" = "read" }
+briefing = [{ "title" = "Tickets", "tool" = "jira_search", "arguments" = { "jql" = "assignee = currentUser() AND due <= 1d" } }]
 ```
 
 ## Add a preset
