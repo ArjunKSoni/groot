@@ -99,6 +99,14 @@ asks four at a time and says how many replies that happened to.
 uv run --with pillow python benchmarks/live_model.py --tasks mac --variants own,all,code
 ```
 
+The `routed` variant asks as a typed question does with Smart context on: each
+question gets the tools routing picks for it. Compare it with `code`, Groot as
+shipped with every tool, after changing what routing picks:
+
+```sh
+uv run --with pillow python benchmarks/live_model.py --variants code,routed
+```
+
 With a 59-tool server added, listing its tools made every Mac question 0.30 s
 slower. [Code mode](code-mode.md) brings that to 0.09 s, which can't be told
 apart from none, and answers questions to that server in 5.2 s instead of 6.8 s.
@@ -136,8 +144,8 @@ It is off by default because it
 shared with ChatGPT and Codex: once it runs out, Groot can't answer at all. Only
 your own questions use it, never a briefing or another job.
 
-Smart context waits for a new question before choosing instructions and tools.
-An existing conversation can still prepare while you speak. The Token Usage
+A new conversation is prepared with every tool, so it serves the first
+question whatever Smart context picks for it. The Token Usage
 page counts completed preparations separately, including those for which the
 provider returned no token usage.
 
@@ -220,18 +228,22 @@ without loading the journal, trace or screen contents.
 ### Adjusting consumption
 
 Under **Settings → Model**, Smart context selects a smaller set of tools
-and instructions for personal records, computer tasks or workspace requests.
-Unclear new questions get the full set. When a needed capability is missing,
-the model can ask for the full set once before taking action. The permission
-checks apply in every mode. Focused prompts retain handwritten profile text,
-common preferences and learned facts selected by topic. Older information
+and instructions for a clear calendar or workspace question typed in a new
+conversation. Anything that can be about the Mac (a step, or "this email" on
+the screen) and unclear questions get the full set, and a spoken question uses
+the full set prepared while you spoke. A follow-up keeps its conversation's
+set, and the set only ever widens. When a needed capability is missing, the
+model can ask for the full set at any point; it is told what it already did,
+so nothing runs twice. The permission checks apply in every mode. Focused
+prompts retain handwritten profile text, common preferences and the learned
+facts for that set, the same for every question so the prompt cache holds. Older information
 remains available through the existing memory and recall tools.
 
 Context token budget defaults to 32,000. Groot checks the most recent round's
 reported context size between questions. Above the budget it starts a new
 session with up to three short, redacted exchanges. The permission state
 and pending notes carry forward. Set the budget to 0 to disable this limit.
-Switch off Smart context to keep the full prompt and speculative preparation.
+Switch off Smart context to keep the full prompt for every question.
 
 Local text model is optional. Leave it empty unless you run a trusted
 OpenAI-compatible Chat Completions service on this Mac. Set its model name

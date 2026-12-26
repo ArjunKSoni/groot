@@ -134,8 +134,8 @@ An armed session is built to keep up with you:
   tasks you stopped or replaced are told to the model with your next request,
   so "close the other tabs" knows what was opened. Only disarming or "new
   question" starts fresh.
-- **Ready sooner.** On a ChatGPT plan the model can get ready for follow-ups
-  while you speak ([control.md](control.md#fewer-trips-to-the-model)).
+- **Ready sooner.** On a ChatGPT plan the model gets ready while you are still
+  speaking ([control.md](control.md#fewer-trips-to-the-model)).
 - **Lighter thinking.** The model runs at `session_effort` (default `low`) in
   a conversation; a held question keeps `effort`.
 

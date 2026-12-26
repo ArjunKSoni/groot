@@ -146,10 +146,10 @@ few times as it can:
   ends there with that line. If it failed, nothing changed on screen, the
   field doesn't show the typed text, you said something meanwhile or you asked
   to be told something, the model gets the screen back and carries on.
-- **Ready for follow-ups.** On a ChatGPT plan the model can prepare an
-  existing conversation while you speak. With Smart context on, Groot waits
-  for the first question before choosing tools. Preparation sends neither
-  the new words nor a new screenshot.
+- **Ready before you finish speaking.** When you start speaking, the ChatGPT
+  plan's model is sent its instructions, its tools and the conversation so
+  far, so only your question is left to send. Never what you are saying, and
+  never your screen: those wait until you have asked.
 - **One connection for a conversation.** On a ChatGPT plan each round sends
   only what is new over a connection that stays open
   ([performance.md](performance.md#the-chatgpt-connection)).
@@ -387,14 +387,14 @@ Esc halfway through, Groot releases the button where it stopped.
 
 ## What the model sees
 
-For simple requests about controls, Groot can start with up to 16 visible
-button, link or tab labels from Accessibility. Field values are excluded.
-The helper checks a named control again before clicking. When it needs more
-detail Groot can ask for the full screenshot or zoom in.
+A task on the screen always starts with a screenshot. The model can also ask
+for up to 40 visible button, link or tab labels from Accessibility instead of
+a picture, the page's own before a browser's toolbar and tabs (in Chrome and
+Electron apps, once their page tree is ready). Field values are excluded. The
+helper checks a named control again before clicking.
 
-The helper hides both pointers. It limits the longest screenshot edge to 768
-pixels after opening an app, 1024 after navigation, typing, scrolling or
-clicking, and 1568 for a full screenshot. A successful closing step omits its
+The helper hides both pointers. It limits the longest screenshot edge to 1568
+pixels. A successful closing step omits its
 last image from the transcript. A step reporting no change can reuse an
 identical image. Groot never
 saves these screenshots. The model sees every screenshot of a task until

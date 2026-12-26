@@ -23,7 +23,7 @@ from typing import Any
 
 from groot.agent import instant
 from groot.agent.loop import AgentLoop, AgentRun, Conversation, Outcome
-from groot.agent.routing import Scope, scope_for
+from groot.agent.routing import Scope, covers, scope_for
 from groot.agent.speech import Say
 from groot.agent.steering import Steering
 from groot.config import Settings
@@ -245,9 +245,7 @@ class EventHandler:
             if not self._over_budget(conversation):
                 conversation.session.prepare()
             return
-        # A speculative full prompt would defeat routing and charge for instant commands.
-        if self._settings.smart_context:
-            return
+        # With every tool: it serves any question, a narrow one included.
         ready = self._start(in_session=in_session)
         if ready.session.prepare():
             self._ready = ready
@@ -256,21 +254,20 @@ class EventHandler:
         budget = self._settings.context_token_budget
         return budget > 0 and conversation.tokens >= budget
 
-    def _start(
-        self, *, in_session: bool, scope: Scope = Scope.ALL, question: str = ""
-    ) -> Conversation:
-        """A new conversation: the one got ready for this, if there is one."""
+    def _start(self, *, in_session: bool, scope: Scope = Scope.ALL) -> Conversation:
+        """A new conversation: the one got ready for this, if there is one and it
+        has every tool `scope` needs."""
         # Read for every new conversation, so edits to profile.md apply at once.
         profile = load_profile(self._settings.profile_path)
         effort = self._settings.session_effort if in_session else None
         ready, self._ready = self._ready, None
-        if ready is not None and (ready.profile, ready.effort, ready.scope) == (
-            profile,
-            effort,
-            scope,
+        if (
+            ready is not None
+            and (ready.profile, ready.effort) == (profile, effort)
+            and covers(ready.scope, scope)
         ):
             return ready
-        context = relevant_profile(profile, question, scope)
+        context = relevant_profile(profile, scope)
         conversation = self._agent.start(context, effort=effort, scope=scope)
         conversation.profile = profile
         return conversation
@@ -421,17 +418,17 @@ class EventHandler:
             scope_for(
                 question,
                 can_control=event.can_control,
-                previous=conversation.scope if conversation else Scope.ALL,
+                previous=conversation.scope if conversation else None,
             )
             if self._settings.smart_context and not event.screen
             else Scope.ALL
         )
         if conversation is None:
-            conversation = self._start(in_session=event.in_session, scope=scope, question=question)
+            conversation = self._start(in_session=event.in_session, scope=scope)
             if not trace.fresh:
                 self._look_back(trace, conversation, question)
         elif self._over_budget(conversation) or scope != conversation.scope:
-            conversation = self._compact(conversation, event, question, scope)
+            conversation = self._compact(conversation, event, scope)
         conversation.notes.extend(
             self._conversations.take_notes(trace.now, in_session=event.in_session)
         )
@@ -456,7 +453,7 @@ class EventHandler:
                 # Normally the replies wait for each other. If the queue arrived
                 # after speech began, send only the new answer over that stream.
                 if conversation.scope != Scope.ALL or self._over_budget(conversation):
-                    conversation = self._compact(conversation, event, asked, Scope.ALL)
+                    conversation = self._compact(conversation, event, Scope.ALL)
                 run = await self._ask(trace, event, asked, conversation, active, previous=total)
                 if total.streamed and say is not None:
                     if run.speak and run.answer:
@@ -494,11 +491,9 @@ class EventHandler:
             timings=timings,
         )
 
-    def _compact(
-        self, previous: Conversation, event: UserMessage, question: str, scope: Scope
-    ) -> Conversation:
+    def _compact(self, previous: Conversation, event: UserMessage, scope: Scope) -> Conversation:
         """At a question boundary only. Retain the permission state even without a journal."""
-        current = self._start(in_session=event.in_session, scope=scope, question=question)
+        current = self._start(in_session=event.in_session, scope=scope)
         current.state = previous.state
         current.notes = previous.notes
         current.recent = previous.recent

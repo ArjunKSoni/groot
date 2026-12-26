@@ -189,7 +189,7 @@ class Settings(BaseSettings):
     smart_context: bool = setting(
         True,
         group="Model",
-        help="Choose tools and learned facts once the question is known.",
+        help="A smaller prompt for clear calendar and workspace questions.",
     )
     context_token_budget: int = setting(
         32000,

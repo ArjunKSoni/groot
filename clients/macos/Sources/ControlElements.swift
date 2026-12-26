@@ -183,11 +183,10 @@ enum Elements {
     /// Every control in the window that `rank` gives a score, breadth first.
     private static func search(
         _ app: AXUIElement, roles: Set<String>, in window: ControlWindow,
-        limit: Int = searchLimit, labelsOnly: Bool = false,
+        from roots: [AXUIElement]? = nil, limit: Int = searchLimit, labelsOnly: Bool = false,
         rank: (_ label: String, _ isText: Bool) -> Int?
     ) -> [Candidate] {
-        let windows = AX.value(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
-        var queue = [windows.first(where: { AX.frame($0) == window.frame }) ?? app]
+        var queue = roots ?? [windowElement(app, window)]
         var found: [Candidate] = []
         var seen = 0
         while seen < queue.count, seen < limit {
@@ -219,18 +218,42 @@ enum Elements {
         return found
     }
 
-    /// Only short labels of reachable controls in the task window. No fields,
-    /// values, static text or descendants of password controls.
-    static func labels(in window: ControlWindow) -> [String] {
+    /// The window's own element, or the app's when it can't be told apart.
+    private static func windowElement(_ app: AXUIElement, _ window: ControlWindow) -> AXUIElement {
+        let windows = AX.value(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        return windows.first(where: { AX.frame($0) == window.frame }) ?? app
+    }
+
+    /// Most labels a list holds, and how many controls are checked to fill it.
+    private static let labelLimit = 40
+    private static let labelTries = 160
+
+    /// Only short labels of reachable controls in the task window, the page's
+    /// own first (a browser's toolbar and tabs come after). No fields, values,
+    /// static text or descendants of password controls. In Chrome and Electron
+    /// apps, waits for the page's tree, which they build only once asked.
+    static func labels(in window: ControlWindow) async throws -> [String] {
         let app = AXUIElementCreateApplication(window.pid)
         let roles: Set<String> = ["AXButton", "AXMenuButton", "AXLink", "AXTab", "AXCheckBox", "AXRadioButton"]
+        let pages = { search(app, roles: ["AXWebArea"], in: window, limit: 1000) { _, _ in 0 }.map(\.element) }
+        var webAreas = pages()
+        if webAreas.isEmpty {
+            let end = expose(window.pid)
+            while webAreas.isEmpty, ContinuousClock.now < end {
+                try await Task.sleep(for: .milliseconds(50))
+                webAreas = pages()
+            }
+        }
+        let inPage = webAreas.isEmpty
+            ? [] : search(app, roles: roles, in: window, from: webAreas, labelsOnly: true) { _, _ in 0 }
+        let rest = search(app, roles: roles, in: window, limit: 400, labelsOnly: true) { _, _ in 0 }
         let visible = ControlWindow.visible()
         var labels: [String] = []
-        let candidates = search(app, roles: roles, in: window, limit: 240, labelsOnly: true) { _, _ in 0 }
-        for candidate in candidates.prefix(40) where reachable(candidate, in: window, visible: visible, app: app) {
+        for candidate in (inPage + rest).prefix(labelTries)
+        where reachable(candidate, in: window, visible: visible, app: app) {
             guard let label = candidate.label, !labels.contains(label) else { continue }
             labels.append(label)
-            if labels.count == 16 { break }
+            if labels.count == labelLimit { break }
         }
         return labels
     }

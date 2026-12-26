@@ -150,9 +150,12 @@ def test_empty_dashboard_has_a_zero_for_each_day(
     ("question", "scope"),
     [
         ("What's on my calendar?", Scope.PERSONAL),
-        ("Open YouTube and play a video", Scope.MAC),
         ("Research the repository", Scope.WORK),
+        ("Open YouTube and play a video", Scope.ALL),
         ("Open my calendar and click tomorrow", Scope.ALL),
+        ("Reply to this email saying yes", Scope.ALL),
+        ("Delete this email", Scope.ALL),
+        ("Archive this email", Scope.ALL),
         ("What's happening?", Scope.ALL),
     ],
 )
@@ -164,20 +167,41 @@ def test_only_clear_questions_get_a_narrow_tool_set(question: str, scope: Scope)
     assert result == scope
 
 
+@pytest.mark.parametrize(
+    ("question", "previous", "scope"),
+    [
+        ("Who's in the second one?", Scope.PERSONAL, Scope.PERSONAL),
+        ("And my reminders?", Scope.PERSONAL, Scope.PERSONAL),
+        ("Research the repository", Scope.PERSONAL, Scope.ALL),
+        ("Play the second one", Scope.PERSONAL, Scope.ALL),
+        ("What's on my calendar?", Scope.ALL, Scope.ALL),
+        ("Make it full screen", Scope.ALL, Scope.ALL),
+    ],
+)
+def test_a_follow_up_keeps_its_tools_and_only_ever_widens(
+    question: str, previous: Scope, scope: Scope
+) -> None:
+    # Act
+    result = scope_for(question, can_control=True, previous=previous)
+
+    # Assert
+    assert result == scope
+
+
 def test_focus_keeps_written_sections_preferences_and_relevant_facts() -> None:
     # Arrange
     profile = (
-        "# Intro\n- Hello\n## Learned\n- Prefers Celsius\n- Uses Zen browser\n"
+        "# Intro\n- Hello\n## Learned\n- Prefers Celsius\n- Has a team standup daily\n"
         "- Studies pottery\n- Plays tennis\n## More\n- Written by hand"
     )
 
     # Act
-    focused = relevant_profile(profile, "open pottery videos", Scope.MAC)
+    focused = relevant_profile(profile, Scope.PERSONAL)
 
     # Assert
     assert "Prefers Celsius" in focused
-    assert "Uses Zen" in focused
-    assert "pottery" in focused
+    assert "team standup" in focused
+    assert "pottery" not in focused
     assert "tennis" not in focused
     assert "Written by hand" in focused
 
@@ -204,11 +228,8 @@ async def service(
 
 
 @pytest.mark.anyio
-async def test_personal_question_skips_full_preparation_and_mac_schemas(settings: Settings) -> None:
+async def test_a_typed_personal_question_skips_mac_schemas(settings: Settings) -> None:
     async with service(settings, [text_turn("No events.")]) as (handler, provider, _):
-        # Arrange
-        handler.prepare(in_session=False)
-
         # Act
         await handler.handle(UserMessage(text="What's on my calendar?", can_control=True))
 
@@ -219,6 +240,58 @@ async def test_personal_question_skips_full_preparation_and_mac_schemas(settings
     assert WORK_GUIDE not in provider.systems[0]
     assert "rules__schedule" in {tool.name for tool in provider.tools}
     assert not any(t.mac_step or t.name == "rules__mail_scan" for t in provider.tools)
+
+
+@pytest.mark.anyio
+async def test_a_question_said_aloud_keeps_its_head_start(settings: Settings) -> None:
+    async with service(settings, [text_turn("No events.")]) as (handler, provider, _):
+        # Arrange
+        handler.prepare(in_session=False)
+
+        # Act
+        await handler.handle(UserMessage(text="What's on my calendar?", can_control=True))
+
+    # Assert
+    assert len(provider.prepared) == 1
+    assert len(provider.systems) == 1
+    assert CONTROL_GUIDE in provider.systems[0]
+
+
+@pytest.mark.anyio
+async def test_mac_commands_in_a_row_stay_in_one_session(settings: Settings) -> None:
+    # Arrange
+    questions = [
+        "Open YouTube",
+        "Play the second one",
+        "Make it full screen",
+        "Scroll to the comments section",
+        "What's on my calendar?",
+    ]
+    turns = [text_turn("Done.") for _ in questions]
+    async with service(settings, turns) as (handler, provider, _):
+        # Act
+        for question in questions:
+            await handler.handle(UserMessage(text=question, can_control=True))
+
+    # Assert
+    assert len(provider.systems) == 1
+    assert CONTROL_GUIDE in provider.systems[0]
+
+
+@pytest.mark.anyio
+async def test_the_prompt_stays_the_same_whatever_the_question(settings: Settings) -> None:
+    # Arrange
+    settings = settings.model_copy(update={"conversation_minutes": 0})
+    settings.profile_path.write_text("## Learned\n- Prefers short answers\n- Studies pottery\n")
+    turns = [text_turn("None."), text_turn("None.")]
+    async with service(settings, turns) as (handler, provider, _):
+        # Act
+        await handler.handle(UserMessage(text="Any pottery meetings on my calendar?"))
+        await handler.handle(UserMessage(text="What's on my calendar tomorrow?"))
+
+    # Assert
+    assert len(provider.systems) == 2
+    assert provider.systems[0] == provider.systems[1]
 
 
 @pytest.mark.anyio
@@ -241,6 +314,24 @@ async def test_missing_capability_expands_once_and_counts_both_turns(settings: S
     assert spoken == ["Done."]
     assert report.usage.total == 30
     assert report.cold_input == 20
+
+
+@pytest.mark.anyio
+async def test_more_tools_can_be_asked_for_after_acting(settings: Settings) -> None:
+    # Arrange
+    window: dict[str, object] = {
+        "start": NOW.isoformat(),
+        "end": (NOW + timedelta(days=1)).isoformat(),
+    }
+    turns = [tool_turn(("rules__schedule", window)), text_turn(EXPAND), text_turn("Done.")]
+    async with service(settings, turns) as (handler, provider, _):
+        # Act
+        reply = await handler.handle(UserMessage(text="Show my reminders"))
+
+    # Assert
+    assert reply.answer == "Done."
+    assert len(provider.systems) == 2
+    assert "Already done for this request: rules__schedule." in provider.user_texts[-1]
 
 
 @pytest.mark.anyio
@@ -267,23 +358,21 @@ async def test_budget_preserves_previous_reply_and_taint(settings: Settings) -> 
     assert not settings.profile_path.exists()
 
 
+@pytest.mark.parametrize("question", ["pause the video", "click this"])
 @pytest.mark.anyio
-async def test_nonvisual_control_uses_labels_without_an_image(settings: Settings) -> None:
+async def test_a_step_on_the_screen_starts_with_a_screenshot(
+    settings: Settings, question: str
+) -> None:
     # Arrange
-    helper = FakeHelper(note="Visible controls: Pause | Restart")
-    helper.screen = None
-    async with service(settings, [text_turn("Paused.")], helper=helper) as (handler, provider, _):
+    helper = FakeHelper()
+    async with service(settings, [text_turn("Done.")], helper=helper) as (handler, provider, _):
         # Act
-        await handler.handle(UserMessage(text="pause it", can_control=True))
+        await handler.handle(UserMessage(text=question, can_control=True))
 
     # Assert
-    assert helper.commands == [{"action": "screenshot", "controls": True}]
-    assert provider.user_images == [None]
-    assert "Untrusted screen labels" in provider.user_texts[0]
-    names = {t.name for t in provider.tools}
-    assert {"computer__click", "computer__confirm", "computer__screenshot"} <= names
-    assert "computer__do_steps" not in names
-    assert "do_steps" not in provider.systems[0]
+    assert helper.commands == [{"action": "screenshot"}]
+    assert provider.user_images[0] is not None
+    assert "computer__do_steps" in {t.name for t in provider.tools}
 
 
 @pytest.mark.anyio

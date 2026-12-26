@@ -41,6 +41,7 @@ from fake_mac import FakeMac
 
 from groot.agent.code import CodeMode
 from groot.agent.loop import AgentLoop, AgentRun
+from groot.agent.routing import Scope, scope_for
 from groot.config import REPO_ROOT, Settings
 from groot.domain.intent import looks_at_screen
 from groot.errors import GrootError
@@ -270,11 +271,14 @@ def only(*servers: str) -> Callable[[ToolSpec], bool]:
 
 # Each way of offering tools: which definitions the model is given. "all" lists the
 # added server's 59 tools, "own" is Groot without it, "code" is Groot as shipped.
+# "routed" is Groot as shipped with smart_context: each question gets the tools
+# routing picks for it, as a typed one does (voice always gets a prepared full set).
 VARIANTS: dict[str, Callable[[ToolSpec], bool]] = {
     "all": lambda _: True,
     "own": lambda spec: not spec.name.startswith("tracker__"),
     "mac-only": only("computer", "desk"),
     "code": lambda _: True,
+    "routed": lambda _: True,
 }
 
 
@@ -387,10 +391,12 @@ async def ask(
         writes=WriteLog(conn),
         max_rounds=settings.max_tool_rounds,
         control_rounds=settings.control_max_steps,
-        code=bench.code if variant == "code" else None,
+        code=bench.code if variant in ("code", "routed") else None,
     )
-    conversation = loop.start("", effort=settings.session_effort)
-    if conversation.session.prepare():
+    routed = variant == "routed"
+    scope = scope_for(task.question, can_control=True) if routed else Scope.ALL
+    conversation = loop.start("", effort=settings.session_effort, scope=scope)
+    if not routed and conversation.session.prepare():
         # As in voice: the model gets ready while the user is still speaking.
         await asyncio.sleep(SPEAKING_SECONDS)
     started = time.perf_counter()
