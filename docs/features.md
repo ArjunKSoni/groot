@@ -47,6 +47,7 @@ Contents:
 | **Filling a field** | "Fill this with my free slots on Thursday" types the answer into the field you had focused. Never submitted. |
 | **Doing things on your Mac** | "Open Chrome, go to YouTube and play the new Veritasium video": Groot does it step by step while you watch, by voice or typed from the helper. Esc stops it at once. See [Controlling your Mac](control.md). |
 | **Spoken answers from the terminal** | `groot ask --speak "..."` prints the answer and also says it aloud. |
+| **Answers you don't want to hear** | "Answer without speaking" shows the answer in the panel and doesn't read it aloud. |
 | **Plain-language dates** | "Tomorrow", "Thursday", "since this morning" are worked out from the current date, time and your time zone, which are sent with every question. |
 | **Follow-up questions** | Ask again within 5 minutes of an answer and Groot carries on the same conversation, by voice, typed or from the terminal: "What's on Friday?" then "And the second one?" Start with "new question" (or "new topic") to start fresh; saying only that just clears the conversation. **New Conversation** in the helper's menu, `groot new-conversation` and `groot ask --new` do the same. Ordinary follow-ups start fresh after 10 questions. An armed session continues across sleep and wake until you disarm or request a fresh conversation. An unfinished answer or a service restart clears the transcript. `GROOT_CONVERSATION_MINUTES` sets the window; 0 turns follow-ups off. |
 | **Never guesses** | The model must look things up with its tools. If the tools can't answer, it says so plainly. |
@@ -201,6 +202,7 @@ To-dos and reminders can link to notebook items by id.
 | **Shown in full** | Every proposal lists the tool, its permission level and every argument, in a fixed order (what it is, then start and end, then the rest). A date-time is also written out in words, above the exact value that runs. |
 | **Says which event** | A proposal to change or cancel an event, or remove a hold, shows that event's title and start as they are now, not just an id. If the event no longer matches when you confirm, nothing is changed. A proposal that leaves out what it needs is not made at all. |
 | **Run exactly as shown** | Confirming runs the stored call exactly; the model is not asked again. |
+| **The conversation knows** | Once you run or reject a proposal, Groot hears which and whether it worked, not what the tool said, with your next question. |
 | **Where to confirm** | The helper's panel (**Run** / **Reject**, from the menu or the answer), or `groot actions`, `groot confirm <id>` (`--yes` skips the prompt), `groot reject <id>`. |
 | **Expiry** | Unconfirmed proposals expire after `GROOT_ACTION_TTL_MINUTES` (30). |
 | **Re-checked when you confirm** | It refuses if the tool has gone, its permission level has changed, or the proposal expired. Two confirmations at once can't both run. |

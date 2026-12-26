@@ -110,7 +110,7 @@ model can:
   or scroll there. Screenshots follow the task's app again once a step picks one.
 - **Move the task's window to another display** (`move_window`), by number or
   to the next one. The window is centred there and shrunk to fit. A full-screen
-  window can't be moved.
+  window can't be moved until it leaves full screen (⌃⌘F).
 
 So "move Chrome to my other monitor" or "on my second screen, click Reply" work
 as tasks. If a display is unplugged or changes resolution after a screenshot,

@@ -159,7 +159,7 @@ struct Proposal: Decodable {
     /// What running it means, by its permission level.
     var consequence: String {
         if tool == "workspace__start_run" {
-            return "Shares the brief and listed files with the agent provider. Usage may cost money."
+            return "Shares the brief and listed entries and files with the agent provider. Usage may cost money."
         }
         if isMadeTool {
             return "Groot wrote this tool. Run saves it, runs it now and keeps it for next time."

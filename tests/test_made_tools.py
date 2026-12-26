@@ -707,21 +707,18 @@ async def test_the_next_question_knows_what_became_of_a_tool_on_a_card(rig: Rig,
     loop, provider = rig.loop(rig.make(RATE), text_turn("Press Run."), text_turn("I see."))
     handler = EventHandler(rig.settings, loop, RequestLog(connect(None)), {})
     executor = ActionExecutor(
-        rig.hub,
-        rig.actions,
-        ttl=timedelta(minutes=30),
-        then=after_confirming(loop),
-        told=handler.decided,
+        rig.hub, rig.actions, ttl=timedelta(minutes=30), then=after_confirming(loop)
     )
     rig.web.rate = None  # its first run fails
     asked = await handler.handle(UserMessage(text="The rate?", client="voice"))
     (proposal,) = asked.proposals
 
     # Act
+    now = datetime.now(IST)
     if yes:
-        await executor.confirm(proposal.id, datetime.now(IST))
+        handler.decided(await executor.confirm(proposal.id, now), now)
     else:
-        executor.reject(proposal.id, datetime.now(IST))
+        handler.decided(executor.reject(proposal.id, now), now)
     await handler.handle(UserMessage(text="Fix it", client="voice"))
 
     # Assert

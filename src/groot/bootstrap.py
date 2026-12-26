@@ -254,7 +254,6 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                         ttl=timedelta(minutes=settings.action_ttl_minutes),
                         trace=trace,
                         then=after_confirming(agent),
-                        told=handler.decided,
                     ),
                     todos=TodoList(hub),
                     tasks=board,

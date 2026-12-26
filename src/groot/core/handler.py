@@ -29,6 +29,7 @@ from typing import Any
 from groot.agent import instant
 from groot.agent.background import Front, Work
 from groot.agent.loop import AgentLoop, AgentRun, Conversation, Outcome
+from groot.agent.made import SAVE_TOOL, SAVE_TOOL_WITH_ACCESS
 from groot.agent.routing import Scope, covers, scope_for
 from groot.agent.speech import Say
 from groot.agent.steering import Steering
@@ -93,8 +94,8 @@ _TAKES_LONG = "This is taking a while. I'll keep at it and tell you when it's do
 _KEPT_STEPS = frozenset({"open_app", "open_url"})
 # How much of an answer from the background the conversation is told.
 NOTE_CHARS = 600
-# The same for what came of something they said yes to: an error comes at its end.
-DECIDED_CHARS = 2_000
+# The same for the first run of a tool it made: an error comes at its end.
+FIRST_RUN_CHARS = 2_000
 
 
 log = logging.getLogger(__name__)
@@ -269,6 +270,23 @@ class EventHandler:
             answer=result.answer,
             parent=trace.parent,
         )
+
+    def decided(self, result: ActionResult, now: datetime) -> None:
+        """The user pressed Run or Cancel on a card, which the model doesn't see. It is
+        told only how that went: what the tool said can hold other people's words. Not so
+        for a tool Groot made: what its first run gave is the answer to the question, or
+        the error to fix. So that goes along, as other people's words."""
+        outcome = {
+            ActionStatus.EXECUTED: "yes to action {id}: it ran",
+            ActionStatus.FAILED: "yes to action {id}, but it failed; the card says why",
+            ActionStatus.REJECTED: "no to action {id}: it won't run",
+        }[result.status]
+        said = f"The user said {outcome.format(id=result.action.id)}."
+        made = result.action.tool in (SAVE_TOOL, SAVE_TOOL_WITH_ACCESS)
+        if shown := made and result.status is not ActionStatus.REJECTED:
+            gave = html.escape(redact_text(result.output, FIRST_RUN_CHARS))
+            said = f"{said} They were shown: “{gave}”"
+        self._conversations.note(said, now, tainted=shown)
 
     def forget_conversation(self) -> None:
         """Make the next question start fresh."""
@@ -524,20 +542,6 @@ class EventHandler:
                 now,
                 tainted=conversation is not None and conversation.state.read_untrusted,
             )
-
-    def decided(self, result: ActionResult, now: datetime) -> None:
-        """The user said yes or no to something Groot proposed: the next question may be
-        about that ("fix it"), and the conversation only knows that it was proposed."""
-        action = result.action
-        said = f"The user said no to action {action.id} ({action.tool}): it was not done."
-        if result.status is not ActionStatus.REJECTED:
-            how = "it ran" if result.status is ActionStatus.EXECUTED else "it failed"
-            said = (
-                f"The user said yes to action {action.id} ({action.tool}) and {how}. They were "
-                f"shown: “{html.escape(redact_text(result.output, DECIDED_CHARS))}”"
-            )
-        # What came back can hold what other people wrote, whichever tool it was.
-        self._conversations.note(said, now, tainted=result.status is not ActionStatus.REJECTED)
 
     def stop_work(self, work_id: str) -> bool:
         """The user stops work in the background from the list of tasks."""

@@ -527,3 +527,32 @@ def test_made_tools_say_what_is_wrong_and_need_the_token(
     # Assert
     answers = (unknown, missing, timer, odd, unauthenticated)
     assert [r.status_code for r in answers] == [409, 404, 404, 422, 401]
+
+
+@pytest.mark.parametrize(
+    ("decision", "told"),
+    [("confirm", "said yes to action {id}: it ran"), ("reject", "said no to action {id}")],
+)
+def test_the_conversation_hears_what_was_decided(
+    settings: Settings, decision: str, told: str
+) -> None:
+    # Arrange
+    NOTES.clear()
+    provider = ScriptedProvider(
+        settings,
+        [
+            tool_turn(("clock__set_alarm", {"at": "07:00"})),
+            text_turn("Confirm to set it."),
+            text_turn("Yes."),
+        ],
+    )
+    with build_client(settings, provider) as client:
+        body = client.post("/events", json={"text": "alarm 7"}, headers=auth(settings)).json()
+        action_id = body["proposals"][0]["id"]
+
+        # Act
+        client.post(f"/actions/{action_id}/{decision}", headers=auth(settings))
+        client.post("/events", json={"text": "is it set?"}, headers=auth(settings))
+
+    # Assert
+    assert told.format(id=action_id) in provider.user_texts[-1]
