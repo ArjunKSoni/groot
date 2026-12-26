@@ -55,10 +55,13 @@ slower (`docs/code-mode.md`).
 
 ### Made Tools Are Data, Run In The Sandbox
 
-When Groot is missing something, the model writes a small script with `make_tool`
+When Groot is missing something, the model asks for a small script with `make_tool`
 and runs it later with `run_made_tool` (`agent/made.py`, `docs/made-tools.md`). The
-toolbox server (`servers/toolbox/`) keeps it; it never runs one. A script gets only
-the Groot tools named in its `uses`, each call through `_execute`, and for approved
+script is written by the model chosen for that (`tool_writer`, `agent/writer.py`), asked
+with no tools and given only the task, never the conversation: what it returns is
+checked like anything a model writes. When a trial has read other people's text, the
+next writing counts as made after it. The toolbox server (`servers/toolbox/`) keeps a
+tool; it never runs one. A script gets only the Groot tools named in its `uses`, each call through `_execute`, and for approved
 websites and folders the gate's `fetch`, `list_files` and `read_file`
 (`servers/toolbox/gate.py`): internal tools, called only by the runner, which adds
 the tool's id outside the script; the server checks what is approved on every call.
@@ -85,9 +88,11 @@ The loop depends on `llm/base.py` and never imports a vendor SDK. Vendor code
 lives only in its adapter (`llm/anthropic.py`, `llm/openai.py`, `llm/chatgpt.py` with
 its sign-in in `llm/chatgpt_auth.py` and open connection in
 `llm/chatgpt_connection.py`, `llm/openai_compatible.py` for OCP and other Chat
-Completions servers). A new provider is a new
-adapter plus one line in `llm/registry.py`. Adapters keep the vendor-format
-transcript inside their `LLMSession` and replay assistant turns unchanged.
+Completions servers, `llm/agent_cli.py` for Claude Code and Codex, the only code that
+starts them). A new provider is a new adapter plus one line in `llm/registry.py`.
+Using the same provider with other settings goes through `with_settings`, never a second
+instance: two could renew one sign-in at once and end it. Adapters keep the
+vendor-format transcript inside their `LLMSession` and replay assistant turns unchanged.
 
 ### Every Trigger Is An Event
 

@@ -34,14 +34,14 @@ those.
 | --- | --- | --- |
 | `config.py`, `errors.py` | Settings and the error hierarchy | nothing |
 | `domain/` | Shared concepts: `CalendarEvent`, `MailMessage`, verdicts, permission levels and the policy, text hygiene, request timings | config, errors |
-| `llm/` | The neutral model interface, the Anthropic, ChatGPT-plan, OpenAI and OpenAI-compatible (OCP) adapters, the ChatGPT sign-in, the registry | config, errors, domain |
+| `llm/` | The neutral model interface, the Anthropic, ChatGPT-plan, OpenAI and OpenAI-compatible (OCP) adapters, the ChatGPT sign-in, Claude Code and Codex run from their command lines (`agent_cli.py`), the registry | config, errors, domain |
 | `tools/` | The server registry (Groot's own `config/servers.toml` and yours in `~/.groot/servers.toml`), managing it (`manage.py`, for `groot mcp` and Settings), the one MCP connection (`connect.py`), the hub, and the sandbox for code the model writes (`sandbox.py`) | config, domain, llm |
 | `storage/` | SQLite schema and repositories: request log with stage timings, pending actions, the write log, alerts, briefings, what heads-ups told, the journal of what was asked and answered (its own `journal.db`), the conversation trace (its own `trace.db`, written on a background thread) | domain, llm |
 | `memory/` | Reading `profile.md`, what you wrote apart from what was learned | config |
-| `agent/` | The loop, prompts, instant commands, code mode (`code.py`, `code_run.py`, `signatures.py`), the tools Groot makes for itself (`made.py`), mail triage | domain, llm, tools, storage |
+| `agent/` | The loop, prompts, instant commands, code mode (`code.py`, `code_run.py`, `signatures.py`), the tools Groot makes for itself (`made.py`) and who writes them (`writer.py`), mail triage | domain, llm, tools, storage |
 | `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, evals, the `groot perf` report, what is due (`deadlines.py`), what a new conversation is told of earlier ones (`recap.py`), the conversation timeline's wording (`timeline.py`) | agent and everything below it |
 | `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP | domain, errors, tools.connect |
-| `servers/` | First-party MCP servers (`rules`, `memory`, `recall`, `reminders`, `todos`, `tasks`, `workspace`, `computer`, `desk`), each runnable as `python -m` | domain, integrations, memory, storage.journal, tools.registry |
+| `servers/` | First-party MCP servers (`rules`, `memory`, `recall`, `reminders`, `todos`, `tasks`, `workspace`, `computer`, `desk`), each runnable as `python -m` | domain, integrations, llm.agent_cli, memory, storage.journal, tools.registry |
 | `voice/` | Shared microphone, wake detection, endpointing, transcription, speech engines, steering a running task, client commands | client, config, domain, errors |
 | `client.py` | Authenticated service requests for CLI and voice | api.auth, config, domain, errors |
 | `notify/` | Jobs deliver to each selected channel with one fixed destination per channel | config, errors, domain, voice (the engines that read a reminder aloud) |
@@ -61,7 +61,7 @@ loop never imports a server or an integration.
 3. A new conversation opens a model session with a cacheable system prompt and a sorted tool list. Smart context gives a clear calendar or workspace question a smaller set (`agent/routing.py`) with the learned facts for that set (`core/context.py`, the same for every question, so the prompt cache holds); anything that can be about the Mac gets every tool, so a Mac conversation stays in one session. The loop sends the question with the date, time, zone and whether a field can be filled. Related follow-ups share that session, and its set only ever widens. When the model asks for more tools, at any point, or at the token budget, a compact session keeps the last three redacted exchanges and the same permission state.
 4. For each tool call the loop asks `domain/permissions.decide`: reads run, writes become **proposals**, and some tools are denied outright after untrusted content.
    Tools of servers you added are, past about ten, called from code instead: the model calls `run_code`, `agent/code.py` runs it in `tools/sandbox.py`, and each call the code makes comes back to the loop for the same decision ([code-mode.md](code-mode.md)).
-   When no tool fits, the model may write one: `make_tool` checks and tries a script, saves it through the same decision, and `run_made_tool` runs it from then on ([made-tools.md](made-tools.md)).
+   When no tool fits, the model may ask for one: `make_tool` has a script written by the model chosen for that (`agent/writer.py`), checks and tries it, saves it through the same decision, and `run_made_tool` runs it from then on ([made-tools.md](made-tools.md)).
 5. The rules server queries its source (fixture or Google), maps results to narrow domain models (no descriptions, bodies or links), applies your rulebook and returns what passes.
 6. An answer that finished is kept with its conversation for follow-ups; anything else drops it. The answer comes back as plain text, with any proposals listed in full. The request is logged with tools, tokens and latency, never the question or answer.
 

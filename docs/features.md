@@ -227,6 +227,7 @@ To-dos and reminders can link to notebook items by id.
 | Feature | What it does |
 | --- | --- |
 | **Makes what is missing** | Ask for something Groot can't do yet ("what's the rupee at against the dollar?") and it writes a small tool for it, checks it, runs it and keeps it. The next time, in any conversation, it just runs. One new tool per question at most. |
+| **Written by a stronger model** | The model that answers is quick; the one that writes tools is the strongest your account has, on high effort. Or pick another: Claude Code, Codex or any provider, with its model and effort, in Settings → Made by Groot. It gets another go when its script fails. Takes 15 to 30 seconds for a small tool; other answers stay as fast. |
 | **Asks before anything new** | A tool that needs a website or a folder waits for your yes on a card that names each one and shows the script. **Run** saves it, runs it and shows the result. One that only works with what Groot already has is saved without a card, unless Groot has just read mail, a page or your screen. Changing the script of a tool with access asks again. |
 | **Reads only** | A made tool can read the exact websites (https, no sign-in, no key) and the text files in the folders you approved, and use Groot's own tools under their usual rules. It has no other way out: it runs in the sandbox of [code mode](code-mode.md). Anything it wants to send or change outside Groot still asks every time. |
 | **On a timer** | "Every weekday at 8 tell me ..." is a briefing of your own. "Tell me when ..." looks again every 15 minutes or more and writes only when there is something, never in quiet hours and at most 6 times a day. Needs `GROOT_SCHEDULER_ENABLED` and a notification channel. A tool that changes anything can't have a timer. |
@@ -450,6 +451,9 @@ All in `.env` (see `.env.example`).
 | `GROOT_EFFORT` | `medium` | How hard the model thinks. |
 | `GROOT_SESSION_EFFORT` | `low` | The same in an armed conversation, where answers should come fast. |
 | `GROOT_MAKE_TOOLS` | `true` | Let Groot write small tools for what it can't do yet, and use them again ([made-tools.md](made-tools.md)). |
+| `GROOT_TOOL_WRITER` | `same` | Who writes them: `same` (the account that answers), `claude_code`, `codex`, `anthropic`, `chatgpt`, `openai` or `openai_compatible`. |
+| `GROOT_TOOL_WRITER_MODEL` | empty | The model that writes them. Empty: the strongest one Groot knows there. Cleared when you change `GROOT_TOOL_WRITER` in Settings. |
+| `GROOT_TOOL_WRITER_EFFORT` | `high` | How hard it thinks while writing. |
 | `GROOT_SMART_CONTEXT` | `true` | A smaller prompt for clear calendar and workspace questions. |
 | `GROOT_CONTEXT_TOKEN_BUDGET` | `0` | Compact context between questions above this token count. 0 turns it off. |
 | `GROOT_LOCAL_TEXT_MODEL` | empty | Local model for short text edits. Empty uses the main model. |

@@ -177,7 +177,7 @@ _TOO_MANY = (
 _NOBODY_THERE = "Not run: this runs on a timer, and nobody is there to say yes to a change."
 # How long making a tool may take in all, so that the client is still waiting.
 WRITING_SECONDS = 300.0
-_WRITING = "I'm writing a tool for that. It can take a minute or two."
+_WRITING = "I'm writing a tool for that. It can take a minute."
 _TOO_SLOW = (
     f"Nothing was saved: writing it took over {WRITING_SECONDS / 60:.0f} minutes. The user can "
     "pick a quicker model or less effort in Settings, Made by Groot."

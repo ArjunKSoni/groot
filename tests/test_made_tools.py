@@ -361,6 +361,18 @@ async def test_reading_your_calendar_while_it_is_tried_asks_for_no_yes(rig: Rig)
     assert "Saved as how_busy" in said(provider)
 
 
+async def test_a_tool_knows_the_time_where_the_user_is(rig: Rig) -> None:
+    # Arrange
+    clock = {"name": "clock", "purpose": "Says the time."}
+    script = "async def main():\n    return (await local_time())[-6:]"
+
+    # Act
+    _, provider = await rig.ask(rig.make(clock | {"script": script}))
+
+    # Assert
+    assert said(provider) == "Saved as clock.\nIt returned:\n+05:30"
+
+
 async def test_only_one_tool_is_made_for_a_question(rig: Rig) -> None:
     # Arrange
     second = ADD | {"name": "add_more"}
@@ -533,7 +545,7 @@ class StuckWriter(ScriptedProvider):
 async def test_a_stop_gives_up_on_the_writer(rig: Rig) -> None:
     # Arrange
     writer, steer = StuckWriter(rig.settings), Steering()
-    made = MadeTools(rig.hub, rig.sandbox, lambda: writer)
+    made = MadeTools(rig.hub, rig.sandbox, lambda: writer, IST)
     provider = ScriptedProvider(rig.settings, [tool_turn((MAKE_TOOL, {"task": "Make it so."}))])
     loop = AgentLoop(provider, rig.hub, rig.actions, writes=rig.writes, max_rounds=4, made=made)
     asking = asyncio.create_task(
@@ -556,7 +568,7 @@ async def test_a_writer_that_takes_too_long_is_given_up_on(
     # Arrange
     monkeypatch.setattr("groot.agent.loop.WRITING_SECONDS", 0.05)
     writer = StuckWriter(rig.settings)
-    rig.made = MadeTools(rig.hub, rig.sandbox, lambda: writer)
+    rig.made = MadeTools(rig.hub, rig.sandbox, lambda: writer, IST)
 
     # Act
     _, provider = await rig.ask(tool_turn((MAKE_TOOL, {"task": "Make it so."})))
@@ -575,7 +587,7 @@ async def test_in_voice_the_user_hears_that_a_tool_is_being_written(rig: Rig) ->
     await loop.run("Work it out", loop.start(""), now=NOW, request_id="r1", say=heard.append)
 
     # Assert
-    assert heard == ["I'm writing a tool for that. It can take a minute or two."]
+    assert heard == ["I'm writing a tool for that. It can take a minute."]
 
 
 async def test_writing_is_counted_as_its_own_model_and_not_as_a_question(rig: Rig) -> None:

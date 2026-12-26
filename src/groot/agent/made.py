@@ -15,7 +15,7 @@ but for reading what was approved for it.
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, tzinfo
 from enum import Enum, auto
 from typing import Any
 
@@ -25,6 +25,7 @@ from groot.agent.signatures import signature
 from groot.agent.writer import Job, ToolWriter, Written
 from groot.domain.made import (
     GATE_FUNCTIONS,
+    LOCAL_TIME,
     MAIN,
     MAKE_TOOL,
     RUN_MADE_TOOL,
@@ -59,7 +60,7 @@ MAKE_TOOL_SPEC = ToolSpec(
         "for it, checked, run, and kept for next time. It can read public websites (no key "
         "or sign-in) and text files in the user's folders, work things out, and call your "
         "other tools, except computer and desk. With a website or folder it waits for the "
-        "user's yes and then runs; without, it runs now. Writing it takes a minute or two."
+        "user's yes and then runs; without, it runs now. Writing it can take a minute."
     ),
     input_schema={
         "type": "object",
@@ -137,10 +138,11 @@ class MadeTools:
     specs = (MAKE_TOOL_SPEC, RUN_MADE_TOOL_SPEC)
 
     def __init__(
-        self, hub: ToolHub, sandbox: Sandbox, writer: Callable[[], StructuredModel]
+        self, hub: ToolHub, sandbox: Sandbox, writer: Callable[[], StructuredModel], tz: tzinfo
     ) -> None:
         self._hub = hub
         self._sandbox = sandbox
+        self._tz = tz
         # Never one made tool from another, nor the toolbox's own.
         self._callable = as_functions(
             tool
@@ -233,7 +235,7 @@ class MadeTools:
     ) -> Ran:
         given = plan.arguments(arguments)
         run = CodeRun(call)
-        functions: dict[str, Function] = {}
+        functions: dict[str, Function] = {LOCAL_TIME: self._local_time}
         for name in plan.uses:
             if (tool := self._callable.get(name)) is None:
                 raise ToolError(f"{plan.name} uses {name}, which isn't there now")
@@ -251,6 +253,10 @@ class MadeTools:
                 )
         code = f"{plan.script}\n\nawait {MAIN}({_as_arguments(given)})"
         return await run.run(self._sandbox, call_id, code, functions)
+
+    async def _local_time(self) -> str:
+        """The sandbox's own clock is in UTC, and it knows no time zones."""
+        return datetime.now(self._tz).isoformat(timespec="seconds")
 
     def _own(self, name: str) -> RegisteredTool:
         tool = self._hub.lookup(name)

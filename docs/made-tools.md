@@ -19,6 +19,29 @@ You press **Run** once. Tomorrow, "and the euro?" is answered at once.
 
 For something that needs a sign-in, add an [MCP server](mcp-servers.md).
 
+## Who writes them
+
+The model that answers you is picked to be quick. A tool is written once and used for months,
+so a stronger model writes it, and takes its time. Choose it in Settings → **Made by Groot**:
+
+| Setting | What it does |
+| --- | --- |
+| `GROOT_TOOL_WRITER` | `same` (the account that answers you, the default), `claude_code`, `codex`, `chatgpt`, `anthropic`, `openai` or `openai_compatible` |
+| `GROOT_TOOL_WRITER_MODEL` | The model. Empty: the strongest one Groot knows there. The page says which that is |
+| `GROOT_TOOL_WRITER_EFFORT` | How hard it thinks: `low` to `max`, `high` by default |
+
+Claude Code and Codex run on this machine with your own sign-in and use that plan's allowance.
+They get no tools, no files, no settings of yours and none of Groot's keys: they only write.
+
+Writing takes 15 to 30 seconds for a small tool, and Groot says so when you are talking to it.
+Your other answers don't get slower. If the script fails its checks or its trial, the writer
+hears what was wrong and writes it again, up to three times and five minutes in all.
+Say "stop" to give up on it.
+
+The writer sees the task as Groot put it, the list of Groot's tools, the tool being changed, and
+what went wrong in a trial, which can hold a little of what the tool read. It doesn't see the
+conversation. If you pick another company's model here, that is what it gets.
+
 ## When it asks you
 
 - **A website or a folder**: always, on a card that names each one and shows the script.
@@ -65,13 +88,14 @@ tool is kept for `GROOT_RETENTION_DAYS`. `GROOT_MAKE_TOOLS=false` turns all of i
 
 ## How it works
 
-1. The model calls `make_tool` with a script that defines `async def main(...)`.
+1. The model calls `make_tool` with the task in words. `agent/writer.py` asks the chosen model for
+   the whole tool as data: a script that defines `async def main(...)`, and what it needs.
 2. `domain/made.py` and the toolbox server check it: names, limits, exact hosts, folders that
    may be shared, nothing that looks like a password, and that it loads in the sandbox.
 3. Without websites or folders it is tried, then saved as `private_write`. With them it is an
    `irreversible_write`, so the agent loop makes it a card (`agent/loop.py`, `_make_tool`).
 4. `run_made_tool` runs it in the [sandbox](code-mode.md#what-keeps-it-safe). Each call it makes
-   to a Groot tool goes through the loop's own checks.
+   to a Groot tool goes through the loop's own checks. `local_time()` tells it the time where you are.
 5. `fetch`, `list_files` and `read_file` go to the gate (`servers/toolbox/gate.py`). The tool's id
    is added outside the script, and what is approved is looked up on every call.
 

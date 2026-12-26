@@ -342,6 +342,8 @@ What the script has:
 - A subset of Python in a sandbox. It can import asyncio, json, re, math, datetime, \
 collections, statistics, csv and dataclasses, and nothing else: no zoneinfo, html, urllib \
 or contextlib. There is no `yield` and no `del`. No files, network or programs.
+- await local_time() -> the date and time now where the person is, such as \
+"2026-12-26T17:39:31+05:30". The sandbox's own clock (datetime.now(), date.today()) is in UTC.
 - With `sites` (exact hosts, such as api.example.com): await fetch(url, params={}) -> \
 {status, url, json | text, html?}, a GET over https. It can't send a header, a key or a \
 sign-in. At most 20 in a run, 1 MB each.
@@ -356,7 +358,11 @@ How to write it well:
 - Use only addresses you are sure of. Prefer a public JSON API that needs no key to \
 reading a web page.
 - Check what came back before using it. When it isn't there, raise an error that says what \
-is missing. Never return a guess, a made-up value or an old one in its place.
+is missing. Never return a guess or a made-up value in its place.
+- It must still work tomorrow, at any hour, and on a timer that gives it the same arguments \
+each time. So work out dates from local_time() in the script, never from a parameter or \
+from `now`. When something is published once a day, take the latest there is and return its date \
+with it, rather than fail because it isn't from today.
 - Never write a password or key in it. Send a website only what it needs to answer.
 - With `change`, return the whole tool again under the same name, changed as asked.
 - With `last_try`, find the cause of what went wrong and fix that. Don't hide the error.

@@ -326,6 +326,24 @@ there to say yes, which sets the rules:
 - Pages and files are limited to 1 MB, not 2: their text and source travel together.
 - A new registry field, `untrusted_tools`, marks the gate alone as other people's text.
 
+## Who writes the script
+
+Asked for once the first version ran: a small, quick model on low effort shouldn't write tools
+that are kept for months. So `make_tool` takes a task in words, and a separate request to a model
+of its own writes the script (`tool_writer`, `tool_writer_model`, `tool_writer_effort`). Where the
+text above says the model writes the script, it is this one.
+
+- **Default:** the account that answers, its strongest model, high effort. Nothing to set up.
+- **Claude Code and Codex** are asked the same way, through the runner the workspace already
+  used for them: no tools, an empty folder, one JSON reply.
+- **Rejected:** letting them work as agents with a shell and files. They would have more reach than
+  the tool they write, and nothing they do there could be checked by the loop.
+- **Rejected:** falling back to the quick model when the writer fails. The user hears why instead.
+- **Tried with the real models** (26 December 2026): a currency tool by each of the default, Claude
+  Code and Codex, and a calendar tool by the default. All worked at the first writing, in 15 to 29
+  seconds. Reading the scripts led to two rules and `local_time()`: dates come from the clock and
+  never from a parameter, and the latest value will do when today's isn't out yet.
+
 ## Left to the builder
 
 Module names, the shape of the runner's interface, the database schema, wording of prompts,

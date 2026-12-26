@@ -365,7 +365,7 @@ async def open_bench(
     async with BenchHub([(computer, build_computer(mac)), (tracker.spec(), added)]) as hub:
         hub.share(own)
         facts = await calendar_facts(hub, now)
-        made = MadeTools(hub, sandbox, partial(build_writer, settings, provider))
+        made = MadeTools(hub, sandbox, partial(build_writer, settings, provider), settings.tz)
         yield Bench(mac, hub, ran, now, CodeMode(hub, sandbox), made, facts)
 
 

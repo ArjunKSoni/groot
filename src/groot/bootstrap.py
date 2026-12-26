@@ -107,7 +107,7 @@ async def made_tools(
     """The tools Groot makes for itself, when that is on and they can run."""
     if sandbox is None or not makes_tools(settings, hub):
         return None
-    made = MadeTools(hub, sandbox, writer)
+    made = MadeTools(hub, sandbox, writer, settings.tz)
     await made.refresh()
     return made
 

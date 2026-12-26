@@ -28,6 +28,8 @@ MAIN = "main"
 TOOLBOX = "toolbox"
 MAKE_TOOL = "make_tool"
 RUN_MADE_TOOL = "run_made_tool"
+# Every script can ask what time it is where the user is.
+LOCAL_TIME = "local_time"
 # What a script may be given beside Groot's tools, and so can't be a tool's name.
 GATE_FUNCTIONS = ("fetch", "list_files", "read_file")
 
