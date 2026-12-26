@@ -5,6 +5,7 @@ so the user may choose another account here. The token goes only to Google's own
 servers named below (`GOOGLE_FILE_HOSTS` in the registry checks the address).
 """
 
+import json
 from collections.abc import AsyncGenerator, Iterable
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -85,7 +86,19 @@ class _Signed(httpx2.Auth):
         self, request: httpx2.Request
     ) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
         request.headers["Authorization"] = f"Bearer {await self._tokens.access_token()}"
-        yield request
+        response = yield request
+        if response.status_code == httpx2.codes.FORBIDDEN and _is_answer(await response.aread()):
+            # Google refuses a call (its API is off, a file isn't shared) with a whole MCP
+            # answer that says why. The MCP client reads no answer that isn't a 200.
+            response.status_code = httpx2.codes.OK
+
+
+def _is_answer(body: bytes) -> bool:
+    try:
+        answer = json.loads(body)
+    except ValueError:
+        return False
+    return isinstance(answer, dict) and "result" in answer
 
 
 def _scopes(spec: ServerSpec) -> tuple[str, ...]:

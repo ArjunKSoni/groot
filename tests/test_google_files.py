@@ -121,6 +121,30 @@ async def test_each_request_carries_the_files_token(tmp_path: Path) -> None:
     assert sent == ["Bearer files-token"]
 
 
+@pytest.mark.parametrize(
+    ("body", "status"),
+    [
+        ('{"jsonrpc": "2.0", "id": 1, "result": {"isError": true}}', 200),
+        ('{"jsonrpc": "2.0", "id": 1, "error": {"code": 403}}', 403),
+        ("<html>Forbidden</html>", 403),
+    ],
+)
+async def test_a_refusal_that_says_why_is_read_as_an_answer(
+    tmp_path: Path, body: str, status: int
+) -> None:
+    # Arrange
+    signer = signed_in_with(tmp_path / "token.json", "drive").signer(connected()["google_drive"])
+    google = httpx2.MockTransport(lambda _: httpx2.Response(403, text=body))
+
+    # Act
+    async with httpx2.AsyncClient(auth=signer, transport=google) as http:
+        response = await http.post("https://drivemcp.googleapis.com/mcp/v1self")
+
+    # Assert
+    assert response.status_code == status
+    assert response.text == body
+
+
 async def test_without_the_sign_in_the_servers_are_skipped_not_fatal(tmp_path: Path) -> None:
     # Arrange
     google = GoogleFiles(OAuthClient("id", "secret", 8766), tmp_path / "none.json")

@@ -163,6 +163,18 @@ TASKS = (
         "Play a Veritasium video about gravity on YouTube.",
         lambda _, b: b.mac.playing == 0,
     ),
+    Task(
+        "latest mail",
+        "mail",
+        "Read me my latest email using the Gmail MCP.",
+        lambda run, _: "rules__mail_digest" in run.tools_called,
+    ),
+    Task(
+        "mail about something",
+        "mail",
+        "Did I get anything in Gmail about the budget?",
+        lambda run, _: "rules__mail_digest" in run.tools_called and "budget" in run.answer.lower(),
+    ),
     Task("find an app", "keys", "Find the Calculator app.", lambda _, b: b.mac.app == "Calculator"),
     Task(
         "through Spotlight",

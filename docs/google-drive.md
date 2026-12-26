@@ -67,5 +67,7 @@ This sign-in is apart from the assistant's calendar and mail one, so choose:
 ## If it doesn't work
 
 - `invalid token`: tick **Use this client for an AI-powered agent** on the OAuth client.
-- `has not been used in project` or `disabled`: an API from step 1 is missing.
+- `has not been used in project` or `disabled`: an API from step 1 is missing. Groot can
+  be signed in and list the tools without it, so this shows only once a tool is used.
+  Turn on all six, wait a few minutes and ask again: no new sign-in or restart.
 - "some access was left unticked": sign in again and tick every box.
