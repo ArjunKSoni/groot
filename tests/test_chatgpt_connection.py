@@ -138,12 +138,18 @@ class Plan:
 
 @asynccontextmanager
 async def signed_in(
-    plan: Plan, tmp_path: Path, *, keep: bool = True, token_seconds: float = 3600
+    plan: Plan,
+    tmp_path: Path,
+    *,
+    keep: bool = True,
+    fast: bool = False,
+    token_seconds: float = 3600,
 ) -> AsyncIterator[ChatGPTProvider]:
     settings = Settings(
         timezone="Asia/Kolkata",
         data_dir=tmp_path,
         chatgpt_keep_connection=keep,
+        chatgpt_fast_mode=fast,
         _env_file=None,
     )
     settings.chatgpt_auth_path.write_text(
@@ -179,6 +185,23 @@ def conversation(provider: ChatGPTProvider) -> LLMSession:
     session = provider.open_session(system="be brief", tools=TOOLS)
     session.add_user_text("click it")
     return session
+
+
+async def test_fast_mode_holds_over_the_connection_and_without_it(tmp_path: Path) -> None:
+    # Arrange
+    plan = Plan([CLICK], CLOSES)
+
+    async with signed_in(plan, tmp_path, fast=True) as provider:
+        session = conversation(provider)
+
+        # Act
+        await session.complete()
+        session.add_tool_outcomes([ToolOutcome("call_1", "Done.")])
+        await session.complete()
+
+    # Assert
+    assert [event["service_tier"] for event in plan.events] == ["priority", "priority"]
+    assert [request["service_tier"] for request in plan.requests] == ["priority"]
 
 
 async def test_a_later_round_sends_only_what_is_new(tmp_path: Path) -> None:

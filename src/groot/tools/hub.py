@@ -155,6 +155,11 @@ class ToolHub:
             if cursor is None:
                 return
 
+    @property
+    def servers(self) -> list[ServerSpec]:
+        """The servers it was given, also those of yours it had to skip."""
+        return [spec for spec, _ in self._servers]
+
     def specs(self) -> list[ToolSpec]:
         """The tools offered to the model, sorted so the list caches."""
         return [t.spec for name, t in sorted(self._tools.items()) if not t.internal]
@@ -174,10 +179,17 @@ class ToolHub:
 
     async def read_json(self, qualified_name: str, arguments: dict[str, object]) -> dict[str, Any]:
         """Call a read tool from Groot's own jobs and parse its JSON result."""
+        return await self._call_json(self._readable(qualified_name), arguments)
+
+    async def read_text(self, qualified_name: str, arguments: dict[str, object]) -> str:
+        """Call a read tool from Groot's own jobs, for its result as it is."""
+        return await self._call_text(self._readable(qualified_name), arguments)
+
+    def _readable(self, qualified_name: str) -> RegisteredTool:
         tool = self._registered(qualified_name)
         if tool.permission is not PermissionLevel.READ:
             raise ToolError(f"jobs may only call read tools, not {qualified_name!r}")
-        return await self._call_json(tool, arguments)
+        return tool
 
     async def call_internal_json(
         self, qualified_name: str, arguments: dict[str, object]
@@ -214,15 +226,17 @@ class ToolHub:
     async def _call_json(
         self, tool: RegisteredTool, arguments: dict[str, object]
     ) -> dict[str, Any]:
-        qualified_name = tool.spec.name
+        try:
+            data: dict[str, Any] = json.loads(await self._call_text(tool, arguments))
+        except json.JSONDecodeError as exc:
+            raise ToolError(f"{tool.spec.name} did not return JSON") from exc
+        return data
+
+    async def _call_text(self, tool: RegisteredTool, arguments: dict[str, object]) -> str:
         result = await self.call(tool, arguments)
         if result.is_error:
-            raise ToolError(f"{qualified_name} failed: {result.content}")
-        try:
-            data: dict[str, Any] = json.loads(result.content)
-        except json.JSONDecodeError as exc:
-            raise ToolError(f"{qualified_name} did not return JSON") from exc
-        return data
+            raise ToolError(f"{tool.spec.name} failed: {result.content}")
+        return result.content
 
     async def call(
         self, tool: RegisteredTool, arguments: dict[str, object], *, whole: bool = False

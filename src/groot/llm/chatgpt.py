@@ -19,7 +19,7 @@ import logging
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import openai
 from openai.resources.responses.responses import AsyncResponsesConnection
@@ -80,6 +80,8 @@ INCLUDE: list[ResponseIncludable] = ["reasoning.encrypted_content"]
 RECONNECT_SECONDS = 120.0
 # The most a question waits for `prepare` to finish before it goes without.
 PREPARE_SECONDS = 2.0
+# What OpenAI calls the tier behind fast mode.
+FAST: Literal["priority"] = "priority"
 
 
 class ChatGPTProvider(BaseLLMProvider):
@@ -186,9 +188,11 @@ class ChatGPTProvider(BaseLLMProvider):
         text: ResponseTextConfigParam | None = None,
         effort: Effort | None = None,
         on_text: TextSink | None = None,
+        fast: bool = False,
     ) -> Response:
         """Stream one request and return the finished response; `on_text`
-        gets the answer's text as it arrives.
+        gets the answer's text as it arrives. `fast` spends more of the plan
+        for a quicker reply.
 
         A response that stopped early (`response.incomplete`) is returned for
         the caller to map; a failed or broken stream is an LLMError.
@@ -207,6 +211,7 @@ class ChatGPTProvider(BaseLLMProvider):
                 store=False,
                 stream=True,
                 prompt_cache_key=key,
+                service_tier=FAST if fast else openai.omit,
                 # The plan's backend reuses its cache only within a session.
                 extra_headers={"session_id": key},
             )
@@ -260,6 +265,9 @@ class ChatGPTSession(LLMSession):
         # One callable per image still in the transcript, oldest first: each
         # turns its image into a short note.
         self._images: list[Callable[[], None]] = []
+        # Only for the user's own questions, which always come with tools: nobody
+        # waits for a job that only writes text.
+        self._fast = provider.settings.chatgpt_fast_mode and bool(tools)
         key = cache_key(system, tools)
         self._request: ResponseCreate = {
             "type": "response.create",
@@ -271,6 +279,8 @@ class ChatGPTSession(LLMSession):
             "store": False,
             "prompt_cache_key": key,
         }
+        if self._fast:
+            self._request["service_tier"] = FAST
         self._connection = (
             KeptConnection(lambda: provider.connect(key))
             if provider.settings.chatgpt_keep_connection
@@ -377,6 +387,7 @@ class ChatGPTSession(LLMSession):
             tools=self._tools,
             effort=self._effort,
             on_text=None if written else on_text,
+            fast=self._fast,
         )
         # Replayed unchanged next turn: messages, tool calls and reasoning.
         self._input.extend(

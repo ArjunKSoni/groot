@@ -6,12 +6,16 @@ better?" with the same tasks under each way of offering tools:
     uv run --with pillow python benchmarks/live_model.py --runs 5 --json out.json
     uv run --with pillow python benchmarks/live_model.py --variants all,mac-only --tasks mac
 
-It uses your model account (a few hundred short requests), and nothing else of
-yours: the calendar is the fixture, the data directory is a temporary one, the
+It uses your model account, and nothing else of yours. A question takes two to
+four requests, and a plan's limit is shared with everything else on it: a few
+runs an hour, not hundreds. It stops once several questions in a row fail.
+Beyond that: the calendar is the fixture, the data directory is a temporary one, the
 Mac is simulated (benchmarks/fake_mac.py) and the added server is a stand-in
 (benchmarks/tracker.py). Each task runs under every variant back to back, and
 `against` compares those pairs, so a slow minute slows them all alike. Several
-run side by side; `--lanes 1` asks one question at a time.
+run side by side; `--lanes 1` asks one question at a time. Past about four, a
+ChatGPT plan refuses the open connections Groot normally answers over, and the
+times are those of slower, plain requests: it says how many replies that was.
 """
 
 import argparse
@@ -219,6 +223,10 @@ TASKS = (
 
 # How long a short request takes to say.
 SPEAKING_SECONDS = 1.5
+# How the answer of a question the model never answered starts, and how many of
+# those in a row end the run.
+FAILED = "failed:"
+GIVE_UP_AFTER = 3
 
 
 def only(*servers: str) -> Callable[[ToolSpec], bool]:
@@ -233,6 +241,21 @@ VARIANTS: dict[str, Callable[[ToolSpec], bool]] = {
     "mac-only": only("computer", "desk"),
     "code": lambda _: True,
 }
+
+
+class LostConnections(logging.Handler):
+    """Counts the replies that had to go as plain requests (llm/chatgpt.py logs each)."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.INFO)
+        self.count = 0
+        adapter = logging.getLogger("groot.llm.chatgpt")
+        adapter.setLevel(logging.INFO)
+        adapter.propagate = False
+        adapter.addHandler(self)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.count += 1
 
 
 @dataclass(frozen=True)
@@ -347,7 +370,7 @@ async def ask(
         )
     except GrootError as exc:
         print(f"  {variant} / {task.name}: {exc}")
-        run = AgentRun(answer=f"failed: {type(exc).__name__}")
+        run = AgentRun(answer=f"{FAILED} {type(exc).__name__}")
     elapsed = time.perf_counter() - started
     conn.close()
     model = run.timings.stages.get("model")
@@ -443,15 +466,22 @@ async def measure(args: argparse.Namespace) -> list[Sample]:
     # time in another order, so a slow minute slows them all alike.
     rounds = deque((task, turn) for turn in range(args.runs) for task in tasks)
     samples: list[Sample] = []
+    failed = 0
     print(f"{provider.name} {provider.model}, effort {settings.session_effort}")
 
     async def lane(own: ToolHub, sandbox: Sandbox) -> None:
+        nonlocal failed
         async with open_bench(own, sandbox, now, args.helper_seconds) as bench:
             while rounds:
                 task, turn = rounds.popleft()
                 first = turn % len(variants)
                 for variant in variants[first:] + variants[:first]:
                     sample = await ask(provider, settings, bench, task, variant, turn)
+                    failed = failed + 1 if sample.answer.startswith(FAILED) else 0
+                    if failed >= GIVE_UP_AFTER:
+                        # The plan's limit, or no network: more would only waste it.
+                        rounds.clear()
+                        return
                     samples.append(sample)
                     if args.verbose or not sample.right:
                         print(f"  {asdict(sample)}")
@@ -471,17 +501,20 @@ def main() -> None:
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--variants", default="all,own")
     parser.add_argument("--tasks", default="", help="kinds or names, comma separated")
-    parser.add_argument("--lanes", type=int, default=8, help="questions asked at the same time")
+    parser.add_argument("--lanes", type=int, default=4, help="questions asked at the same time")
     parser.add_argument("--helper-seconds", type=float, default=0.45)
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
-    logging.disable(logging.WARNING)
+    logging.getLogger().setLevel(logging.ERROR)
+    lost = LostConnections()
     samples = asyncio.run(measure(args))
     rows = summary(samples)
     versus = against(samples, args.variants.split(",")[0])
     show(rows)
     show(versus)
+    if lost.count:
+        print(f"{lost.count} replies lost the open connection and were slower: use fewer --lanes")
     if args.json:
         # One question a line, so the file can be read and compared.
         asked = ",\n".join(json.dumps(asdict(s), ensure_ascii=False) for s in samples)

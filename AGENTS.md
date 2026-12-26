@@ -133,6 +133,8 @@ one exception to running what a model writes is the sandbox of code mode.
   message is a proposal shown in full and sent from the assistant account only
   once the user confirms it. Only jobs use `notify/`, sending link-free text to
   one fixed recipient, and a briefing is written by a model session with no tools.
+  What it asks a server the user added is an entry they wrote (`briefing`), asked by
+  code (`ToolHub.read_text`) and only of a tool that is `read` at that moment.
   A server the user adds may reach other systems, but only a tool they marked
   `read` runs without a confirmation; everything else is a proposal.
 - A server the user adds gets only its own env (never `GROOT_*`), runs from the

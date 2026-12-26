@@ -70,7 +70,11 @@ rows by eye and often got it wrong. A single lookup is about as quick either way
 
 Limits of these numbers: one model, one stand-in server, a simulated Mac. The
 raw results are in `benchmarks/results/code-mode-*.json`. The Mac row pools
-three runs. They came before the last fixes, which changed how results are
+three runs. All of them asked 8 to 12 questions at once, which makes ChatGPT refuse
+most of the [open connections](performance.md#the-chatgpt-connection) Groot
+normally answers over. The setups ran back to back under the same conditions, but the
+times are longer than yours will be, and the differences still have to be measured
+again with fewer at once. They came before the last fixes, which changed how results are
 handled and not what the model is given; 24 more server questions asked after
 them were all answered right.
 
@@ -158,5 +162,6 @@ uv run --with pillow python benchmarks/live_model.py --tasks mac --variants own,
 uv run --with pillow python benchmarks/live_model.py --tasks added,unseen --variants all,code
 ```
 
-About a minute each. They use your model account and nothing else of yours:
+A few minutes each. They use your model account (keep to a few runs an hour: a
+ChatGPT plan's allowance can run out) and nothing else of yours:
 the calendar is a fixture, the Mac is simulated and the server is a stand-in.

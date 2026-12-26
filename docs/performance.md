@@ -88,7 +88,11 @@ simulated Mac at 0.45 s a step, the mean of three runs each:
 
 `benchmarks/live_model.py` asks a real model the same tasks under different
 ways of offering it tools, back to back, and compares speed, tokens and right
-answers. It uses your model account, but none of your data:
+answers. It uses your model account, but none of your data. A few runs an hour is
+plenty: a long one can use up a ChatGPT plan's five-hour allowance, and Groot
+then can't answer you either. The plan also refuses most open connections once
+about ten questions are asked at once, and those replies are slower. So the script
+asks four at a time and says how many replies that happened to.
 
 ```sh
 uv run --with pillow python benchmarks/live_model.py --tasks mac --variants own,all,code
@@ -97,6 +101,9 @@ uv run --with pillow python benchmarks/live_model.py --tasks mac --variants own,
 With a 59-tool server added, listing its tools made every Mac question 0.30 s
 slower. [Code mode](code-mode.md) brings that to 0.09 s, which can't be told
 apart from none, and answers questions to that server in 5.2 s instead of 6.8 s.
+These were measured with 8 to 12 questions at once, before the limit above was
+known, so many replies took the slower way. The setups ran side by side under the
+same conditions, but the times are longer than yours will be.
 
 Finding a control by name in a window of 2,000 elements went from 0.37 s to
 0.18 s, and finding that there is none from 3.7 s to 0.2 to 0.7 s.
@@ -111,6 +118,22 @@ without. Nothing is stored on OpenAI's side either way, and the connection is
 closed after two minutes without a question. If it can't be opened or breaks,
 that round goes as a plain request with the whole conversation. Turn it off
 with `groot settings set chatgpt_keep_connection false`.
+
+### Fast mode
+
+`groot settings set chatgpt_fast_mode true` asks OpenAI for its faster tier. Over 20
+pairs of Mac tasks, asked back to back:
+
+| | Normal | Fast mode | Difference (95% interval) |
+| --- | --- | --- | --- |
+| Time per question | 3.33 s | 2.67 s | −0.66 s (−0.85 to −0.47) |
+| Time per round | 1.58 s | 1.11 s | |
+| Done right | 20 of 20 | 20 of 20 | |
+
+It is off by default because it
+[uses up your plan sooner](https://developers.openai.com/codex/speed), and the plan is
+shared with ChatGPT and Codex: once it runs out, Groot can't answer at all. Only
+your own questions use it, never a briefing or another job.
 
 Getting ready while you speak sends the instructions and tools once more for
 each new conversation. That request isn't in Groot's token counts.

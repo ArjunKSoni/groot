@@ -344,8 +344,12 @@ who or where when useful.
 - Then what is due today or overdue, one line each, as given. Leave this out \
 when nothing is.
 - Then the mail that matters, one line each: who, what, and what they need.
+- Then each entry in "more", if there are any: its title and, in one or two \
+lines, what is useful to know today. Say so when it could not be read, and leave \
+it out when it holds nothing for today.
 - Say "No meetings today" or "Nothing in mail needs you" when a section is empty.
-- No greetings, no sign-off, no markdown, no links. At most 15 lines.
+- No greetings, no sign-off, no markdown, no links. At most 15 lines, not \
+counting those for "more".
 
 {UNTRUSTED_NOTE}"""
 

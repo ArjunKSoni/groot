@@ -129,6 +129,12 @@ class Settings(BaseSettings):
         help="Keep a connection open during a conversation, so each step answers sooner.",
         provider="chatgpt",
     )
+    chatgpt_fast_mode: bool = setting(
+        False,
+        group="Model",
+        help="Answer your questions sooner. Uses up your plan's allowance faster.",
+        provider="chatgpt",
+    )
     # Any OpenAI-compatible Chat Completions server, such as OCP on your Claude
     # subscription (docs/ocp.md). Plain http only to this machine.
     compat_base_url: str = setting(
