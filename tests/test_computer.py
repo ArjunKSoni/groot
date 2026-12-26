@@ -268,6 +268,30 @@ async def test_only_web_addresses_can_be_opened(url: str) -> None:
     assert helper.commands == []
 
 
+async def test_a_space_in_a_site_name_is_named_as_the_problem() -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    result = await call(helper, "open_url", {"url": "https://my site.dev/a"})
+
+    # Assert
+    assert result.is_error
+    assert "“my site.dev” has a space in it" in result.content
+    assert helper.commands == []
+
+
+async def test_spaces_after_the_site_name_are_encoded() -> None:
+    # Arrange
+    helper = FakeHelper()
+
+    # Act
+    await call(helper, "open_url", {"url": " https://a.dev/my page?q=lofi beats "})
+
+    # Assert
+    assert helper.commands[0]["url"] == "https://a.dev/my%20page?q=lofi%20beats"
+
+
 async def test_a_web_address_opens_in_the_named_app() -> None:
     # Arrange
     helper = FakeHelper()
@@ -1352,3 +1376,21 @@ async def test_a_failed_step_earlier_in_the_turn_keeps_the_task_going(
 
     # Assert
     assert result.answer == "The search box is missing."
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "click Spaces in the menu bar, then the space's name",
+        "never refuse to play something as copyrighted",
+        "many things at once",
+    ],
+)
+async def test_the_model_is_told_how_to_act_on_the_mac(
+    settings: Settings, tmp_path: Path, rule: str
+) -> None:
+    # Act
+    provider, _, _ = await run(settings, tmp_path, [text_turn("Done.")], can_control=True)
+
+    # Assert
+    assert rule in provider.systems[0]

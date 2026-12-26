@@ -34,6 +34,8 @@ def listener(
         ("No, the other one.", [("No, the other one.", Intent.CORRECTION)]),
         ("then open my calendar", [("then open my calendar", Intent.QUEUE)]),
         ("Groot, also mute the tab", [("also mute the tab", Intent.REQUEST)]),
+        ("Groot, close the Groot tab", [("close the Groot tab", Intent.REQUEST)]),
+        ("Groot, stop! Groot, stop!", [("stop!", Intent.STOP)]),
         ("and then he said the meeting moved to Friday", []),
         ("did you see the game last night", []),
         ("mm okay", []),

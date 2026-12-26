@@ -22,7 +22,7 @@ a title, short summary, Markdown body, revision and structured metadata.
 | `workspace__find` | Start with `kind=space` for summaries, document counts and latest titles. Filter by space or document id, entry type, status, tag, parent, backlink, inclusive due dates or query words. Follow `next_offset`. |
 | `workspace__read` | Read just one document body, section, item or report by `ref`. Pages default to 6,000 characters. |
 | `workspace__edit` | Create with kind and title. Supply a space id as the container for a document or a document id for a section or item. Pass `ref` to update only supplied fields, move entries or append to a log. |
-| `workspace__start_run` | Propose a brief, provider, destination space id, report title, optional web search and files. `resumes` names an interrupted run it takes up. |
+| `workspace__start_run` | Propose a brief, provider, destination space id, report title, optional web search, notebook entries and files. `resumes` names an interrupted run it takes up. |
 | `workspace__runs` | Check a run id or page through recent runs, optionally in one space. A running one shows its minutes so far and its limit. Read the returned `report` id with `workspace__read`. |
 | `workspace__cancel_run` | Propose stopping an active run by id. |
 
@@ -69,8 +69,12 @@ credentials embedded in source code.
   usage for **one run**, including possible charges and search when requested.
   Usage has no dollar cap. Search queries can leave the provider, so use web
   search only for public material. Cancellation also needs confirmation.
-- The worker receives the brief and up to 40 named UTF-8 files, 256 KB total,
-  as data on stdin. Paths stay under the configured folder. Hidden paths,
+- The worker sees only what the proposal lists: the brief, up to 40 notebook
+  entries and up to 40 named UTF-8 files, 256 KB in all, as data on stdin. It
+  can't open your notebook, a repository or a pull request, so Groot attaches the
+  report it is to check, or saves the diff as an entry first. Each entry is shown
+  with its title, its own text is sent whole (not its sections), and nothing is
+  sent if the title no longer matches. Paths stay under the configured folder. Hidden paths,
   symlinks, hard-linked files and common private key extensions are refused.
   The process starts in a fresh temporary directory. It cannot browse the checkout.
 - Groot uses fixed command arguments. Claude runs with restricted tools and
@@ -86,7 +90,7 @@ credentials embedded in source code.
   run ended: finished, failed or interrupted. A run you cancelled says nothing.
 - Service shutdown stops workers, and those runs show as **interrupted**. Groot
   never restarts billable work by itself. Say "pick that run up again" and it
-  proposes the same brief, files and settings, linked to the first run, for you
+  proposes the same brief, entries, files and settings, linked to the first run, for you
   to confirm. The run starts from the beginning: the CLIs keep no partial work.
 
 ## Storage and backup

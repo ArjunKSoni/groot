@@ -163,16 +163,20 @@ def create_app(settings: Settings, services_factory: ServicesFactory = open_serv
     @app.post("/actions/{action_id}/confirm", dependencies=protected)
     async def confirm_action(action_id: str, svc: Svc) -> ActionOutcome:
         try:
-            return ActionOutcome.of(await svc.actions.confirm(action_id, now()))
+            result = await svc.actions.confirm(action_id, now())
         except ActionError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+        svc.handler.decided(result, now())
+        return ActionOutcome.of(result)
 
     @app.post("/actions/{action_id}/reject", dependencies=protected)
     async def reject_action(action_id: str, svc: Svc) -> ActionOutcome:
         try:
-            return ActionOutcome.of(svc.actions.reject(action_id, now()))
+            result = svc.actions.reject(action_id, now())
         except ActionError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+        svc.handler.decided(result, now())
+        return ActionOutcome.of(result)
 
     @app.get("/history", dependencies=protected)
     async def history(

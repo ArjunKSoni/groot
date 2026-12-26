@@ -108,6 +108,20 @@ async def test_a_quiet_mark_on_a_plain_answer_is_dropped_and_it_streams(
     assert result.answer == "Blue light scatters."
 
 
+async def test_an_answer_the_user_asked_not_to_hear_is_only_shown(settings: Settings) -> None:
+    # Arrange
+    said: list[str] = []
+
+    # Act
+    provider, result = await run(
+        settings, [text_turn("[silent] Free after 3 today.")], say=said.append
+    )
+
+    # Assert
+    assert (result.answer, result.speak, said) == ("Free after 3 today.", False, [])
+    assert "start the reply with [silent]" in provider.systems[0]
+
+
 async def test_the_model_is_told_to_answer_in_one_short_line(settings: Settings) -> None:
     # Arrange
     turns = [text_turn("Free after 3 today.")]

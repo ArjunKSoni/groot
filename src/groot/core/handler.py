@@ -27,6 +27,7 @@ from groot.agent.routing import Scope, covers, scope_for
 from groot.agent.speech import Say
 from groot.agent.steering import Steering
 from groot.config import Settings
+from groot.core.actions import ActionResult
 from groot.core.context import relevant_profile
 from groot.core.conversations import Conversations, fresh_start
 from groot.core.events import (
@@ -48,6 +49,7 @@ from groot.domain.timing import MODEL, VOICE, Timings
 from groot.errors import ConfigError, GrootError, LLMError
 from groot.llm.base import BaseLLMProvider, StopReason, Usage
 from groot.memory.profile import load_profile
+from groot.storage.actions import ActionStatus
 from groot.storage.journal import Journal
 from groot.storage.request_log import (
     INSTANT_PROVIDER,
@@ -227,6 +229,16 @@ class EventHandler:
             parent=trace.parent,
         )
         return result
+
+    def decided(self, result: ActionResult, now: datetime) -> None:
+        """The user pressed Run or Cancel on a card, which the model doesn't see. It is
+        told only how that went: what the tool said can hold other people's words."""
+        outcome = {
+            ActionStatus.EXECUTED: "yes to action {id}: it ran",
+            ActionStatus.FAILED: "yes to action {id}, but it failed; the card says why",
+            ActionStatus.REJECTED: "no to action {id}: it won't run",
+        }[result.status]
+        self._conversations.note(f"The user said {outcome.format(id=result.action.id)}.", now)
 
     def forget_conversation(self) -> None:
         """Make the next question start fresh."""

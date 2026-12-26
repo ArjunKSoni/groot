@@ -51,7 +51,7 @@ from groot.voice.base import (
 )
 from groot.voice.chimes import Chimes, Cue
 from groot.voice.endpoint import Endpointer
-from groot.voice.phrases import after_wake, contains, is_only, phrases
+from groot.voice.phrases import after_wake, contains, is_only, only_wake, phrases
 from groot.voice.steer import SteerListener
 
 # Audio kept from while Groot spoke, so the stop phrase and what follows it
@@ -455,6 +455,11 @@ class VoiceRuntime:
                         self._engines.chimes.play(Cue.ARMED)
                         announce = False
                     said = self._wait_for_wake(source)
+                    question = after_wake(said, self._wake_phrases) if said is not None else None
+                    if question == "":
+                        # Only the name was heard, and the request may already be
+                        # under way: go on listening on the same microphone.
+                        question = self._hear(source, [])
             except VoiceError:
                 self._check()
                 # Reopen both ends after a device change or a speech helper
@@ -469,8 +474,8 @@ class VoiceRuntime:
                 failures += 1
                 continue
             failures = 0
-            if said is not None:
-                self._awake(after_wake(said, self._wake_phrases))
+            if question is not None:
+                self._awake(question)
             self._engines.chimes.play(Cue.ASLEEP)
 
     def _wait_for_wake(self, source: FrameSource) -> str | None:
@@ -543,6 +548,10 @@ class VoiceRuntime:
             self._check()
             if is_only(said, self._sleep_phrases):
                 return
+            if only_wake(said, self._wake_phrases):
+                # Called by name, with the request still to come.
+                self._engines.chimes.play(Cue.LISTEN)
+                said, named = "", True
             if (
                 said
                 and classify(said) is Intent.FILLER
@@ -966,9 +975,10 @@ class VoiceRuntime:
         try:
             self._service.reset()
             self._needs_reset = False
-        except GrootError as exc:
+        except GrootError:
+            # The service may still be starting. The first question asks for a new
+            # conversation instead, and says so if the service is down.
             self._needs_reset = True
-            self._emit({"event": "error", "message": f"Groot can't start a conversation. {exc}"})
 
     def _set(self, state: str) -> None:
         self.state = state
