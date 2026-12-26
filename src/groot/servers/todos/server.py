@@ -18,6 +18,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from groot.domain.text import strip_links, truncate
 from groot.domain.workspace import WorkspaceRef
+from groot.servers.local import LocalServer
 from groot.servers.timeutil import parse_local
 from groot.servers.todos.store import Todo, TodoStore
 
@@ -27,7 +28,7 @@ GRACE = timedelta(minutes=1)
 
 
 def build_server(store: TodoStore, *, tz: ZoneInfo, retention: timedelta) -> MCPServer:
-    server = MCPServer("todos", instructions="Things the user said they would do.")
+    server = LocalServer("todos", instructions="Things the user said they would do.")
 
     def shown(todo: Todo, now: datetime) -> dict[str, Any]:
         due = todo.due_at

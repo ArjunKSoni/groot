@@ -81,7 +81,7 @@ class ToolPlan(BaseModel):
 
     name: str = Field(pattern=NAME)
     purpose: str = Field(min_length=1, max_length=PURPOSE_CHARS)
-    script: str = Field(min_length=1, max_length=SCRIPT_CHARS)
+    script: str = Field(min_length=1)
     parameters: tuple[Parameter, ...] = Field(default=(), max_length=MAX_PARAMETERS)
     # Exact hosts it may read, and folders it may read files in.
     sites: tuple[str, ...] = Field(default=(), max_length=MAX_SITES)
@@ -98,6 +98,14 @@ class ToolPlan(BaseModel):
     def _one_line(cls, value: str) -> str:
         # It goes into the instructions, where it must not look like part of them.
         return re.sub(r"[<>\s]+", " ", value).strip()
+
+    @field_validator("script")
+    @classmethod
+    def _short(cls, value: str) -> str:
+        if len(value) > SCRIPT_CHARS:
+            # Whoever wrote it needs to know how much has to go.
+            raise ValueError(f"it is {len(value):,} characters long; {SCRIPT_CHARS:,} is the most")
+        return value
 
     @field_validator("sites")
     @classmethod

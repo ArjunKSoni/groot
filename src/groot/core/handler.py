@@ -33,6 +33,7 @@ from groot.agent.routing import Scope, covers, scope_for
 from groot.agent.speech import Say
 from groot.agent.steering import Steering
 from groot.config import Settings
+from groot.core.actions import ActionResult
 from groot.core.context import relevant_profile
 from groot.core.conversations import Conversations, fresh_start
 from groot.core.events import (
@@ -61,6 +62,7 @@ from groot.domain.timing import MODEL, VOICE, Timings
 from groot.errors import ConfigError, GrootError, LLMError
 from groot.llm.base import BaseLLMProvider, StopReason, Usage
 from groot.memory.profile import load_profile
+from groot.storage.actions import ActionStatus
 from groot.storage.journal import Journal
 from groot.storage.request_log import (
     INSTANT_PROVIDER,
@@ -91,6 +93,8 @@ _TAKES_LONG = "This is taking a while. I'll keep at it and tell you when it's do
 _KEPT_STEPS = frozenset({"open_app", "open_url"})
 # How much of an answer from the background the conversation is told.
 NOTE_CHARS = 600
+# The same for what came of something they said yes to: an error comes at its end.
+DECIDED_CHARS = 2_000
 
 
 log = logging.getLogger(__name__)
@@ -520,6 +524,20 @@ class EventHandler:
                 now,
                 tainted=conversation is not None and conversation.state.read_untrusted,
             )
+
+    def decided(self, result: ActionResult, now: datetime) -> None:
+        """The user said yes or no to something Groot proposed: the next question may be
+        about that ("fix it"), and the conversation only knows that it was proposed."""
+        action = result.action
+        said = f"The user said no to action {action.id} ({action.tool}): it was not done."
+        if result.status is not ActionStatus.REJECTED:
+            how = "it ran" if result.status is ActionStatus.EXECUTED else "it failed"
+            said = (
+                f"The user said yes to action {action.id} ({action.tool}) and {how}. They were "
+                f"shown: “{html.escape(redact_text(result.output, DECIDED_CHARS))}”"
+            )
+        # What came back can hold what other people wrote, whichever tool it was.
+        self._conversations.note(said, now, tainted=result.status is not ActionStatus.REJECTED)
 
     def stop_work(self, work_id: str) -> bool:
         """The user stops work in the background from the list of tasks."""

@@ -84,6 +84,9 @@ loop never imports a server or an integration.
    helper, and says it when nobody is talking, if it was asked aloud.
 5. When the service stops, so does the work. The task list remembers which, and the user is told.
 
+Calls to one server can overlap, so Groot's own servers that keep something on disk take them
+one at a time (`servers/local.py`): two changes at the same moment are both kept.
+
 Scheduled jobs run side by side as well (`core/scheduler.py`): a slow briefing doesn't hold up a
 reminder, and a job that is still running isn't started twice.
 

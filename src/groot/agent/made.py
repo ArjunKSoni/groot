@@ -70,7 +70,8 @@ MAKE_TOOL_SPEC = ToolSpec(
                 "maxLength": TASK_CHARS,
                 "description": (
                     "All its writer is told: what to find or do, every value, name, website "
-                    "and folder the user gave, what to return, and what may differ next time"
+                    "and folder the user gave, what to return, and what may differ next time. "
+                    "With `change`: what to change, and an error it had, word for word"
                 ),
             },
             "change": {

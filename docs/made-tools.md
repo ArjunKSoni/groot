@@ -15,7 +15,7 @@ You press **Run** once. Tomorrow, "and the euro?" is answered at once.
 | Read the exact websites you approved for it | Reach any other site, sign in, use a key, or send anything but a request to read |
 | Read text files in the folders you approved for it (txt, md, csv, tsv, json, toml, yaml, xml, log; up to 1 MB) | Write files, or read hidden files, links, key files, `~/Library` or Groot's own data |
 | Use Groot's own tools (calendar, to-dos, servers you added) under their usual rules | Click or type on your Mac, or call another made tool |
-| Run for 5 seconds of its own computing, 90 in all | Run other programs or install packages |
+| Run for 30 seconds of its own computing, 90 in all | Run other programs or install packages |
 
 For something that needs a sign-in, add an [MCP server](mcp-servers.md).
 
@@ -33,11 +33,14 @@ so a stronger model writes it, and takes its time. Choose it in Settings → **M
 Claude Code and Codex run on this machine with your own sign-in and use that plan's allowance.
 They get no tools, no files, no settings of yours and none of Groot's keys: they only write.
 
-Writing takes 15 to 30 seconds for a small tool, and goes on [in the
+Writing takes 15 to 30 seconds for a small tool and some minutes for a big one, and goes on [in the
 background](control.md#work-in-the-background): Groot says so, you carry on with something else,
 and it tells you when the tool is ready. If the script fails its checks or its trial, the writer
-hears what was wrong and writes it again, up to three times and five minutes in all.
-Say "stop" to give up on it.
+hears what was wrong and writes it again, up to three times and 20 minutes in all (five when
+you have to wait for it, as in a terminal). Say "stop" to give up on it.
+
+If the first run after you pressed **Run** fails, the card shows why. Say "fix it": Groot knows
+the error and has the tool changed. The Logs window shows each script that was sent back, and why.
 
 The writer sees the task as Groot put it, the list of Groot's tools, the tool being changed, and
 what went wrong in a trial, which can hold a little of what the tool read. It doesn't see the

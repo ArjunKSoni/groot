@@ -176,13 +176,15 @@ _TOO_MANY = (
     f"Not proposed: at most {CODE_PROPOSALS} changes at once. Ask the user before proposing more."
 )
 _NOBODY_THERE = "Not run: this runs on a timer, and nobody is there to say yes to a change."
-# How long making a tool may take in all. Where it can't go on in the background, the
-# client still waits (client.py, ASK_TIMEOUT).
+# How long making a tool may take in all, while a client waits for it (client.py,
+# ASK_TIMEOUT) and in the background, where nobody does: one writing on a high effort
+# takes up to five minutes, and there may be three.
 WRITING_SECONDS = 300.0
+WRITING_AWAY_SECONDS = 1200.0
 _WRITING = "I'm writing a tool for that."
 _TOO_SLOW = (
-    f"Nothing was saved: writing it took over {WRITING_SECONDS / 60:.0f} minutes. The user can "
-    "pick a quicker model or less effort in Settings, Made by Groot."
+    "Nothing was saved: writing it took over {minutes:.0f} minutes. The user can pick a "
+    "quicker model or less effort in Settings, Made by Groot."
 )
 _NO_WRITER = (
     "Nothing was made: the model that writes tools failed. The user chooses it in Settings, "
@@ -622,18 +624,22 @@ class AgentLoop:
         async def make() -> ToolOutcome:
             if run.made:
                 return ToolOutcome(call.id, _ONE_TOOL, is_error=True)
+            patience = WRITING_SECONDS
             try:
                 job = await made.job(call.arguments, now)
                 # Text to type goes with the reply, so a run that has some stays.
                 told = f"{_WRITING} I'll tell you when it's ready."
-                if not front.leave(told, anyway=not run.fills) and say is not None:
+                if front.leave(told, anyway=not run.fills):
+                    patience = WRITING_AWAY_SECONDS
+                elif say is not None:
                     say(f"{_WRITING} It can take a minute.")
-                async with asyncio.timeout(WRITING_SECONDS):
+                async with asyncio.timeout(patience):
                     drafted = await steer.race(
                         self._draft(made, job, call.id, state, run, steer, now, request_id)
                     )
             except TimeoutError:
-                return ToolOutcome(call.id, _TOO_SLOW, is_error=True)
+                log.info("making a tool was given up after %.0f s", patience)
+                return ToolOutcome(call.id, _TOO_SLOW.format(minutes=patience / 60), is_error=True)
             except ToolError as exc:
                 return failed_outcome(call.id, exc)
             except (LLMError, ConfigError) as exc:
@@ -709,6 +715,19 @@ class AgentLoop:
                 wrong = ran.outcome.content
             except ToolError as exc:
                 wrong = str(exc)
+            log.info(
+                "tool draft %d by %s %s sent back after %.0f s",
+                job.writings + 1,
+                written.provider,
+                written.model,
+                written.ms / 1000,
+            )
+            self._trace.step(
+                request_id,
+                "sent_back",
+                f"{written.provider} {written.model}",
+                detail={"round": job.writings + 1, "wrong": wrong},
+            )
             job = job.again(written.reply, wrong)
             if job.writings >= WRITINGS:
                 raise ToolError(f"Nothing was saved: after {WRITINGS} tries it fails.\n{wrong}")

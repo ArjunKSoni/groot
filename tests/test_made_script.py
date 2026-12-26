@@ -2,7 +2,7 @@
 
 import pytest
 
-from groot.domain.made import ToolPlan, plan_from
+from groot.domain.made import SCRIPT_CHARS, ToolPlan, plan_from
 from groot.errors import ToolError
 
 ECHO = "async def main(word):\n    return word"
@@ -90,6 +90,15 @@ def test_a_site_is_one_exact_host(site: str) -> None:
     # Act & Assert
     with pytest.raises(ToolError, match="not a website's exact name"):
         plan_from(fields(sites=[site]))
+
+
+def test_a_script_that_is_too_long_is_told_by_how_much() -> None:
+    # Arrange
+    script = "async def main(word):\n    return word\n#" + "x" * SCRIPT_CHARS
+
+    # Act & Assert
+    with pytest.raises(ToolError, match=f"script: it is {len(script):,} characters long; 12,000"):
+        plan_from(fields(script=script))
 
 
 @pytest.mark.parametrize(

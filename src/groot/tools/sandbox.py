@@ -34,8 +34,9 @@ from pydantic_monty import (
 
 from groot.errors import ConfigError
 
-# A run's own limits. Time spent waiting for a tool doesn't count as its own.
-COMPUTE_SECONDS = 5.0
+# A run's own limits. Time spent waiting for a tool doesn't count as its own. Monty is a
+# slow Python: going through a few thousand rows takes it several seconds.
+COMPUTE_SECONDS = 30.0
 TOTAL_SECONDS = 90.0
 MEMORY_BYTES = 128 * 1024 * 1024
 # Runs at once; another waits for one to end. Enough for the work in the background

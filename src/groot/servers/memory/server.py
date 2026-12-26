@@ -23,6 +23,7 @@ from pydantic import Field
 
 from groot.domain.text import strip_links
 from groot.memory.profile import LEARNED_HEADING, SAVED, fact_of, is_learned_heading, learned_lines
+from groot.servers.local import LocalServer
 
 FACT_LIMIT = 300
 MAX_FACTS = 200
@@ -32,7 +33,7 @@ How = Literal["asked", "learned"]
 
 
 def build_server(profile_path: Path) -> MCPServer:
-    server = MCPServer("memory", instructions="Facts the user told you, in profile.md.")
+    server = LocalServer("memory", instructions="Facts the user told you, in profile.md.")
 
     @server.tool()
     def remember(fact: str) -> dict[str, str]:

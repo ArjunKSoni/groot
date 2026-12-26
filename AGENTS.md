@@ -114,7 +114,9 @@ tell, and never after it has acted on the Mac. In the background it has the same
 and fewer powers: `_may_go` refuses the Mac and fills, so never give it another way to
 them. What the user says to it passes on in their own words only. Something new they say
 makes way (`make_way`); only their stop ends it. Nothing in `handle` or in a client may
-hold up the next question, and no scheduled job another.
+hold up the next question, and no scheduled job another. So calls to a server overlap: one
+of Groot's own that keeps something on disk is a `LocalServer` (`servers/local.py`), whose
+plain functions take turns. Make a tool `async` only when it waits for something elsewhere.
 
 ### Writes Are Proposals
 

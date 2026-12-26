@@ -29,6 +29,8 @@ class ActionResult:
 # What follows a confirmed action that worked: given the action, what its tool said
 # and the time, it says what the user is shown instead.
 type Follow = Callable[[PendingAction, str, datetime], Awaitable[str]]
+# Hears what the user decided and what came of it.
+type Told = Callable[[ActionResult, datetime], None]
 
 
 class ActionExecutor:
@@ -40,13 +42,16 @@ class ActionExecutor:
         ttl: timedelta,
         trace: Trace = NO_TRACE,
         then: Mapping[str, Follow] | None = None,
+        told: Told | None = None,
     ) -> None:
-        """`then`: by tool, what to do once it ran, such as a new tool's first run."""
+        """`then`: by tool, what to do once it ran, such as a new tool's first run.
+        `told`: whom to tell how each one ended."""
         self._hub = hub
         self._store = store
         self._ttl = ttl
         self._trace = trace
         self._then = then or {}
+        self._told = told
 
     def pending(self, now: datetime) -> list[PendingAction]:
         live = []
@@ -126,4 +131,7 @@ class ActionExecutor:
             duration_ms=elapsed,
             detail={"action": action.id, "arguments": action.arguments, "result": output},
         )
-        return ActionResult(action=action, status=status, output=output)
+        result = ActionResult(action=action, status=status, output=output)
+        if self._told is not None:
+            self._told(result, now)
+        return result

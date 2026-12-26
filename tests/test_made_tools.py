@@ -28,8 +28,9 @@ from groot.core.jobs.base import JobResult
 from groot.core.jobs.made_tools import TOLD_A_DAY, MadeToolsJob
 from groot.core.jobs.purge import PurgeJob
 from groot.core.scheduler import schedules_from
+from groot.core.timeline import Window, timeline
 from groot.core.toolbox import Toolbox, after_confirming
-from groot.domain.made import MAKE_TOOL, RUN_MADE_TOOL
+from groot.domain.made import MAKE_TOOL, RUN_MADE_TOOL, SCRIPT_CHARS
 from groot.domain.permissions import PermissionLevel
 from groot.errors import ConfigError, LLMError
 from groot.llm.base import ModelTurn, StructuredResult
@@ -41,10 +42,11 @@ from groot.storage.database import connect
 from groot.storage.proactive import ProactiveLog
 from groot.storage.request_log import RequestLog
 from groot.storage.tokens import token_report
+from groot.storage.trace import TraceLog
 from groot.storage.writes import WriteLog
 from groot.tools.hub import ToolHub
 from groot.tools.registry import ServerSpec
-from groot.tools.sandbox import Sandbox
+from groot.tools.sandbox import COMPUTE_SECONDS, Sandbox
 from tests.conftest import (
     IST,
     ScriptedProvider,
@@ -407,6 +409,16 @@ async def test_what_a_written_tool_may_not_be(rig: Rig, changed: dict[str, Any],
     assert run.proposals == [] and rig.store.tools() == []
 
 
+async def test_the_writer_knows_the_limits_its_script_is_held_to(rig: Rig) -> None:
+    # Act
+    await rig.ask(rig.make(ADD))
+
+    # Assert
+    (told,) = rig.writer.systems
+    assert f"more than {SCRIPT_CHARS:,} characters is refused" in told
+    assert f"{COMPUTE_SECONDS:g} seconds of computing" in told
+
+
 async def test_a_name_in_use_is_changed_only_on_purpose(rig: Rig) -> None:
     # Arrange
     await rig.ask(rig.make(ADD))
@@ -639,6 +651,86 @@ async def test_a_writer_that_takes_too_long_is_given_up_on(
     # Assert
     assert "writing it took over" in said(provider)
     assert writer.given_up
+
+
+async def test_a_writer_nobody_waits_for_may_take_longer(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    monkeypatch.setattr("groot.agent.loop.WRITING_SECONDS", 0.05)
+    writer = SlowWriter(rig.settings, [])
+    writer.go = asyncio.Event()
+    writer.structured.append(reply(ADD))
+    rig.made = MadeTools(rig.hub, rig.sandbox, lambda: writer, IST)
+    loop, _ = rig.loop(tool_turn((MAKE_TOOL, {"task": "Add."})), text_turn("Three."))
+    finished, device = Finished(), "a" * 32
+    handler = EventHandler(rig.settings, loop, RequestLog(connect(None)), {}, finished=finished)
+    await finished.next(device, after=None, wait=0)
+
+    # Act
+    await handler.handle(UserMessage(text="Add two and one", client="voice", device=device))
+    await asyncio.sleep(0.1)
+    writer.go.set()
+    told = await finished.next(device, after=None, wait=5)
+
+    # Assert
+    assert told is not None and told.result.answer == "Three."
+    assert [tool.plan.name for tool in rig.store.tools()] == ["add_up"]
+
+
+async def test_the_timeline_says_why_a_script_was_sent_back(rig: Rig) -> None:
+    # Arrange
+    trace = TraceLog(rig.settings.trace_db_path)
+    provider = ScriptedProvider(
+        rig.settings, [rig.make(ADD | {"script": "print(1)"}, ADD), text_turn("Three.")]
+    )
+    loop = AgentLoop(
+        provider, rig.hub, rig.actions, writes=rig.writes, max_rounds=4, made=rig.made, trace=trace
+    )
+    handler = EventHandler(rig.settings, loop, RequestLog(connect(None)), {}, trace=trace)
+
+    # Act
+    await handler.handle(UserMessage(text="Add two and one", client="voice"))
+    trace.close()
+
+    # Assert
+    (entry,) = timeline(rig.settings.trace_db_path, IST, Window(), datetime.now(IST))
+    (sent_back,) = [step for step in entry["steps"] if step["kind"] == "sent_back"]
+    assert sent_back["title"] == "Sent script 1 back to be written again"
+    assert "only imports, constants and functions" in sent_back["detail"]["wrong"]
+    assert not entry["failed"]
+
+
+@pytest.mark.parametrize("yes", [True, False])
+async def test_the_next_question_knows_what_became_of_a_tool_on_a_card(rig: Rig, yes: bool) -> None:
+    # Arrange
+    loop, provider = rig.loop(rig.make(RATE), text_turn("Press Run."), text_turn("I see."))
+    handler = EventHandler(rig.settings, loop, RequestLog(connect(None)), {})
+    executor = ActionExecutor(
+        rig.hub,
+        rig.actions,
+        ttl=timedelta(minutes=30),
+        then=after_confirming(loop),
+        told=handler.decided,
+    )
+    rig.web.rate = None  # its first run fails
+    asked = await handler.handle(UserMessage(text="The rate?", client="voice"))
+    (proposal,) = asked.proposals
+
+    # Act
+    if yes:
+        await executor.confirm(proposal.id, datetime.now(IST))
+    else:
+        executor.reject(proposal.id, datetime.now(IST))
+    await handler.handle(UserMessage(text="Fix it", client="voice"))
+
+    # Assert
+    told = provider.user_texts[-1]
+    if yes:
+        assert f"The user said yes to action {proposal.id}" in told
+        assert "its first run failed" in told and "KeyError" in told
+    else:
+        assert f"The user said no to action {proposal.id}" in told
 
 
 async def test_a_user_who_has_to_wait_hears_that_a_tool_is_being_written(rig: Rig) -> None:

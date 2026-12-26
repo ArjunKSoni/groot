@@ -4,6 +4,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
 
 from groot import client
@@ -176,6 +177,7 @@ def test_finished_work_is_asked_for_by_this_device_after_the_last_told(
     ]
 
 
+@pytest.mark.parametrize("side", ["service", "client"])
 @pytest.mark.parametrize(
     ("path", "status", "logged"),
     [
@@ -185,12 +187,15 @@ def test_finished_work_is_asked_for_by_this_device_after_the_last_told(
     ],
 )
 def test_asking_for_finished_work_is_logged_only_when_it_fails(
-    path: str, status: int, logged: bool
+    side: str, path: str, status: int, logged: bool
 ) -> None:
-    # Arrange: as uvicorn logs a request.
-    args = ("127.0.0.1:50000", "GET", path, "1.1", status)
-    line = '%s - "%s %s HTTP/%s" %d'
-    request = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, line, args, None)
+    # Arrange: what uvicorn logs of a request, and what httpx2 does.
+    url = httpx2.URL("http://127.0.0.1:8765" + path)
+    args: dict[str, tuple[object, ...]] = {
+        "service": ("127.0.0.1:50000", "GET", path, "1.1", status),
+        "client": ("GET", url, "HTTP/1.1", status, "OK"),
+    }
+    request = logging.LogRecord(side, logging.INFO, "", 0, "", args[side], None)
 
     # Act
     kept = _worth_logging(request)

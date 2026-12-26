@@ -26,6 +26,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from groot.domain.made import Scalar, ToolPlan, plan_from
 from groot.domain.text import strip_links, truncate
 from groot.errors import ToolError as Refused
+from groot.servers.local import LocalServer
 from groot.servers.reminders.recurrence import describe_repeat, next_occurrence, parse_repeat
 from groot.servers.timeutil import parse_local
 from groot.servers.toolbox.gate import Gate
@@ -49,7 +50,7 @@ def build_server(
     store: ToolboxStore, gate: Gate, *, tz: ZoneInfo, retention: timedelta, timers: bool = True
 ) -> MCPServer:
     """`timers` says whether anything runs on a timer here (GROOT_SCHEDULER_ENABLED)."""
-    server = MCPServer("toolbox", instructions="Small tools Groot made for itself.")
+    server = LocalServer("toolbox", instructions="Small tools Groot made for itself.")
 
     def now() -> datetime:
         return datetime.now(tz)

@@ -21,6 +21,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from groot.domain.text import strip_links, truncate
+from groot.servers.local import LocalServer
 from groot.servers.tasks.store import NoteKind, Status, Task, TaskStore
 
 TITLE_LIMIT = 100
@@ -33,7 +34,9 @@ NoteId = Annotated[str, Field(pattern=r"^n[0-9a-f]{6}$")]
 
 
 def build_server(store: TaskStore, *, tz: ZoneInfo, retention: timedelta) -> MCPServer:
-    server = MCPServer("tasks", instructions="What the user asked Groot to do, and how far it got.")
+    server = LocalServer(
+        "tasks", instructions="What the user asked Groot to do, and how far it got."
+    )
     # The user was to be told how these end: now they are told that they were cut off.
     cut_off = [
         task.title

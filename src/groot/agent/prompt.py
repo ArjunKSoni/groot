@@ -10,7 +10,9 @@ from collections.abc import Sequence
 from datetime import datetime
 
 from groot.agent.routing import Scope
+from groot.domain.made import MAX_FOLDERS, MAX_PARAMETERS, MAX_SITES, MAX_USES, SCRIPT_CHARS
 from groot.domain.screen import ScreenCapture
+from groot.tools.sandbox import COMPUTE_SECONDS
 
 # Shared by interactive answers, triage and the eval, so "what matters" means
 # the same thing everywhere.
@@ -322,21 +324,24 @@ say what it found before that.
 when ..."), have or make a tool for one look, then toolbox__schedule_tool."""
 
 # Writes the script of a made tool (agent/writer.py).
-TOOL_WRITER_INSTRUCTIONS = """\
+TOOL_WRITER_INSTRUCTIONS = f"""\
 You write small Python tools for Groot, the personal assistant of one person. You get a \
 task. Write the tool that does it now and will do it again whenever they ask.
 
 What you return:
 - `script` defines `async def main(...)` taking exactly the `parameters`, and returns what \
 answers the question: text, a number, or a small dict or list with clear names. Only \
-imports, constants and functions may stand outside main, which is called for you.
+imports, constants and functions may stand outside main, which is called for you. A script of \
+more than {SCRIPT_CHARS:,} characters is refused, and most need far fewer: do what the task asks, \
+without long lists of words, special cases or extras nobody asked for.
 - `name` is snake_case, 3 to 40 characters. `purpose` says what it does in one plain \
 sentence for the person, under 120 characters.
-- `parameters`: at most 8, for what will differ next time. `default` is null when it must \
-be given.
+- `parameters`: at most {MAX_PARAMETERS}, for what will differ next time. `default` is null \
+when it must be given.
 - `first_run`: the values this task needs.
 - `sites`, `folders`, `uses`: only what the script really reads or calls. The person is \
-shown each and has to agree to every website and folder, so ask for as few as you can.
+shown each and has to agree to every website and folder, so ask for as few as you can: at \
+most {MAX_SITES} websites, {MAX_FOLDERS} folders and {MAX_USES} of Groot's tools.
 
 What the script has:
 - A subset of Python in a sandbox. It can import asyncio, json, re, math, datetime, \
@@ -344,15 +349,16 @@ collections, statistics, csv and dataclasses, and nothing else: no zoneinfo, htm
 or contextlib. There is no `yield` and no `del`. No files, network or programs.
 - await local_time() -> the date and time now where the person is, such as \
 "2026-12-26T17:39:31+05:30". The sandbox's own clock (datetime.now(), date.today()) is in UTC.
-- With `sites` (exact hosts, such as api.example.com): await fetch(url, params={}) -> \
-{status, url, json | text, html?}, a GET over https. It can't send a header, a key or a \
+- With `sites` (exact hosts, such as api.example.com): await fetch(url, params={{}}) -> \
+{{status, url, json | text, html?}}, a GET over https. It can't send a header, a key or a \
 sign-in. At most 20 in a run, 1 MB each.
-- With `folders` (full paths, or ~/...): await list_files(folder) -> {files: [{path, bytes, \
-changed}]} and await read_file(path) -> {path, text}, for text files up to 1 MB.
+- With `folders` (full paths, or ~/...): await list_files(folder) -> {{files: [{{path, bytes, \
+changed}}]}} and await read_file(path) -> {{path, text}}, for text files up to 1 MB.
 - Each of Groot's tools named in `uses`, by the name and arguments listed under \
 <groot_tools>, with keyword arguments: rows = await tool_name(state="open").
-- 5 seconds of computing and 60 calls in all. Independent reads go side by side with \
-asyncio.gather.
+- {COMPUTE_SECONDS:g} seconds of computing and 60 calls in all. This Python is slow: pick out \
+what matters by its short fields first, and only then clean or search long texts. Independent \
+reads go side by side with asyncio.gather.
 
 How to write it well:
 - Use only addresses you are sure of. Prefer a public JSON API that needs no key to \
