@@ -94,8 +94,9 @@ class ServerSpec(BaseModel):
     approval_tools: tuple[str, ...] = ()
     # Reached only by this other Groot server, never by the hub or the model.
     behind: str | None = None
-    # Where a web address server's token comes from: Groot's Google sign-in.
-    auth: Literal["google"] | None = None
+    # Where a web address server's token comes from: Groot's Google sign-in, or
+    # a browser sign-in to the server itself (`tools/oauth.py`), for yours too.
+    auth: Literal["google", "oauth"] | None = None
     # Cannot be turned off: the server it sits behind needs it.
     required: bool = False
     # Added by you rather than shipped with Groot.
@@ -148,7 +149,7 @@ class ServerSpec(BaseModel):
             or self.asked_only
             or self.approval_tools
             or self.behind
-            or self.auth
+            or self.auth == "google"
             or self.required
         ):
             raise ValueError(f"server {self.name!r}: only Groot's own servers set those options")
@@ -300,6 +301,7 @@ def _toml(added: Iterable[ServerSpec], disabled: Iterable[str]) -> str:
             "url": spec.url,
             "env": spec.env,
             "headers": spec.headers,
+            "auth": spec.auth,
             "permission": spec.permission.value,
             "tool_permissions": {k: v.value for k, v in sorted(spec.tool_permissions.items())},
             "briefing": [entry.model_dump() for entry in spec.briefing],

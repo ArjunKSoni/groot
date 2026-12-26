@@ -30,7 +30,7 @@ from groot.memory.profile import PROFILE_TEMPLATE
 if TYPE_CHECKING:
     # Imported lazily at run time: it loads the MCP SDK, which most commands never need.
     from groot.tools.manage import Draft
-    from groot.tools.registry import BriefingEntry
+    from groot.tools.registry import BriefingEntry, Registry
     from groot.voice.models import Progress
 
 RULEBOOK_EXAMPLE = REPO_ROOT / "config" / "rulebook.example.toml"
@@ -547,7 +547,9 @@ def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
     action = args.action or "list"
     if action == "list":
         signed_in = settings.google_token_path.exists()
-        servers = manage.listing(registry, google_signed_in=signed_in)
+        servers = manage.listing(
+            registry, google_signed_in=signed_in, auth_dir=settings.mcp_auth_dir
+        )
         if getattr(args, "json", False):
             print(json.dumps(servers))
             return
@@ -557,7 +559,10 @@ def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
             if server["behind"]:
                 notes.append(f"used only by {server['behind']}")
             if server["signed_in"] is not None:
-                notes.append("signed in" if server["signed_in"] else "run `groot google-login`")
+                login = (
+                    "google-login" if server["auth"] == "google" else f"mcp login {server['name']}"
+                )
+                notes.append("signed in" if server["signed_in"] else f"run `groot {login}`")
             print(f"{server['name']}  ({', '.join(notes)})  {server['target']}")
             secrets = server["env"] + server["headers"]
             if secrets:
@@ -575,7 +580,7 @@ def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
         spec = registry.find(args.name)
         if spec is None:
             raise ConfigError(f"no server named {args.name!r}")
-        report = asyncio.run(manage.inspect(spec))
+        report = asyncio.run(manage.inspect(spec, auth_dir=settings.mcp_auth_dir))
         if args.json:
             print(json.dumps(report))
             return
@@ -585,12 +590,16 @@ def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
             hint = "  (says read-only)" if tool["says_read_only"] else ""
             print(f"{tool['name']}: {tool['level']}{hint}\n    {tool['description']}")
         return
+    if action in ("login", "logout"):
+        _mcp_sign_in(settings, registry, args.name, signing_in=action == "login")
+        return
     if action == "save":
         registry = manage.save(registry, _draft(sys.stdin.read()))
     elif action == "add":
         registry = manage.save(registry, _draft_from_args(args))
     elif action == "remove":
         registry = registry.without(args.name)
+        manage.forget_sign_in(settings.mcp_auth_dir, args.name)
     elif action in ("on", "off"):
         registry = registry.turned(args.name, on=action == "on")
     elif action == "level":
@@ -601,6 +610,23 @@ def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
         registry = manage.unbrief(registry, args.name, args.title)
     save_registry(registry, settings.added_servers_path)
     print(f"Saved to {settings.added_servers_path}. Restart Groot for it to take effect.")
+
+
+def _mcp_sign_in(settings: Settings, registry: "Registry", name: str, *, signing_in: bool) -> None:
+    """Signs in to your server through the browser, or forgets that sign-in."""
+    from groot.tools import oauth
+
+    spec = registry.find(name)
+    if spec is None:
+        raise ConfigError(f"no server named {name!r}")
+    if spec.auth != "oauth":
+        raise ConfigError(f"{name!r} doesn't sign in through the browser")
+    if not signing_in:
+        forgot = oauth.sign_out(settings.mcp_auth_dir, name)
+        print(f"Signed out of {name}." if forgot else f"{name} wasn't signed in.")
+        return
+    tools = asyncio.run(oauth.sign_in(spec, settings.mcp_auth_dir))
+    print(f"Signed in to {name}: it offers {tools} tool{'s' if tools != 1 else ''}.")
 
 
 def _draft(text: str) -> "Draft":
@@ -656,6 +682,7 @@ def _draft_from_args(args: argparse.Namespace) -> "Draft":
         url=args.url,
         env=secrets(args.env),
         headers=secrets(args.header),
+        auth="oauth" if args.oauth else None,
     )
 
 
@@ -941,6 +968,9 @@ def _parser() -> argparse.ArgumentParser:
     mcp_add.add_argument("name")
     mcp_add.add_argument("--url", help="a web address server instead of a command")
     mcp_add.add_argument(
+        "--oauth", action="store_true", help="the web address server signs in through the browser"
+    )
+    mcp_add.add_argument(
         "--env", action="append", default=[], metavar="KEY[=VALUE]", help="asked if no value"
     )
     mcp_add.add_argument(
@@ -948,6 +978,10 @@ def _parser() -> argparse.ArgumentParser:
     )
     mcp_add.add_argument("command_line", nargs="*", help="-- COMMAND ARGS... (after --)")
     mcp_sub.add_parser("save", help="add or edit from JSON on stdin (the helper)")
+    mcp_sub.add_parser("login", help="sign in to your server through the browser").add_argument(
+        "name"
+    )
+    mcp_sub.add_parser("logout", help="forget the sign-in to your server").add_argument("name")
     for name, text in (
         ("remove", "remove your server"),
         ("on", "turn a server on"),

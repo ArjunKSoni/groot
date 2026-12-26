@@ -213,7 +213,7 @@ To-dos and reminders can link to notebook items by id.
 | Feature | Description |
 | --- | --- |
 | **One list** | Settings → **MCP Servers** shows every server Groot uses: its own (rules, memory, reminders, to-dos, workspace, desk, computer) and the ones you added. Turn any of them off. |
-| **Add any MCP server** | **Add Server** → a preset (Jira and Confluence, Slack, GitHub, Web search) or **Custom**: a command on this Mac or an https web address, with tokens as environment values or headers. |
+| **Add any MCP server** | **Add Server** → a preset (Jira and Confluence, Slack, GitHub, Web search) or **Custom**: a command on this Mac or an https web address, with tokens as environment values or headers, or **Signs in through the browser** for one that logs in with OAuth: saving opens the browser, and its card shows the sign-in. |
 | **Asks first by default** | Every tool of a server you add is a proposal until you mark it. **Test** starts the server and lists its tools; choose **Runs at once (only reads)** for the ones that only read. |
 | **Always untrusted** | Results from servers you add count as other people's text: after reading them, a change to memory or to-dos you didn't ask for is shown to you first. Long results are cut at 20,000 characters. |
 | **Many tools without slowing down** | Past about ten tools, the model sees one line for each and calls them from code it writes, in a sandbox with no files, network or access to your data. It can page through a long list and return only the answer. Every call keeps its level: a tool that asks first still asks. On by default; `code_mode` turns it off. See [code-mode.md](code-mode.md). |
@@ -293,8 +293,9 @@ destination. Groot strips links from every message. `groot notify-test`, or
 
 | Command | What it does |
 | --- | --- |
+| `tokens` | Token usage by day, activity and model (`--days N`, `--json`). Also in Settings → Token Usage. |
 | `settings` | Lists settings and engine choices. Use `--json`, `set NAME VALUE` or `unset NAME`. |
-| `mcp` | MCP servers, Groot's own and yours: `list`, `add NAME -- CMD…` or `--url URL` (with `--env`/`--header KEY`, asked without echo), `tools NAME` to start it and list its tools, `level NAME TOOL read`, `brief NAME TOOL TITLE KEY=VALUE…` and `unbrief NAME TITLE` for the morning briefing, `on`/`off`, `remove`, `presets`. |
+| `mcp` | MCP servers, Groot's own and yours: `list`, `add NAME -- CMD…` or `--url URL` (with `--env`/`--header KEY`, asked without echo), `--oauth` for one that signs in through the browser, `login NAME` / `logout NAME` to sign in to it or forget that, `tools NAME` to start it and list its tools, `level NAME TOOL read`, `brief NAME TOOL TITLE KEY=VALUE…` and `unbrief NAME TITLE` for the morning briefing, `on`/`off`, `remove`, `presets`. |
 | `voice` | Runs voice on this machine. |
 | `voice-ctl <action>` | Drives it: `talk` (one question, ended by a pause), `arm`, `disarm`, `toggle`, `stop` or `status`. |
 | `voice-setup` | Downloads the selected speech models; voice also does this itself when it starts. |
@@ -411,6 +412,10 @@ All in `.env` (see `.env.example`).
 
 | Setting | Default | What it does |
 | --- | --- | --- |
+| `GROOT_SMART_CONTEXT` | `true` | A smaller prompt and tool list for a clear calendar or workspace question typed in a new conversation. Anything about the Mac, a spoken question and unclear ones get every tool; a conversation's set only ever widens. |
+| `GROOT_CONTEXT_TOKEN_BUDGET` | `0` | Off by default, so a conversation stays whole. Set it (for example `32000`) to start a new session, with three short redacted exchanges, once a conversation's context passes it. |
+| `GROOT_LOCAL_TEXT_MODEL` | empty | A trusted local Chat Completions model for standalone `Rewrite:`, `Fix grammar:`, `Shorten:` or `Proofread:` requests, with no tools, profile, screen or history. Empty uses the main model. |
+| `GROOT_LOCAL_TEXT_PORT` | `11434` | Port of that local model on `127.0.0.1`. |
 | `GROOT_TIMEZONE` | required | Your time zone, e.g. `Asia/Kolkata`. |
 | `GROOT_HOST` / `GROOT_PORT` | `127.0.0.1` / `8765` | Where the service listens (local addresses only). |
 | `GROOT_SERVICE_URL` | empty | Use a Groot on another machine (https). The helper then doesn't start a local one. |
@@ -492,11 +497,10 @@ All in `.env` (see `.env.example`).
 
 ## 21. Not built (on purpose, or yet)
 
-- Signing in to an MCP server through the browser (OAuth). Servers you add take a token as an env value or header for now.
 - Drafting or changing mail. Sending is off unless you turn it on, and every message is a proposal.
 - Step-by-step progress from inside a background run: it shows how long it has run and its limit, then the report.
 - Devices (lights, locks): later, as a separate server marked `physical`.
-- Steps on a Mac other than the one running the helper, or in the menu bar or the Dock.
+- Steps on a Mac other than the one running the helper, or in the Dock.
 - Looking at the screen on its own: always-on perception is out for good.
 - Direct web fetching by Groot. Confirmed background runs can use public search.
 - Reconnecting a crashed tool server without restarting the service.

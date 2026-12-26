@@ -631,6 +631,11 @@ class Settings(BaseSettings):
         return self.data_dir / "chatgpt-auth.json"
 
     @property
+    def mcp_auth_dir(self) -> Path:
+        """Browser sign-ins to MCP servers you added: one owner-only file each."""
+        return self.data_dir / "mcp-auth"
+
+    @property
     def added_servers_path(self) -> Path:
         """The MCP servers you added, and which servers you turned off (owner-only)."""
         return self.data_dir / "servers.toml"

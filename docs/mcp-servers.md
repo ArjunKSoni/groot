@@ -41,6 +41,31 @@ groot mcp list
 
 Restart `groot serve` after a change from the command line.
 
+## Servers that sign in through the browser
+
+Some hosted servers ask you to log in (OAuth) instead of taking a token. In
+**Add Server** → **Custom**, choose **A web address**, enter it and tick
+**Signs in through the browser**. **Save** opens your browser at the server's
+own sign-in page: log in and approve, and Groot restarts the service with it
+and lists its tools. No terminal needed. Its card then shows whether you are
+signed in, with **Sign In Again** and **Sign Out**.
+
+From the command line:
+
+```sh
+groot mcp add tracker --url https://mcp.example.com/mcp --oauth
+groot mcp login tracker     # opens the browser; waits up to 5 minutes
+groot mcp logout tracker    # forgets the sign-in
+```
+
+Groot registers itself with the server's sign-in service the first time, then
+keeps the tokens owner-only in `~/.groot/mcp-auth/<name>.json`, refreshing them
+when they expire. They are never listed or logged, and removing the server
+deletes them. A server that isn't signed in, or whose sign-in has run out for
+good, is skipped with a note to sign in from Settings: the service never opens
+your browser by itself. The browser's answer comes back to
+`http://127.0.0.1:8767/callback`, so that port must be free while you sign in.
+
 ## Web search
 
 Groot can't look anything up on the web by itself. The **Web search** preset
@@ -126,6 +151,5 @@ args or url, and the env or header names with hints). It appears under
 
 ## Not yet
 
-Servers that sign in through the browser (OAuth), such as some hosted
-Microsoft and Atlassian servers, aren't supported yet. Use one that takes a
-token.
+Servers that only speak the older SSE transport aren't supported: Groot
+connects to a web address with Streamable HTTP.

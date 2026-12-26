@@ -55,7 +55,7 @@ class Services:
 @asynccontextmanager
 async def open_hub(settings: Settings) -> AsyncIterator[ToolHub]:
     registry = load_registry(settings.servers_file, settings.added_servers_path)
-    async with ToolHub.from_specs(registry.active()) as hub:
+    async with ToolHub.from_specs(registry.active(), auth_dir=settings.mcp_auth_dir) as hub:
         for name, reason in hub.problems.items():
             # Names and reasons only: never a server's env or headers.
             log.warning("skipped MCP server or tool %s: %s", name, reason)

@@ -140,7 +140,10 @@ one exception to running what a model writes is the sandbox of code mode.
 - A server the user adds gets only its own env (never `GROOT_*`), runs from the
   home directory, has 30 s to answer and is skipped, not fatal, if it fails. Its
   secrets live only in owner-only `~/.groot/servers.toml`, travel to the CLI on
-  stdin and are never listed or logged: only their names.
+  stdin and are never listed or logged: only their names. A web address server
+  that signs in through the browser keeps its tokens owner-only in
+  `~/.groot/mcp-auth/` (`tools/oauth.py`); only `groot mcp login` (Settings'
+  Sign in button) ever opens the browser.
 - Google scopes stay read-only (`integrations/google/oauth.py`), except
   `calendar.events` when holds or event changes are on, and `gmail.send` when
   sending is on. Each is asked for only while its setting is on.

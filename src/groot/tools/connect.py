@@ -46,18 +46,21 @@ async def open_client(
     target: ClientTarget,
     *,
     headers: Mapping[str, str] | None = None,
+    auth: httpx2.Auth | None = None,
     answer_seconds: float | None = None,
 ) -> AsyncIterator[Client]:
-    """A connected client. Headers go with every request to a web address.
+    """A connected client. Headers go with every request to a web address, and
+    `auth` (a browser sign-in's tokens, `tools/oauth.py`) signs each one.
 
     `answer_seconds` bounds each reply; None keeps the SDK's default.
     """
     async with AsyncExitStack() as stack:
         server: ClientTarget | Transport = target
-        if isinstance(target, str) and headers:
+        if isinstance(target, str) and (headers or auth):
             http = await stack.enter_async_context(
                 httpx2.AsyncClient(
-                    headers=dict(headers),
+                    headers=dict(headers or {}),
+                    auth=auth,
                     timeout=httpx2.Timeout(answer_seconds or 30.0, read=READ_TIMEOUT),
                 )
             )

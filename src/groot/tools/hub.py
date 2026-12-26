@@ -12,15 +12,18 @@ import re
 from collections.abc import Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 
+import httpx2
 from mcp import Client, MCPError
 from mcp.types import ImageContent, TextContent
 
 from groot.domain.permissions import PermissionLevel
-from groot.errors import ConfigError, ToolError
+from groot.errors import AuthError, ConfigError, ToolError
 from groot.llm.base import ImageInput, ToolSpec
+from groot.tools import oauth
 from groot.tools.connect import ClientTarget, client_target, open_client
 from groot.tools.registry import ServerSpec
 
@@ -71,8 +74,12 @@ _RUNS_UNASKED = frozenset({PermissionLevel.READ, PermissionLevel.PRIVATE_WRITE})
 
 
 class ToolHub:
-    def __init__(self, servers: Sequence[tuple[ServerSpec, ClientTarget]]) -> None:
+    def __init__(
+        self, servers: Sequence[tuple[ServerSpec, ClientTarget]], *, auth_dir: Path | None = None
+    ) -> None:
+        """`auth_dir` holds the browser sign-ins of servers you added."""
         self._servers = servers
+        self._auth_dir = auth_dir
         self._clients: dict[str, Client] = {}
         self._tools: dict[str, RegisteredTool] = {}
         self._stack = AsyncExitStack()
@@ -80,8 +87,8 @@ class ToolHub:
         self.problems: dict[str, str] = {}
 
     @classmethod
-    def from_specs(cls, specs: Sequence[ServerSpec]) -> Self:
-        return cls([(spec, client_target(spec)) for spec in specs])
+    def from_specs(cls, specs: Sequence[ServerSpec], *, auth_dir: Path | None = None) -> Self:
+        return cls([(spec, client_target(spec)) for spec in specs], auth_dir=auth_dir)
 
     async def __aenter__(self) -> Self:
         try:
@@ -104,7 +111,12 @@ class ToolHub:
         stack = AsyncExitStack()
         try:
             client = await stack.enter_async_context(
-                open_client(target, headers=spec.headers, answer_seconds=ADDED_TIMEOUT)
+                open_client(
+                    target,
+                    headers=spec.headers,
+                    auth=self._signer(spec),
+                    answer_seconds=ADDED_TIMEOUT,
+                )
             )
             await self._register_tools(spec, client)
         except Exception as exc:
@@ -113,6 +125,15 @@ class ToolHub:
             return
         self._clients[spec.name] = client
         self._stack.push_async_callback(stack.aclose)
+
+    def _signer(self, spec: ServerSpec) -> httpx2.Auth | None:
+        """A browser sign-in's tokens for the server, if it uses one. Not signed
+        in: it is skipped before it is contacted."""
+        if spec.auth != "oauth":
+            return None
+        if self._auth_dir is None or not oauth.signed_in(self._auth_dir, spec.name):
+            raise AuthError(f"not signed in to {spec.name}: sign in from Settings → MCP Servers")
+        return oauth.provider(spec, self._auth_dir)
 
     async def __aexit__(
         self,
