@@ -55,6 +55,12 @@ Restart `groot serve` after a change from the command line.
 Long results are cut at 20,000 characters and tool descriptions at 1,000, so
 one chatty server can't crowd out the rest.
 
+Once the servers you added have more than about ten tools, the model sees one
+line for each and calls them from code it writes, which runs in a sandbox. Code
+gets long results whole and returns only what answers the question. The levels
+you chose hold there too: a tool that asks first still asks. See
+[code-mode.md](code-mode.md).
+
 ## Your file
 
 `~/.groot/servers.toml` (owner-only) is written by Groot, but it's plain TOML:

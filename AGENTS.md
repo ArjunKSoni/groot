@@ -39,6 +39,20 @@ without that check. A server the user adds can only be `read`,
 as `irreversible_write`, and its results always count as untrusted. A server's
 `readOnlyHint` is shown to the user when they choose, never used as a level.
 
+### Code Mode Adds A Way, Never A Power
+
+Once the servers the user added have many tools, the model calls them from
+Python it writes with `run_code` (`agent/code.py`), instead of having every
+definition listed. Every call from code goes through `_execute` in the loop like
+a direct one: never give code a function that skips it. `local_control`,
+`local_input` and `internal_tools` are never callable from code. The code runs
+only in `tools/sandbox.py`, the one module that imports Monty: no files,
+network, environment or processes. When the sandbox can't start, the tools are
+listed as before; never fall back to a weaker one. Groot's own tools, the Mac's
+above all, stay listed directly. Before changing what is listed or the
+instructions for code, run `benchmarks/live_model.py`: Mac tasks must not get
+slower (`docs/code-mode.md`).
+
 ### The Rules Layer Is The Only Route To Personal Data
 
 The model never calls Google's tools. It calls the rules server, which queries
@@ -107,7 +121,8 @@ in memory, simple commitments in to-dos and timed nudges in reminders. Workspace
 reads and reports are untrusted data. Local edits must remain reversible.
 Starting and cancelling an agent are confirmed actions. Keep worker inputs
 explicit, file reads scoped, web search opt-in and code changes as proposed
-patches. Never execute agent output or let the model select a shell command.
+patches. Never execute agent output or let the model select a shell command. The
+one exception to running what a model writes is the sandbox of code mode.
 
 ### Security Invariants
 
@@ -176,7 +191,8 @@ fix the cause. Remove unused code instead of commenting it out.
 - `config/` — the server registry, MCP presets, the example rulebook and the offline fixtures.
 - `clients/` — thin clients: the macOS hold-to-talk helper (`clients/macos`).
 - `deploy/` — the launchd user service (laptop) and Docker compose (always-on box).
-- `docs/` — architecture, features, Google setup and one guide per area (mail, voice, always-on, holds, events and email, control, MCP servers).
+- `docs/` — architecture, features, Google setup and one guide per area (mail, voice, always-on, holds, events and email, control, MCP servers, code mode).
+- `benchmarks/` — what Groot itself adds (`control_latency.py`) and the real model's speed, tokens and right answers (`live_model.py`, uses the model account).
 - `tests/` — pytest, async tests via the anyio plugin.
 
 ---

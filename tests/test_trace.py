@@ -323,6 +323,10 @@ def test_steps_say_what_happened_in_plain_words(
     [
         ("Authorization: Bearer abc.def.ghijklmnop", "Bearer [redacted]", "ghijklmnop"),
         ("api_key=XYZ123456", "api_key=[redacted]", "XYZ123456"),
+        ("login(password='hunter 2', n=1)", "password='[redacted]', n=1", "hunter"),
+        ('jar = {"x_cookie": "abc123"}', '"x_cookie": "[redacted]"', "abc123"),
+        ("{'token': 'it\\'s me'}", "{'token': '[redacted]'}", "me"),
+        ("author = 'Priya'", "author = 'Priya'", "[redacted]"),
         ("token ghp_abcdefghijklmnopqrstuvwxyz0123", "[api key]", "ghp_abc"),
         ("mail raj.kumar@example.com", "r***@example.com", "raj.kumar"),
         ("pay 4111-1111-1111-1111", "[card number]", "4111"),

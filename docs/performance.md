@@ -86,6 +86,18 @@ simulated Mac at 0.45 s a step, the mean of three runs each:
 | Search the page in front | 7.5 s, 3 rounds | 5.1 s, 2 rounds |
 | "Open the third video" | 4.8 s, 2 rounds | 2.6 s, 1 round |
 
+`benchmarks/live_model.py` asks a real model the same tasks under different
+ways of offering it tools, back to back, and compares speed, tokens and right
+answers. It uses your model account, but none of your data:
+
+```sh
+uv run --with pillow python benchmarks/live_model.py --tasks mac --variants own,all,code
+```
+
+With a 59-tool server added, listing its tools made every Mac question 0.30 s
+slower. [Code mode](code-mode.md) brings that to 0.09 s, which can't be told
+apart from none, and answers questions to that server in 5.2 s instead of 6.8 s.
+
 Finding a control by name in a window of 2,000 elements went from 0.37 s to
 0.18 s, and finding that there is none from 3.7 s to 0.2 to 0.7 s.
 

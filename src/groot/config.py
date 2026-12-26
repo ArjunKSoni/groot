@@ -203,6 +203,12 @@ class Settings(BaseSettings):
     servers_file: Path = setting(
         REPO_ROOT / "config" / "servers.toml", group="Advanced", help="The tool server registry."
     )
+    code_mode: bool = setting(
+        True,
+        group="Advanced",
+        help="Reach the tools of MCP servers you add from sandboxed code, so many of them "
+        "don't slow Groot down.",
+    )
     # The journal (storage/journal.py): each question and its answer in two short,
     # redacted lines, so a new conversation knows what came before it.
     journal_days: int = setting(
@@ -601,6 +607,11 @@ class Settings(BaseSettings):
     def added_servers_path(self) -> Path:
         """The MCP servers you added, and which servers you turned off (owner-only)."""
         return self.data_dir / "servers.toml"
+
+    @property
+    def sandbox_path(self) -> Path:
+        """What starts the interpreter code mode runs in (tools/sandbox.py)."""
+        return self.data_dir / "sandbox"
 
     @property
     def rulebook_path(self) -> Path:
