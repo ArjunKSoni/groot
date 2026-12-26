@@ -17,6 +17,7 @@ from groot.bootstrap import Services, open_services
 from groot.config import Settings
 from groot.core.actions import ActionError, ActionResult
 from groot.core.events import EventResult, JobName, Proposal, TimerEvent, UserMessage
+from groot.core.finished import FinishedWork
 from groot.core.history import HistoryEntry
 from groot.core.scheduler import Scheduler, schedules_from
 from groot.errors import GrootError, ToolError
@@ -186,6 +187,25 @@ def create_app(settings: Settings, services_factory: ServicesFactory = open_serv
     async def list_tasks(svc: Svc) -> dict[str, Any]:
         """Queued, running and recent tasks with their notes, and saved context."""
         return await svc.tasks.listing()
+
+    @app.post(
+        "/tasks/{task_id}/stop", dependencies=protected, status_code=status.HTTP_204_NO_CONTENT
+    )
+    async def stop_task(task_id: str, svc: Svc) -> Response:
+        """Stop work that goes on in the background."""
+        if not svc.handler.stop_work(task_id):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "nothing by that id is running")
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.get("/finished", dependencies=protected)
+    async def next_finished(
+        svc: Svc,
+        device: Annotated[str, Query(pattern=r"^[0-9a-f]{32}$")],
+        after: str | None = None,
+        wait: Annotated[float, Query(ge=0, le=60)] = 0,
+    ) -> FinishedWork | None:
+        """The next answer to tell the user, once work in the background has one."""
+        return await svc.finished.next(device, after=after, wait=wait)
 
     @app.get("/todos", dependencies=protected)
     async def list_todos(svc: Svc) -> list[dict[str, Any]]:

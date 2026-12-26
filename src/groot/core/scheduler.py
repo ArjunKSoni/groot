@@ -1,6 +1,8 @@
 """The timer: a second event source. Fires TimerEvents into handle(event).
 
-A run missed while the machine slept fires once on wake, not once per miss.
+Jobs don't wait for each other: a reminder is on time while a briefing is written. One
+that still runs when it is due again is left to finish. A run missed while the machine
+slept fires once on wake, not once per miss.
 """
 
 import asyncio
@@ -92,14 +94,22 @@ class Scheduler:
         due = {s: s.next_after(self.now()) for s in self._schedules}
         for schedule, when in due.items():
             log.info("timer: %s next at %s", schedule.job, when.isoformat(timespec="minutes"))
-        while due:
-            schedule, when = min(due.items(), key=lambda item: item[1])
-            wait = (when - self.now()).total_seconds()
-            if wait > 0:
-                await self._sleep(min(wait, MAX_NAP.total_seconds()))
-                continue
-            await self._run_job(schedule.job)
-            due[schedule] = schedule.next_after(self.now())
+        running: dict[JobName, asyncio.Task[None]] = {}
+        try:
+            while due:
+                schedule, when = min(due.items(), key=lambda item: item[1])
+                wait = (when - self.now()).total_seconds()
+                if wait > 0:
+                    await self._sleep(min(wait, MAX_NAP.total_seconds()))
+                    continue
+                before = running.get(schedule.job)
+                if before is None or before.done():
+                    running[schedule.job] = asyncio.create_task(self._run_job(schedule.job))
+                due[schedule] = schedule.next_after(self.now())
+        finally:
+            for task in running.values():
+                task.cancel()
+            await asyncio.gather(*running.values(), return_exceptions=True)
 
     async def _run_job(self, job: JobName) -> None:
         try:

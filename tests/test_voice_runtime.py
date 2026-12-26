@@ -160,6 +160,8 @@ class Device:
         self.reply: dict[str, Any] = {"answer": "Done", "proposals": [{"id": "p"}]}
         # Sentences the service streams before its result.
         self.streamed: list[str] = []
+        # What ended in the background, as the service would hand it over.
+        self.ended: queue.Queue[dict[str, Any]] = queue.Queue()
         self.runtime = VoiceRuntime(
             settings,
             Engines(
@@ -197,6 +199,17 @@ class Device:
         self.prepared.set()
         if self.unreachable:
             raise GrootError("the service is not running")
+
+    def finished(self, after: str | None) -> dict[str, Any] | None:
+        try:
+            return self.ended.get(timeout=0.02)
+        except queue.Empty:
+            return None
+
+    def finish(self, answer: str, *, client: str = "voice") -> None:
+        """Work that was asked for from `client` ends in the background."""
+        result = {"answer": answer, "proposals": [], "speak": True}
+        self.ended.put({"id": answer, "question": "Q", "client": client, "result": result})
 
     def command(self, command: str, **fields: object) -> None:
         self.runtime.handle({"command": command, **fields})
@@ -1300,6 +1313,22 @@ def test_a_new_command_replaces_the_running_task_at_once(settings: Settings) -> 
     assert not [text for text, _ in device.speaker.speech if "Stopped" in text]
 
 
+def test_the_running_task_only_makes_way_for_a_new_command(settings: Settings) -> None:
+    # Arrange
+    device = Switching(settings)
+    device.mic.say("Groot, what is on tomorrow?")
+    device.mic.say("open Slack", silence=30)
+
+    # Act
+    device.command("arm")
+    device.sent.wait(5)
+    device.runtime.close()
+
+    # Assert
+    steer = device.requests[1]
+    assert (steer["steer"], steer["make_way"]) == (True, True)
+
+
 def test_an_armed_task_runs_without_the_thinking_chime(
     device: Device, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1314,6 +1343,189 @@ def test_an_armed_task_runs_without_the_thinking_chime(
 
     # Assert
     assert Cue.HEARD not in cues
+
+
+def steered(device: Device) -> dict[str, object]:
+    """What was said to the question that was being worked on."""
+    for _ in range(300):
+        if found := [r for r in device.requests if r.get("steer")]:
+            return found[0]
+        time.sleep(0.01)
+    raise AssertionError("the service was told nothing")
+
+
+def held_question(device: Device) -> None:
+    """A held question the service is still working on."""
+    device.delay.clear()
+    device.command("hold_start")
+    device.mic.say("what is on tomorrow?", silence=0)
+    device.wait("level")
+    device.command("hold_end")
+    device.sent.wait(3)
+
+
+def test_holding_to_talk_again_lets_the_last_question_go_on(device: Device) -> None:
+    # Arrange
+    held_question(device)
+
+    # Act
+    device.command("hold_start")
+
+    # Assert
+    assert steered(device)["make_way"] is True
+
+
+def test_a_typed_question_lets_the_spoken_one_go_on(device: Device) -> None:
+    # Arrange
+    held_question(device)
+
+    # Act
+    device.command("pause")
+
+    # Assert
+    assert steered(device)["make_way"] is True
+
+
+@pytest.mark.parametrize("asked_again", [False, True])
+def test_esc_ends_the_work_for_good(device: Device, asked_again: bool) -> None:
+    # Arrange
+    held_question(device)
+    if asked_again:
+        # The question before this one made way. Esc is for this one.
+        device.command("hold_start")
+        steered(device)
+        device.requests.clear()
+        device.sent.clear()
+        held_question(device)
+
+    # Act
+    device.command("stop")
+
+    # Assert
+    assert steered(device)["make_way"] is False
+
+
+# What went on in the background
+
+
+def test_finished_work_is_shown_and_said_when_nobody_is_talking(device: Device) -> None:
+    # Arrange
+    device.runtime.ready()
+
+    # Act
+    device.finish("It is 92.")
+    shown = device.wait("finished")
+
+    # Assert
+    assert shown["reply"]["answer"] == "It is 92."
+    assert device.speaker.said("It is 92.")
+    assert device.wait("idle")
+
+
+def test_the_answer_to_a_typed_question_is_shown_and_not_said(device: Device) -> None:
+    # Arrange
+    device.runtime.ready()
+
+    # Act
+    device.finish("Typed.", client="helper")
+    device.wait("finished")
+    device.finish("Spoken.")
+
+    # Assert
+    assert device.speaker.said("Spoken.")
+
+
+def test_finished_work_is_never_said_over_the_user(device: Device) -> None:
+    # Arrange
+    device.runtime.ready()
+    device.command("hold_start")
+    device.mic.say("what is on tomorrow?", silence=0)
+    device.wait("level")
+
+    # Act
+    device.finish("It is 92.")
+    device.wait("finished")
+    time.sleep(0.3)
+    while_talking = device.speaker.text
+    device.command("hold_end")
+
+    # Assert
+    assert while_talking == ""
+    assert device.speaker.said("Done\nNothing has run yet: it waits for your OK. It is 92.")
+
+
+def test_an_armed_groot_says_it_and_then_listens_for_a_reply(device: Device) -> None:
+    # Arrange
+    device.reply = {"answer": "Tuesday."}
+    device.runtime.ready()
+    device.command("arm")
+    device.wait("armed")
+    device.mic.after_answer("And the euro?")
+
+    # Act
+    device.finish("It is 92.")
+
+    # Assert
+    assert device.speaker.said("It is 92. Tuesday.")
+    (asked,) = device.requests
+    # Said out of the blue, so what follows may be to someone else.
+    assert (asked["text"], asked["overhearing"]) == ("And the euro?", True)
+
+
+def test_it_is_said_between_two_questions_of_a_conversation(device: Device) -> None:
+    # Arrange
+    device.reply = {"answer": "Tuesday."}
+    device.runtime.ready()
+    device.mic.say("Groot, what day is it?")
+    device.command("arm")
+    device.wait("speaking")
+    device.wait("listening")
+
+    # Act
+    device.finish("It is 92.")
+
+    # Assert
+    assert device.speaker.said("Tuesday. It is 92.")
+
+
+def test_it_waits_while_a_typed_question_is_answered(device: Device) -> None:
+    # Arrange
+    device.runtime.ready()
+    device.command("pause")
+
+    # Act
+    device.finish("It is 92.")
+    device.wait("finished")
+    time.sleep(0.3)
+    meanwhile = device.speaker.text
+    device.command("resume")
+
+    # Assert
+    assert meanwhile == ""
+    assert device.speaker.said("It is 92.")
+
+
+def test_it_keeps_asking_while_the_service_is_away(
+    device: Device, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    monkeypatch.setattr(runtime, "RETRY_SECONDS", 0.01)
+    answers = iter([GrootError("not running"), GrootError("not running")])
+    ask = device.finished
+
+    def finished(after: str | None) -> dict[str, Any] | None:
+        if (failure := next(answers, None)) is not None:
+            raise failure
+        return ask(after)
+
+    monkeypatch.setattr(device, "finished", finished)
+
+    # Act
+    device.runtime.ready()
+    device.finish("It is 92.")
+
+    # Assert
+    assert device.speaker.said("It is 92.")
 
 
 def test_esc_stops_the_run_on_the_service_too(device: Device) -> None:

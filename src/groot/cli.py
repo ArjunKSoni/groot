@@ -17,7 +17,7 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, get_args
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from pydantic import ValidationError
 
@@ -79,7 +79,14 @@ def cmd_serve(settings: Settings, _: argparse.Namespace) -> None:
 
     log_to_stderr()
     # No log config of uvicorn's own: its lines go through the format above.
-    uvicorn.run(create_app(settings), host=settings.host, port=settings.port, log_config=None)
+    uvicorn.run(
+        create_app(settings),
+        host=settings.host,
+        port=settings.port,
+        log_config=None,
+        # A client waiting to hear of finished work must not hold up a restart.
+        timeout_graceful_shutdown=2,
+    )
 
 
 def cmd_google_login(settings: Settings, _: argparse.Namespace) -> None:
@@ -165,7 +172,10 @@ def cmd_ask(settings: Settings, args: argparse.Namespace) -> None:
         "new_conversation": args.new,
         "in_session": args.session,
         "steer": args.steer,
+        "make_way": args.make_way,
     }
+    if args.background:
+        event["device"] = client.device_id(settings)
     if args.screen:
         event["screen"] = client.take_screen(args.screen)
     body = _ask(settings, event, as_json=args.json)
@@ -333,6 +343,10 @@ def cmd_todos(settings: Settings, args: argparse.Namespace) -> None:
 
 
 def cmd_tasks(settings: Settings, args: argparse.Namespace) -> None:
+    if args.action == "stop":
+        client.request(settings, "POST", f"/tasks/{quote(args.task_id, safe='')}/stop")
+        print("Stopped.")
+        return
     board: dict[str, Any] = client.request(settings, "GET", "/tasks")
     if args.json:
         print(json.dumps(board))
@@ -927,6 +941,16 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="say it to the running task (stop, pause, continue, a correction, then ...)",
     )
+    ask.add_argument(
+        "--make-way",
+        action="store_true",
+        help="with --steer: let the running task go on in the background if it can, else stop it",
+    )
+    ask.add_argument(
+        "--background",
+        action="store_true",
+        help="long work may go on without you: `groot voice` on this machine tells how it ended",
+    )
     ask.add_argument("--new", action="store_true", help="start fresh, not a follow-up")
     ask.add_argument(
         "--session",
@@ -961,6 +985,9 @@ def _parser() -> argparse.ArgumentParser:
     todos.add_argument("--json", action="store_true", help="machine-readable, for the helper")
     tasks = sub.add_parser("tasks", help="queued, running and recent tasks, with notes")
     tasks.add_argument("--json", action="store_true", help="machine-readable, for the helper")
+    tasks_sub = tasks.add_subparsers(dest="action")
+    tasks_stop = tasks_sub.add_parser("stop", help="stop one that goes on in the background")
+    tasks_stop.add_argument("task_id")
     todo_done = sub.add_parser("todo-done", help="mark a to-do done")
     todo_done.add_argument("todo_id")
     memory = sub.add_parser("memory", help="what Groot has learned about you")

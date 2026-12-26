@@ -11,8 +11,9 @@ from datetime import datetime
 from enum import StrEnum
 
 from groot.agent.asked import asked_for
+from groot.agent.background import BACKGROUND_WORK, BACKGROUND_WORK_SPEC, Background, Front
 from groot.agent.code import RUN_CODE, CodeMode
-from groot.agent.code_run import Call, Ran
+from groot.agent.code_run import HANDS_ON, Call, Ran
 from groot.agent.instant import Instant, is_browser
 from groot.agent.made import (
     PRETENDED,
@@ -177,7 +178,7 @@ _TOO_MANY = (
 _NOBODY_THERE = "Not run: this runs on a timer, and nobody is there to say yes to a change."
 # How long making a tool may take in all, so that the client is still waiting.
 WRITING_SECONDS = 300.0
-_WRITING = "I'm writing a tool for that. It can take a minute."
+_WRITING = "I'm writing a tool for that."
 _TOO_SLOW = (
     f"Nothing was saved: writing it took over {WRITING_SECONDS / 60:.0f} minutes. The user can "
     "pick a quicker model or less effort in Settings, Made by Groot."
@@ -188,6 +189,11 @@ _NO_WRITER = (
 )
 _ONE_TOOL = "Not made: one tool per question. Ask the user before making or changing another."
 _LEARNED_LATER = "It will be saved shortly, from the user's own words. Just say “Noted.”"
+# What a run in the background is told when it wants to act where the user is.
+_AWAY = (
+    "Not done: you work in the background now, and the user is doing something else on their "
+    "Mac. Do what you can without it, then tell them what is left and that they can ask for it."
+)
 RELEASE_ALL = "release_all"
 # Internal: ends whatever step the helper is doing for a run the user stopped.
 INTERRUPT = "interrupt"
@@ -197,6 +203,7 @@ _FRONT_APP = re.compile(r"Front app: (.+)\.$")
 # What the trace is handed of a result, which it redacts and cuts further.
 TRACED_CHARS = 20_000
 COMPUTER = "computer"
+SCREENSHOT = f"{COMPUTER}{SEPARATOR}screenshot"
 REMEMBER = "memory__remember"
 
 # Words that ask Groot to say something back: such a reply is always spoken.
@@ -235,6 +242,8 @@ class AgentLoop:
         self._learns = learns
         self._code = code
         self._made = made
+        # The runs that go on while the user does something else.
+        self.background = Background()
 
     @property
     def provider(self) -> BaseLLMProvider:
@@ -255,7 +264,8 @@ class AgentLoop:
         if self._made is None:
             tools = [t for t in tools if t.name.partition(SEPARATOR)[0] != TOOLBOX]
         else:
-            tools = sorted([*tools, *self._made.specs], key=lambda spec: spec.name)
+            tools = [*tools, *self._made.specs]
+        tools = sorted([*tools, BACKGROUND_WORK_SPEC], key=lambda spec: spec.name)
         session = self._provider.open_session(
             system=build_system_prompt(
                 profile,
@@ -292,6 +302,7 @@ class AgentLoop:
         say: Say | None = None,
         overhearing: bool = False,
         progress: AgentRun | None = None,
+        front: Front | None = None,
     ) -> AgentRun:
         """Answer one question, the first in `conversation` or a follow-up.
 
@@ -306,7 +317,8 @@ class AgentLoop:
         asking for one. `say`, for a voice client, gets the reply a sentence at
         a time while the model writes it, so speaking starts with the first.
         `overhearing` says the words were heard without Groot's name: when they
-        weren't meant for it, the run ends as OVERHEARD.
+        weren't meant for it, the run ends as OVERHEARD. `front` says whether the
+        user still waits for it, or has turned to something else (agent/background.py).
         """
         image = None
         if screen is not None and screen.image_base64:
@@ -321,6 +333,7 @@ class AgentLoop:
         run = progress if progress is not None else AgentRun()
         state = conversation.state
         steer = steering or Steering()
+        front = front or Front()
         earlier, conversation.notes = conversation.notes, []
         recap, conversation.recap = conversation.recap, ""
         asked = build_user_turn(
@@ -336,7 +349,7 @@ class AgentLoop:
         )
         if look_first and can_control and image is None:
             seen = await self._execute(
-                ToolCall("look-first", f"{COMPUTER}{SEPARATOR}screenshot", {}),
+                ToolCall("look-first", SCREENSHOT, {}),
                 state,
                 run,
                 can_fill=False,
@@ -364,7 +377,7 @@ class AgentLoop:
                 with run.timings.measure(PAUSED):
                     await steer.hold_while_paused()
             if steer.stopped:
-                return await self._stop(run, state, now, request_id, can_control=can_control)
+                return await self._stop(run, state, now, request_id, front, can_control=can_control)
             if corrections := steer.take_corrections():
                 session.add_user_text(build_correction_turn(corrections, now))
                 wanted = "\n".join([wanted, *corrections])
@@ -385,7 +398,7 @@ class AgentLoop:
             elapsed = (time.monotonic() - started) * 1000
             if turn == "stopped":
                 self._trace_model(request_id, rounds, elapsed, status="stopped")
-                return await self._stop(run, state, now, request_id, can_control=can_control)
+                return await self._stop(run, state, now, request_id, front, can_control=can_control)
             if turn == "corrected":
                 # Nothing was added to the transcript: the corrected turn goes next.
                 self._trace_model(request_id, rounds, elapsed, status="redone")
@@ -440,6 +453,7 @@ class AgentLoop:
                     state,
                     run,
                     steer,
+                    front,
                     can_fill=can_fill,
                     can_control=can_control,
                     now=now,
@@ -493,6 +507,7 @@ class AgentLoop:
         state: RunState,
         run: AgentRun,
         steer: Steering,
+        front: Front,
         *,
         can_fill: bool,
         can_control: bool,
@@ -503,6 +518,8 @@ class AgentLoop:
         """One turn's tool calls. Reads that need nothing from each other run
         together; anything else runs in order, and the user's steering is
         looked at before each one."""
+        if not any(self._is_mac_step(call) for call in calls):
+            front.go_on()
 
         def execute(call: ToolCall) -> asyncio.Future[ToolOutcome]:
             if self._code is not None and call.name == RUN_CODE:
@@ -511,11 +528,17 @@ class AgentLoop:
                 )
             if self._made is not None and call.name == MAKE_TOOL:
                 return asyncio.ensure_future(
-                    self._make_tool(self._made, call, state, run, steer, now, request_id, say)
+                    self._make_tool(
+                        self._made, call, state, run, steer, front, now, request_id, say
+                    )
                 )
             if self._made is not None and call.name == RUN_MADE_TOOL:
                 return asyncio.ensure_future(
                     self._run_made_tool(self._made, call, state, run, steer, now, request_id)
+                )
+            if call.name == BACKGROUND_WORK:
+                return asyncio.ensure_future(
+                    self._timed(call, run, request_id, self._background_work(call, state))
                 )
             return asyncio.ensure_future(
                 self._execute(
@@ -547,6 +570,9 @@ class AgentLoop:
             if skipped is not None:
                 outcomes.append(ToolOutcome(call.id, _NOT_RUN[skipped], is_error=True))
                 continue
+            if not self._may_go(call, front):
+                outcomes.append(ToolOutcome(call.id, _AWAY, is_error=True))
+                continue
             # A stop doesn't wait for a long step (a wait, a batch) to end.
             done = await steer.unless_stopped(execute(call))
             if done == "stopped":
@@ -557,7 +583,7 @@ class AgentLoop:
             if run.replied:
                 # Said to a card, but no less theirs than a word to the task.
                 steer.correct(run.replied)
-        if skipped is not None and run.controlled:
+        if skipped is not None and run.controlled and not front.left:
             await self._release(run, state, now, request_id)
         return outcomes
 
@@ -583,20 +609,24 @@ class AgentLoop:
         state: RunState,
         run: AgentRun,
         steer: Steering,
+        front: Front,
         now: datetime,
         request_id: str,
         say: Say | None,
     ) -> ToolOutcome:
         """A tool made for the user: written by the model chosen for that, and saved
-        through the same checks as any change (`_execute`)."""
+        through the same checks as any change (`_execute`). It takes a while, so the
+        user needn't wait for it."""
 
         async def make() -> ToolOutcome:
             if run.made:
                 return ToolOutcome(call.id, _ONE_TOOL, is_error=True)
             try:
                 job = await made.job(call.arguments, now)
-                if say is not None:
-                    say(_WRITING)
+                # Text to type goes with the reply, so a run that has some stays.
+                told = f"{_WRITING} I'll tell you when it's ready."
+                if not front.leave(told, anyway=not run.fills) and say is not None:
+                    say(f"{_WRITING} It can take a minute.")
                 async with asyncio.timeout(WRITING_SECONDS):
                     drafted = await steer.race(
                         self._draft(made, job, call.id, state, run, steer, now, request_id)
@@ -707,6 +737,19 @@ class AgentLoop:
 
         return await self._timed(call, run, request_id, work())
 
+    async def _background_work(self, call: ToolCall, state: RunState) -> ToolOutcome:
+        """The user wants something of what goes on in the background. It hears their
+        own words, never the model's: there they count as the user's."""
+        work_id = str(call.arguments.get("id", ""))
+        if call.arguments.get("do") == "stop":
+            work, done = self.background.stop(work_id), "Stopped"
+        else:
+            words = state.said[state.now_from :]
+            work, done = self.background.pass_on(work_id, words), "Passed on to"
+        if work is None:
+            return ToolOutcome(call.id, "Nothing by that id goes on any more.", is_error=True)
+        return ToolOutcome(call.id, f"{done} “{work.title}”.")
+
     async def run_made(
         self,
         tool_id: str,
@@ -813,6 +856,15 @@ class AgentLoop:
         tool = self._hub.get(call.name)
         return tool is not None and tool.permission is PermissionLevel.LOCAL_CONTROL
 
+    def _may_go(self, call: ToolCall, front: Front) -> bool:
+        """Whether a call can run where the run is now. One that acts on the Mac, or in
+        the user's field, needs them there, and keeps the run in front from then on.
+        Only looking at the screen doesn't."""
+        tool = self._hub.get(call.name)
+        if tool is None or tool.permission not in HANDS_ON:
+            return True
+        return not front.left if call.name == SCREENSHOT else front.hold()
+
     async def _release(
         self, run: AgentRun, state: RunState, now: datetime, request_id: str
     ) -> None:
@@ -837,13 +889,17 @@ class AgentLoop:
         state: RunState,
         now: datetime,
         request_id: str,
+        front: Front,
         *,
         can_control: bool,
     ) -> AgentRun:
+        # In the background it has nothing to do with the Mac: what the helper is doing
+        # now is for something else.
+        there = not front.left
         # The helper ends a wait, a batch or a countdown it is still doing, and
         # lets go of anything held; without it, held inputs are let go here.
-        interrupted = can_control and await self._interrupt()
-        if run.controlled and not interrupted:
+        interrupted = can_control and there and await self._interrupt()
+        if run.controlled and there and not interrupted:
             await self._release(run, state, now, request_id)
         run.must_speak = False
         prefix = QUIET_MARK if run.controlled else ""
@@ -1120,7 +1176,7 @@ class AgentLoop:
             )
 
         if instant.browser_only:
-            seen = await step(ToolCall("instant-look", f"{COMPUTER}{SEPARATOR}screenshot", {}))
+            seen = await step(ToolCall("instant-look", SCREENSHOT, {}))
             front = _FRONT_APP.search(seen.content) if not seen.is_error else None
             if front is None or not is_browser(front[1]):
                 return None

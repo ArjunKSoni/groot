@@ -209,6 +209,16 @@ class Settings(BaseSettings):
         group="Model",
         help="Local Chat Completions port on 127.0.0.1 for text edits.",
     )
+    # Work that isn't on the Mac by then goes on by itself (agent/background.py). Nearly
+    # every answer is there sooner, and every task on the Mac has begun.
+    background_after_seconds: int = setting(
+        10,
+        group="General",
+        help="Work that takes longer goes on in the background, and you hear when it is done. "
+        "0: only work known to be long, such as making a tool.",
+        ge=0,
+        le=600,
+    )
     conversation_minutes: int = setting(
         5,
         group="General",

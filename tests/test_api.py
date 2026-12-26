@@ -14,9 +14,11 @@ from groot.api.auth import create_token
 from groot.bootstrap import Services
 from groot.config import Effort, Settings
 from groot.core.actions import ActionExecutor
+from groot.core.events import JobName
+from groot.core.finished import Finished
 from groot.core.handler import EventHandler
 from groot.core.history import History
-from groot.core.jobs.base import JobResult
+from groot.core.jobs.base import Job, JobResult
 from groot.core.memories import Memories
 from groot.core.tasks import TaskBoard
 from groot.core.todos import TodoList
@@ -106,8 +108,10 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
         async with ToolHub(servers) as hub:
             writes = WriteLog(conn)
             agent = AgentLoop(provider, hub, store, writes=writes, max_rounds=4)
+            finished = Finished()
+            jobs: dict[JobName, Job] = {"morning_briefing": EchoJob()}
             yield Services(
-                handler=EventHandler(s, agent, log, {"morning_briefing": EchoJob()}),
+                handler=EventHandler(s, agent, log, jobs, finished=finished),
                 request_log=log,
                 actions=ActionExecutor(hub, store, ttl=timedelta(minutes=30)),
                 todos=TodoList(hub),
@@ -115,6 +119,7 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
                 history=History(hub, writes, store),
                 memories=Memories(hub),
                 toolbox=Toolbox(hub, agent.made_changed),
+                finished=finished,
             )
 
     create_token(settings.api_token_path)

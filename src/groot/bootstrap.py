@@ -13,6 +13,7 @@ from groot.agent.made import SAVE_TOOL, MadeTools
 from groot.config import Settings
 from groot.core.actions import ActionExecutor
 from groot.core.events import JobName
+from groot.core.finished import Finished
 from groot.core.handler import EventHandler
 from groot.core.history import History
 from groot.core.jobs.base import Job
@@ -56,6 +57,7 @@ class Services:
     history: History
     memories: Memories
     toolbox: Toolbox
+    finished: Finished
 
 
 @asynccontextmanager
@@ -229,10 +231,22 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                         quiet_hours=settings.quiet_window,
                     )
                 board = TaskBoard(hub)
+                finished = Finished()
+                handler = EventHandler(
+                    settings,
+                    agent,
+                    request_log,
+                    jobs,
+                    board,
+                    trace,
+                    journal,
+                    local=local,
+                    finished=finished,
+                )
+                await handler.tell_cut_off()
+                stack.push_async_callback(handler.close)
                 yield Services(
-                    handler=EventHandler(
-                        settings, agent, request_log, jobs, board, trace, journal, local=local
-                    ),
+                    handler=handler,
                     request_log=request_log,
                     actions=ActionExecutor(
                         hub,
@@ -251,6 +265,7 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                         works=made is not None,
                         why_not=_why_none_run(settings, sandbox),
                     ),
+                    finished=finished,
                 )
     finally:
         conn.close()

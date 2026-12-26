@@ -3,7 +3,7 @@
 Groot's own bookkeeping opens a task for each request, queues one said while
 another runs, records the user's corrections, closes it with its outcome and
 drops it when the words were not meant for Groot (the internal tools
-`track_task`, `update_task`, `add_correction` and `drop_task`). The model sees
+`track_task`, `update_task`, `add_correction`, `drop_task` and `cut_off_tasks`). The model sees
 the list and keeps it useful: a better title, progress notes on a long task so
 it can be resumed, and context notes later tasks can reuse.
 
@@ -34,7 +34,12 @@ NoteId = Annotated[str, Field(pattern=r"^n[0-9a-f]{6}$")]
 
 def build_server(store: TaskStore, *, tz: ZoneInfo, retention: timedelta) -> MCPServer:
     server = MCPServer("tasks", instructions="What the user asked Groot to do, and how far it got.")
-    store.close_open(datetime.now(tz))
+    # The user was to be told how these end: now they are told that they were cut off.
+    cut_off = [
+        task.title
+        for task in store.close_open(datetime.now(tz))
+        if task.status is Status.BACKGROUND
+    ]
 
     def shown(task: Task) -> dict[str, Any]:
         return {
@@ -117,6 +122,12 @@ def build_server(store: TaskStore, *, tz: ZoneInfo, retention: timedelta) -> MCP
         if not store.remove(task_id):
             raise ToolError(f"no task {task_id!r}")
         return {"dropped": task_id}
+
+    @server.tool()
+    def cut_off_tasks() -> dict[str, Any]:
+        """Internal: what went on in the background when Groot went away. Told once."""
+        titles, cut_off[:] = list(cut_off), []
+        return {"titles": titles}
 
     @server.tool()
     def add_correction(task_id: TaskId, text: str) -> dict[str, Any]:

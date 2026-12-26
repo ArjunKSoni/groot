@@ -33,6 +33,12 @@ class UserMessage(BaseModel):
     # Said while a task was running, to that task: a stop, a pause, a
     # correction or something to do next. Never starts a task of its own.
     steer: bool = False
+    # With `steer`: only because the user has something else to say. The task goes on
+    # in the background if it can, and stops if it can't.
+    make_way: bool = False
+    # Where the user can be told of work that goes on in the background: the device
+    # whose voice runtime asks for it (core/finished.py). Without it, none does.
+    device: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     # A voice turn and its steers share this id. A late stop must never
     # interrupt a different turn, even on the same device.
     voice_turn: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")

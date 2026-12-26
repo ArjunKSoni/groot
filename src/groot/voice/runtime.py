@@ -22,6 +22,9 @@ drives it.
 - While an awake Groot speaks, the microphone stays open:
   Groot keeps speaking through noise and other speech, and stops to listen
   only at a stop phrase or the wake phrase (`barge.py`).
+- Long work goes on in the background, so Groot is free for the next question.
+  How it ended is shown at once and said when nobody is talking: never over the
+  user or an answer.
 """
 
 import contextlib
@@ -62,6 +65,8 @@ READ_TIMEOUT = 0.2
 FRAME_TIMEOUT = 3.0
 WAKE_RETRY_DELAYS = (0.25, 1.0, 2.0)
 JOIN_SECONDS = 5.0
+# Between two tries to hear of finished work while the service is away.
+RETRY_SECONDS = 3.0
 
 Emit = Callable[[dict[str, Any]], None]
 
@@ -71,7 +76,7 @@ Say = Callable[[str], None]
 
 class Service(Protocol):
     """What the runtime needs from Groot: asking, starting a conversation afresh,
-    and saying that a question is on its way."""
+    saying that a question is on its way, and hearing how background work ended."""
 
     def ask(self, event: dict[str, object], say: Say | None = None) -> dict[str, Any]:
         """The whole result. `say`, when given, gets each sentence of a spoken
@@ -82,12 +87,18 @@ class Service(Protocol):
 
     def prepare(self, *, in_session: bool) -> None: ...
 
+    def finished(self, after: str | None) -> dict[str, Any] | None:
+        """The next work that ended in the background, waiting a while for one.
+        `after` is the last one that was told."""
+        ...
+
 
 class HttpService:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
 
     def ask(self, event: dict[str, object], say: Say | None = None) -> dict[str, Any]:
+        event = event | {"device": client.device_id(self._settings)}
         if say is None:
             return client.ask(self._settings, event)
         return client.ask_streaming(self._settings, event, say)
@@ -99,6 +110,9 @@ class HttpService:
         client.request(
             self._settings, "POST", "/conversation/prepare", {"in_session": in_session}, timeout=3
         )
+
+    def finished(self, after: str | None) -> dict[str, Any] | None:
+        return client.next_finished(self._settings, after)
 
 
 class Spoken:
@@ -177,6 +191,10 @@ class _Stopped(VoiceError):
     """The current activity was ended: disarmed, or replaced by a new question."""
 
 
+class _News(Exception):
+    """Nobody is talking, and there is something to tell the user."""
+
+
 class VoiceRuntime:
     def __init__(
         self,
@@ -216,6 +234,11 @@ class VoiceRuntime:
         self._ended = False
         # A new command said while a task ran: asked as soon as that task stops.
         self._switch_to: str | None = None
+        # What ended in the background and is still to be said aloud.
+        self._news: deque[str] = deque()
+        self._closed = threading.Event()
+        # The activity was ended for a new question: what the last one asked for goes on.
+        self._replaced = False
         self._paused = False
         self._needs_reset = False
         # What hearing the latest question took, in ms, sent with it for `groot perf`.
@@ -229,6 +252,7 @@ class VoiceRuntime:
     def ready(self) -> None:
         """Only start listening once we own the control socket."""
         self._emit({"event": "ready", "armed": False})
+        self._background(self._hear_of_finished)
         if self._settings.voice_arm_at_start:
             self.handle({"command": "arm"})
 
@@ -282,7 +306,7 @@ class VoiceRuntime:
             case "pause":
                 # A typed Mac request temporarily owns the control endpoint.
                 armed = self.armed
-                self._end_activity()
+                self._end_activity(replaced=True)
                 self.armed = armed
                 self._paused = True
                 self._set("paused")
@@ -320,6 +344,7 @@ class VoiceRuntime:
                 raise VoiceError("unknown voice command")
 
     def close(self) -> None:
+        self._closed.set()
         with (
             self._lock,
             contextlib.closing(self._engines.synthesizer),
@@ -328,7 +353,7 @@ class VoiceRuntime:
             self._end_activity()
 
     def _start(self, activity: Callable[[], None], *, armed: bool) -> None:
-        self._end_activity()
+        self._end_activity(replaced=True)
         self._cancel.clear()
         self._stop_answer.clear()
         self._hold_end.clear()
@@ -339,7 +364,8 @@ class VoiceRuntime:
         self.state = "armed" if armed else "listening"
         self._activity.start()
 
-    def _end_activity(self) -> None:
+    def _end_activity(self, *, replaced: bool = False) -> None:
+        self._replaced = replaced
         self._cancel.set()
         self._stop_answer.set()
         self._hold_end.set()
@@ -351,6 +377,7 @@ class VoiceRuntime:
             if self._activity.is_alive():
                 raise VoiceError("the previous voice request is still stopping")
         self._activity = None
+        self._replaced = False
         _discard(self._hold_screen)
         self._hold_screen = None
 
@@ -375,6 +402,52 @@ class VoiceRuntime:
                 self._emit({"event": "error", "message": str(exc)})
 
         threading.Thread(target=run, daemon=True).start()
+
+    # Work that went on in the background
+
+    def _hear_of_finished(self) -> None:
+        """Hears how work in the background ended, for as long as the runtime runs. The
+        client shows it; what was asked aloud here is also said."""
+        told: str | None = None
+        while not self._closed.is_set():
+            try:
+                work = self._service.finished(told)
+            except GrootError:
+                # The service is away or starting: asking a question says so.
+                self._closed.wait(RETRY_SECONDS)
+                continue
+            if work is None:
+                continue
+            told, reply = work["id"], work["result"]
+            self._emit({"event": "finished", "text": work["question"], "reply": reply})
+            spoken = client.spoken_reply(reply)
+            if spoken and work["client"] in ("", self._abilities.name):
+                self._news.append(spoken)
+                self._background(self._tell_when_quiet)
+
+    def _tell_when_quiet(self) -> None:
+        """Has the news said once nothing else is. While armed, the listening loop says
+        it itself (`_News`)."""
+        while self._news and not self._closed.is_set():
+            with self._lock:
+                busy = self._activity is not None and self._activity.is_alive()
+                if not (busy or self.armed or self._paused):
+                    self._start(self._tell_news, armed=False)
+                    return
+            self._closed.wait(READ_TIMEOUT)
+
+    def _tell_news(self) -> None:
+        news = self._take_news()
+        self._set("speaking")
+        self._speak_reply(news)
+        self._set("idle")
+
+    def _take_news(self) -> Spoken:
+        spoken = Spoken()
+        while self._news:
+            spoken.add(self._news.popleft())
+        spoken.end()
+        return spoken
 
     def _question_coming(self, *, in_session: bool) -> None:
         """The user has started speaking: the service gets the model ready
@@ -468,6 +541,9 @@ class VoiceRuntime:
                 self._cancel.wait(WAKE_RETRY_DELAYS[failures])
                 failures += 1
                 continue
+            except _News:
+                # Said as part of being awake, so the user can answer it.
+                said = ""
             failures = 0
             if said is not None:
                 self._awake(after_wake(said, self._wake_phrases))
@@ -481,6 +557,8 @@ class VoiceRuntime:
         missed = 0
         try:
             while True:
+                if self._news:
+                    raise _News
                 frame = self._read(source)
                 if frame is None:
                     # Even a silent room supplies PCM. A dead callback can
@@ -578,10 +656,18 @@ class VoiceRuntime:
                 # Esc or talking over the answer can end playback before the
                 # service finishes. Stop that turn before hearing another.
                 self._abandon()
-                if over:
-                    self._engines.chimes.play(Cue.LISTEN)
-                self._set("listening")
-                said = self._hear(source, over)
+                while True:
+                    if over:
+                        self._engines.chimes.play(Cue.LISTEN)
+                    self._set("listening")
+                    try:
+                        said = self._hear(source, over)
+                        break
+                    except _News:
+                        # It came out of the blue: what is said next may be to anyone.
+                        asked = spoken = self._take_news()
+                        named = False
+                        over = self._speak_over(source, spoken)
             if said and over and spoken is not None:
                 said = after_interrupt(said, spoken.text, self._stop_phrases, self._sleep_phrases)
 
@@ -630,6 +716,8 @@ class VoiceRuntime:
                 # transcript and time the pause from the detected wake word.
                 endpointer.heard(at)
             while True:
+                if self._news and in_session and not endpointer.started:
+                    raise _News
                 if endpointer.started and not coming:
                     coming = True
                     self._question_coming(in_session=in_session)
@@ -810,7 +898,8 @@ class VoiceRuntime:
 
     def _abandon(self) -> None:
         """Tells the service to stop the run this device stopped waiting for
-        (Esc, disarm). Nothing happens if it had already finished."""
+        (Esc, disarm), or only to make way for the user's next question. Nothing
+        happens if it had already finished."""
         spoken, self._inflight = self._inflight, None
         if spoken is None or spoken.ended:
             return
@@ -820,6 +909,7 @@ class VoiceRuntime:
             "voice_turn": spoken.turn,
             "client": self._abilities.name,
             "steer": True,
+            "make_way": self._replaced,
             "can_control": self._abilities.can_control,
             "in_session": True,
         }
@@ -850,13 +940,13 @@ class VoiceRuntime:
 
             self._background(send)
 
-        def switch(text: str) -> None:
+        def switch(text: str, make_way: bool) -> None:
             # Sent before the next task starts (this thread starts it), so the
             # stop can only land on the task it is meant for. A steer returns
             # at once.
             self._switch_to = text
             try:
-                self._service.ask(event("stop"))
+                self._service.ask(event("stop") | {"make_way": make_way})
             except GrootError as exc:
                 self._emit({"event": "error", "message": str(exc)})
 

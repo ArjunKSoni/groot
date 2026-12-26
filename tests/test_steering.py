@@ -54,7 +54,7 @@ class SlowSession(LLMSession):
         self._provider.started += 1
         step = self._provider.steps.pop(0)
         turn: ModelTurn = step if isinstance(step, ModelTurn) else await step()
-        if on_text is not None and not turn.tool_calls:
+        if on_text is not None and (self._provider.says_as_it_goes or not turn.tool_calls):
             on_text(turn.text)
         return turn
 
@@ -66,6 +66,7 @@ class SlowProvider(ScriptedProvider):
         super().__init__(settings, [])
         self.steps = steps
         self.started = 0  # model calls begun
+        self.says_as_it_goes = False  # also streams what it says before a tool call
         self.sessions = 0  # conversations opened
 
     def open_session(

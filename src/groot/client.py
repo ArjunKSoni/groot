@@ -4,7 +4,11 @@ The `groot` client commands and the voice runtime (`groot voice`) both ask
 through here, so a question travels the same way whoever asks it.
 """
 
+import contextlib
 import json
+import os
+import re
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -21,6 +25,8 @@ from groot.errors import GrootError
 # Longer than making a tool may take (agent/loop.py, WRITING_SECONDS).
 ASK_TIMEOUT = 420.0
 CONTROL_TIMEOUT = 900.0
+# How long the service holds a request for the next finished work, when there is none yet.
+FINISHED_WAIT = 25.0
 # Said after an answer that proposes something.
 WAITS_FOR_OK = "Nothing has run yet: it waits for your OK."
 
@@ -122,6 +128,40 @@ def ask_streaming(
     if not isinstance(result, dict) or not isinstance(result.get("answer"), str):
         raise GrootError("the service returned an invalid answer")
     return result
+
+
+def device_id(settings: Settings) -> str:
+    """This device, for being told of work that finished in the background: whoever asks
+    here, the voice runtime here tells it. A random name, kept with the device's data."""
+    path = settings.data_dir / "device-id"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with contextlib.suppress(FileExistsError):
+            # Written elsewhere first: nobody ever reads half of it.
+            draft = path.with_name(f"device-id-{os.getpid()}")
+            draft.write_text(uuid.uuid4().hex)
+            try:
+                os.link(draft, path)
+            finally:
+                draft.unlink()
+        known = path.read_text().strip()
+    except OSError as exc:
+        raise GrootError(f"cannot keep this device's id in {path}: {exc.strerror}") from None
+    if not re.fullmatch(r"[0-9a-f]{32}", known):
+        raise GrootError(f"{path} is damaged; delete it and try again")
+    return known
+
+
+def next_finished(settings: Settings, after: str | None) -> dict[str, Any] | None:
+    """The next work that finished in the background, waiting a while for one. `after`
+    is the last one the user was told of."""
+    query = f"device={device_id(settings)}&wait={FINISHED_WAIT:g}"
+    if after is not None:
+        query += f"&after={after}"
+    found: dict[str, Any] | None = request(
+        settings, "GET", f"/finished?{query}", timeout=FINISHED_WAIT + 10
+    )
+    return found
 
 
 def spoken_reply(body: dict[str, Any]) -> str | None:
