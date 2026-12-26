@@ -233,6 +233,23 @@ def create_app(settings: Settings, services_factory: ServicesFactory = open_serv
             raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
+    @app.get("/reminders", dependencies=protected)
+    async def list_reminders(svc: Svc) -> list[dict[str, Any]]:
+        """The reminders still to come, soonest first."""
+        return await svc.reminders.upcoming()
+
+    @app.delete(
+        "/reminders/{reminder_id}",
+        dependencies=protected,
+        status_code=status.HTTP_204_NO_CONTENT,
+    )
+    async def cancel_reminder(reminder_id: str, svc: Svc) -> Response:
+        try:
+            await svc.reminders.cancel(reminder_id)
+        except ToolError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
     @app.get("/memory", dependencies=protected)
     async def list_memories(svc: Svc) -> list[dict[str, str]]:
         """What Groot has learned about the user, each fact with its id."""
