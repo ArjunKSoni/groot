@@ -1100,6 +1100,11 @@ def cmd_tokens(settings: Settings, args: argparse.Namespace) -> None:
 
     if not 1 <= args.days <= 365:
         raise ConfigError("Choose between 1 and 365 days.")
+    if settings.service_url:
+        raise ConfigError(
+            "Groot runs on another machine, and the counts are kept there. "
+            "Run `groot tokens` on that one."
+        )
     conn = connect(settings.db_path)
     try:
         report = token_report(conn, datetime.now(settings.tz), args.days)

@@ -188,11 +188,11 @@ def create_app(settings: Settings, services_factory: ServicesFactory = open_serv
         return ActionOutcome.of(result)
 
     @app.get("/history", dependencies=protected)
-    async def history(
-        svc: Svc, days: Annotated[int, Query(ge=1, le=settings.retention_days)] = 7
-    ) -> list[HistoryItem]:
-        """Writes Groot ran in the last `days` days, oldest first."""
-        entries = await svc.history.since(now() - timedelta(days=days))
+    async def history(svc: Svc, days: Annotated[int, Query(ge=1)] = 7) -> list[HistoryItem]:
+        """Writes Groot ran in the last `days` days, or for as long as they are kept, oldest
+        first."""
+        kept = min(days, settings.retention_days)
+        entries = await svc.history.since(now() - timedelta(days=kept))
         return [HistoryItem.of(e) for e in entries]
 
     @app.get("/tasks", dependencies=protected)
