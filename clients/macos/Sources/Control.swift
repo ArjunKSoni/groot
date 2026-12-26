@@ -1153,13 +1153,13 @@ final class Controller {
         var origin = place.origin, size = place.size
         guard let position = AXValueCreate(.cgPoint, &origin), let extent = AXValueCreate(.cgSize, &size),
             AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, position) == .success
-        else { throw HelperError("Groot couldn't move \(name)'s window. Is it full screen?") }
+        else { throw HelperError("Groot couldn't move \(name)'s window. If it is full screen, leave that first (control+command+f).") }
         if size != frame.size {
             AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, extent)
             AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, position)
         }
         guard let moved = AX.frame(window), Display.most(of: moved, in: displays) == destination else {
-            throw HelperError("\(name)'s window didn't move. Is it full screen?")
+            throw HelperError("\(name)'s window didn't move. If it is full screen, leave that first (control+command+f).")
         }
         return try await settled(watch, "Moved \(name) to display \(destination.number) (\(destination.name)).")
     }

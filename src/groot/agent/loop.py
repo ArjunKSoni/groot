@@ -32,7 +32,7 @@ from groot.agent.prompt import (
 )
 from groot.agent.routing import Scope, selected
 from groot.agent.signatures import required
-from groot.agent.speech import QUIET, Say, SpokenReply
+from groot.agent.speech import MARKS, QUIET, SILENT, Say, SpokenReply
 from groot.agent.steering import Steering
 from groot.agent.writer import WRITINGS, Job, Written
 from groot.config import Effort
@@ -1160,9 +1160,10 @@ class AgentLoop:
     @staticmethod
     def _finish(run: AgentRun, outcome: Outcome, text: str, question: str) -> AgentRun:
         marked = QUIET.match(text.lstrip()) is not None
+        silent = SILENT.match(text.lstrip()) is not None and not run.must_speak
         run.outcome = outcome
-        run.answer = QUIET.sub("", text).strip() or _FALLBACK_ANSWERS.get(outcome, "")
-        run.speak = not (marked and _keep_quiet(run, question))
+        run.answer = MARKS.sub("", text).strip() or _FALLBACK_ANSWERS.get(outcome, "")
+        run.speak = not (silent or (marked and _keep_quiet(run, question)))
         return run
 
 
