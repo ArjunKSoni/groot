@@ -278,7 +278,8 @@ def build_server(helper: Helper) -> MCPServer:
         nearest (x, y). Leave it out for an unlabelled icon or a spot in a picture.
         `element` without x and y clicks the only control with that label, seen or
         not: it clicks nothing if there are several or none. Menus work the same way:
-        click "File" or "Apple menu" in the menu bar, then the item in it.
+        click "File" or "Apple menu" in the menu bar, then the item in it. So do the
+        status icons at its right: click one by its app's name, without x and y.
 
         A click on a button such as Send, Buy, Pay, Delete, Post or Shut Down first
         asks the user; if they say no, the click does not happen.
@@ -503,7 +504,8 @@ def build_server(helper: Helper) -> MCPServer:
     @server.tool()
     async def list_windows() -> CallToolResult:
         """The windows open on every display and desktop (Spaces), numbered, with
-        their app, title and where they are. No screenshot."""
+        their app, title and where they are, and the menu bar's status icons with
+        the text they show. No screenshot."""
         return await note({"action": "windows"})
 
     @server.tool()

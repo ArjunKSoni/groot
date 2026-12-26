@@ -141,6 +141,15 @@ enum ControlRules {
         "com.hnc.Discord", "com.microsoft.teams2", "org.whispersystems.signal-desktop", "com.facebook.archon",
     ]
 
+    /// Status icons that may be opened and read, but whose panels change the Mac
+    /// itself (Wi-Fi, Bluetooth, Focus).
+    static let lookOnly: Set<String> = ["com.apple.controlcenter", "com.apple.systemuiserver"]
+
+    /// What a status icon opened, clicked in: like any app, but for the Mac's own.
+    static func statusPanel(_ bundleID: String) -> ControlDecision {
+        lookOnly.contains(bundleID) ? .refuse("Groot doesn't change settings in the Mac's status icons.") : app(bundleID)
+    }
+
     private static let finder = "com.apple.finder"
 
     /// Longer labels are content (a video title), not a button's action.
@@ -219,6 +228,11 @@ enum ControlRules {
             ("terminal app", app("com.apple.Terminal"), .refuse("Groot doesn't control terminals.")),
             ("1Password", app("com.1password.1password"), .refuse("Groot doesn't control password managers.")),
             ("Chrome", app("com.google.Chrome"), .allow),
+            ("Control Centre's panel", statusPanel("com.apple.controlcenter"),
+             .refuse("Groot doesn't change settings in the Mac's status icons.")),
+            ("another status icon's panel", statusPanel("com.local.tokenbar"), .allow),
+            ("a password manager's panel", statusPanel("com.1password.1password"),
+             .refuse("Groot doesn't control password managers.")),
             ("Send button", click(Spot(label: "Send", app: "Mail", bundleID: "com.apple.mail")),
              .confirm("Click “Send” in Mail", .send)),
             ("Place order", click(Spot(label: "Place order", app: "Safari", bundleID: "com.apple.Safari")),

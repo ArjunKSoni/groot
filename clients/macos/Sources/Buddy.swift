@@ -83,7 +83,11 @@ final class Buddy {
     private static let offset = CGPoint(x: 24, y: 24)
     private let model: SeedlingModel
     private var monitors: [Any] = []
-    private var visible = false
+    private var visible = false {
+        didSet { if visible != oldValue { visibilityChanged?(visible) } }
+    }
+    /// Told whenever the seedling appears or goes: Groot's pointer keeps it company.
+    var visibilityChanged: ((Bool) -> Void)?
     private lazy var panel: NSPanel = {
         let size = Seedling.size
         let panel = NSPanel(

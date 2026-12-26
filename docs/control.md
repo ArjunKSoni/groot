@@ -31,8 +31,15 @@ a subscription, Groot stops and tells you. Groot doesn't download the media.
 A green arrow labelled **Groot** marks each click, scroll or drag. Your pointer
 stays yours: Groot sends its clicks and keys to the app itself and never moves
 your mouse. Clicks pass through the arrow, and it goes away when the step
-ends. The little seedling beside your own pointer is a separate activity
-indicator. Toggle it with ⌥⇧B.
+ends. Turn on **Always show Groot's pointer** (Settings → General, kept on this
+Mac) to show it whenever the seedling is by your cursor (listening, thinking,
+working or speaking), and not while Groot is only in the menu bar. It waits
+where it last acted, or at first near the bottom-right corner of the main
+display, and moves in a straight line to each spot before Groot clicks, scrolls,
+drags or types there (a glide takes at most about a third of a second). Esc
+during a glide stops the step before it acts. The little seedling beside your
+own pointer is a separate activity indicator; with it off, the arrow shows only
+during steps. Toggle it with ⌥⇧B.
 
 A task works in one app at a time: the one in front when you asked, or the one
 Groot opened or last clicked. Before each step Groot brings that app to the
@@ -198,7 +205,9 @@ changed size or is covered, Groot refuses the click and takes a new look. It
 checks the focused field before typing; Slack, Chrome and the like say which one
 that is only once asked, so Groot asks them after its first step there. Menus and
 pop-ups the app opens can be clicked too; Groot picks a menu's item through
-Accessibility. Invisible windows, such as the strip macOS lays over a
+Accessibility. A click on a window's own close, minimize or full-screen button
+(or within 4 points of it) presses that button through Accessibility as well,
+since a click sent there can do nothing. Invisible windows, such as the strip macOS lays over a
 full-screen app's toolbar, never take a click meant for what is under them.
 
 ## The menu bar
@@ -207,6 +216,13 @@ Groot can open the menus of the app in front and the Apple menu, by position or
 by name ("File", "Apple menu"), and choose what is in them. The menu bar belongs
 to no window, so it presses these through Accessibility. "Shut Down…",
 "Restart…" and "Force Quit…" ask you first, like a Delete button.
+
+The status icons at the right work the same way ("click TokenBar"), also while
+a full-screen app hides the menu bar: `list_windows` names them with the text
+they show, and a click opens the icon's menu or panel, which Groot can read and
+click in. Your mouse never moves. Terminals' and password managers' icons are
+left out, and the Mac's own (Wi-Fi, Bluetooth, Control Centre) can be opened
+and read, but nothing in them clicked.
 
 ## Setting it up
 
@@ -413,9 +429,8 @@ first ([features.md](features.md#18-safety-and-privacy)).
   one model call.
 - Groot can't see an app on another desktop without switching to it, so a
   task in a full-screen app takes over that screen while it runs.
-- It can't click the Dock or the status icons at the right of the menu bar: it
-  opens apps and addresses directly and uses an app's own windows, menus and
-  shortcuts.
+- It can't click the Dock: it opens apps and addresses directly and uses an
+  app's own windows, menus and shortcuts.
 - After Shut Down or Restart, macOS asks once more, with a countdown, in a
   window of its own.
 - A task may take up to `GROOT_CONTROL_MAX_STEPS` (40) rounds.

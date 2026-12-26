@@ -69,6 +69,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             onPress: { [weak self] key in MainActor.assumeIsolated { self?.pressed(key) } },
             onRelease: { [weak self] key in MainActor.assumeIsolated { self?.released(key) } })
         control.voice = voice
+        control.start()
+        buddy.visibilityChanged = { [weak self] shown in self?.control.buddyShown(shown) }
         voice.receive = { [weak self] event in self?.voiceEvent(event) }
         voice.setupChanged = { [weak self] setup in self?.settingsWindow?.voiceSetup(setup) }
         voice.disconnected = { [weak self] in

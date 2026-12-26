@@ -417,6 +417,34 @@ private struct AppearanceRow: View {
     }
 }
 
+/// Whether Groot's pointer shows while the buddy does, gliding to each target
+/// before acting there. Kept on this Mac and applied at once.
+private struct PointerRow: View {
+    @AppStorage(ControlPointer.alwaysVisibleKey) private var alwaysVisible = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Always show Groot's pointer").font(Typeface.body)
+                Text("Groot's pointer shows whenever the seedling is by your cursor, and moves in a straight "
+                    + "line to each spot before Groot clicks, scrolls or types there. Kept on this Mac.")
+                    .font(Typeface.detail)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Toggle("Always show Groot's pointer", isOn: $alwaysVisible)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+            // The same trailing slot as every setting row.
+            Color.clear.frame(width: 22, height: 22)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+    }
+}
+
 /// The arrows at the end of a field with suggestions: a menu of them, picked at once.
 /// A long list of "Region/Place" names (time zones) is grouped by region.
 private struct SuggestionMenu: View {
@@ -714,7 +742,11 @@ private struct SettingsView: View {
                 }
             } else {
                 Card {
-                    if local { AppearanceRow() }
+                    if local {
+                        AppearanceRow()
+                        Divider().padding(.leading, 14)
+                        PointerRow()
+                    }
                     ForEach(entries) { entry in
                         if local || entry.id != entries.first?.id { Divider().padding(.leading, 14) }
                         SettingRow(entry: entry, preferences: preferences)
