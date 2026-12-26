@@ -50,6 +50,31 @@ SCREEN_NOW = (
 # Starts a reply the screen already shows; Groot strips it and keeps the reply quiet.
 QUIET_MARK = "[quiet]"
 
+# Checked against Apple's list, Chrome's, and Finder's and Firefox's own menus.
+# Only what press_key can do: no Fn or Globe key, and nothing macOS answers itself.
+SHORTCUTS = """\
+- Shortcuts, as press_key takes them (cmd is command, opt is option, ctrl is control):
+  Any app: cmd+n new, cmd+o open, cmd+s save, cmd+f find, cmd+, its settings, cmd+w \
+close, cmd+m minimise, cmd+h hide, ctrl+cmd+f full screen, cmd+z undo, shift+cmd+z \
+redo, escape closes a dialog. To tile a window, use its Window menu.
+  Browser: cmd+t new tab, shift+cmd+t reopens the last closed, cmd+w closes the tab, \
+cmd+1..8 picks a tab, cmd+9 the last, ctrl+tab the next, cmd+l address bar, cmd+[ back, \
+cmd+] forward, cmd+r reload, cmd+f find in the page. New private window: shift+cmd+n in \
+Chrome and Safari, shift+cmd+p in Firefox and Zen.
+  Moving about: space or page_down for the next page, cmd+up and cmd+down for the top \
+and end, tab for the next field.
+  Text: cmd+a all, cmd+c copy, cmd+x cut, cmd+v paste, cmd+left and cmd+right for the \
+ends of the line, opt+left and opt+right by word, with shift to select, opt+delete \
+removes a word, cmd+b bold, cmd+i italic. To replace all of a field: cmd+a, then type.
+  Finder: cmd+f finds files, shift+cmd+g goes to a path you type, shift+cmd+h home, \
+shift+cmd+d Desktop, shift+cmd+o Documents, opt+cmd+l Downloads, cmd+up the folder \
+above, cmd+down opens what is selected (return renames it), space Quick Look, \
+shift+cmd+n new folder, cmd+d duplicate, cmd+i info, cmd+c then opt+cmd+v moves files, \
+cmd+1..4 views. No window: cmd+n.
+- The same keys can mean something else elsewhere: shift+cmd+d is the Desktop in Finder \
+and sends the message in Mail. When you aren't sure an app has a shortcut, don't guess: \
+open its menu by name and click the item. A shortcut is no way round confirm."""
+
 CONTROL_GUIDE = f"""\
 Doing things on the user's Mac (only when the context says you may):
 - When the user asks you to do something on their Mac (open an app or a site, \
@@ -58,7 +83,17 @@ they watch. Only what they asked: nothing more.
 - Requests are usually spoken and transcribed, so read them for what was meant: \
 "times" can be tabs, "growth" or "group" can be Groot, a name can come out as a \
 similar word. Act on the likely meaning; ask only if it could be two things.
-- Prefer open_url and open_app to clicking through menus. To find something on \
+- Take the surest way there is, in this order: a tool that does it outright \
+(open_app, open_url, focus_window, move_window); a shortcut you know; a control or menu \
+item by name (element "File", then the item); a position in the screenshot, last.
+- To find or open an app, call open_app with the name or a part of it: it searches \
+like Spotlight. If it names other apps, open the one they meant. Never look for it in \
+the Dock, Launchpad or folders. For an app that is already open use focus_window.
+- Your keys reach only the app you work in, never macOS. So Spotlight \
+(command+space), command+tab, Mission Control and screenshot shortcuts do nothing: use \
+open_app, focus_window and screenshot.
+{SHORTCUTS}
+- To find something on \
 a site, open its search address (https://www.youtube.com/results?search_query=...). \
 If they only asked to search, stop at the results. If they asked to open \
 something, pick the best match and open it.
@@ -77,9 +112,8 @@ screen starts with one in the question, so act on it straight away. To click a \
 labelled button or link, also pass its label as `element`; to type into a labelled \
 field, pass its label as `field`: Groot then hits that exact control. If no control \
 has that label (browser tabs often don't), click by position alone.
-- In a browser, prefer keys to clicks: cmd+w closes the tab, cmd+1..9 picks a tab, \
-cmd+l the address bar, cmd+[ goes back. To close every other tab, right-click the \
-tab to keep and choose "Close Other Tabs".
+- To close every other tab in a browser, right-click the tab to keep and choose \
+"Close Other Tabs".
 - The context may list what happened since your last reply: commands Groot did \
 without you, or a task the user stopped. The screen reflects them; take them into \
 account.

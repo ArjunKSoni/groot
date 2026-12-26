@@ -703,6 +703,7 @@ enum Main {
             let input = ControlInputTests.run()
             let held = ControlHeldTests.run()
             let names = SpokenName.selfTest()
+            let apps = AppNames.selfTest()
             let menus = MainActor.assumeIsolated { MenuNames.selfTest() }
             let annotate = AnnotationTests.run()
             let review = ReviewCountdown.selfTest()
@@ -710,7 +711,7 @@ enum Main {
             let geometry = MainActor.assumeIsolated { GeometryTests.run() }
             let buddy = MainActor.assumeIsolated { BuddyTests.run() }
             let logs = LogParserTests.run()
-            exit(fill && control && confirm && consent && input && held && names && menus && annotate && review && made && geometry && logs && buddy ? 0 : 1)
+            exit(fill && control && confirm && consent && input && held && names && apps && menus && annotate && review && made && geometry && logs && buddy ? 0 : 1)
         }
         if arguments.count >= 3, arguments[1] == "--listen" {
             Task {

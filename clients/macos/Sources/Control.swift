@@ -1775,35 +1775,6 @@ private struct Target {
     }
 }
 
-/// Finding an installed app by the name the user would say.
-private enum Apps {
-    private static let folders = [
-        "/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities",
-        NSHomeDirectory() + "/Applications",
-    ]
-
-    /// The app called `name` (or whose name contains it), unless it is off limits.
-    @MainActor static func find(_ name: String) throws -> URL {
-        let wanted = name.lowercased().replacingOccurrences(of: ".app", with: "")
-            .trimmingCharacters(in: .whitespaces)
-        let running = NSWorkspace.shared.runningApplications.first { $0.localizedName?.lowercased() == wanted }
-        let installed = folders.flatMap { folder in
-            ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [])
-                .filter { $0.hasSuffix(".app") }
-                .map { URL(fileURLWithPath: folder).appendingPathComponent($0) }
-        }
-        let named = { (url: URL) in url.deletingPathExtension().lastPathComponent.lowercased() }
-        guard
-            let url = running?.bundleURL ?? installed.first(where: { named($0) == wanted })
-                ?? installed.first(where: { named($0).contains(wanted) })
-        else { throw HelperError("There is no app called “\(name)” on this Mac.") }
-        if case .refuse(let reason) = ControlRules.app(Bundle(url: url)?.bundleIdentifier ?? "") {
-            throw HelperError(reason)
-        }
-        return url
-    }
-}
-
 /// The loopback endpoint Groot's computer server sends steps to.
 final class ControlServer {
     private static let maxRequest = 64 * 1024

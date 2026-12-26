@@ -151,6 +151,7 @@ enum ControlRules {
     }
 
     private static let finder = "com.apple.finder"
+    private static let mail = "com.apple.mail"
 
     /// Longer labels are content (a video title), not a button's action.
     private static let buttonWords = 4
@@ -211,11 +212,17 @@ enum ControlRules {
             return .confirm("Press Return in \(app), which may send a message", .send)
         }
         let shortcut = modifiers.union([key])
+        if bundleID == mail, shortcut == ["command", "shift", "d"] {
+            return .confirm("Send the message in \(app)", .send)
+        }
         // Quitting (apps ask about unsaved work themselves) and moving to the
-        // Bin (put back with ⌘Z) are undoable; emptying the Bin is not.
+        // Bin (put back with ⌘Z) are undoable; emptying the Bin, or deleting past it, is not.
         if bundleID == finder {
             if shortcut == ["command", "shift", "delete"] || shortcut == ["command", "option", "shift", "delete"] {
                 return .confirm("Empty the Bin in Finder", .remove)
+            }
+            if shortcut == ["command", "option", "delete"] {
+                return .confirm("Delete the selected files for good in Finder", .remove)
             }
         }
         return .allow
@@ -273,6 +280,12 @@ enum ControlRules {
              .confirm("Empty the Bin in Finder", .remove)),
             ("empty the Bin at once", key("delete", modifiers: ["command", "option", "shift"], app: "Finder",
                                           bundleID: "com.apple.finder"), .confirm("Empty the Bin in Finder", .remove)),
+            ("delete for good", key("delete", modifiers: ["command", "option"], app: "Finder", bundleID: "com.apple.finder"),
+             .confirm("Delete the selected files for good in Finder", .remove)),
+            ("send in Mail", key("d", modifiers: ["command", "shift"], app: "Mail", bundleID: "com.apple.mail"),
+             .confirm("Send the message in Mail", .send)),
+            ("the Desktop in Finder", key("d", modifiers: ["command", "shift"], app: "Finder", bundleID: "com.apple.finder"),
+             .allow),
             ("delete a character", key("delete", modifiers: [], app: "Finder", bundleID: "com.apple.finder"), .allow),
             ("command+delete in a text editor", key("delete", modifiers: ["command"], app: "TextEdit",
                                                     bundleID: "com.apple.TextEdit"), .allow),

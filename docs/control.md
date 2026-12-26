@@ -339,7 +339,8 @@ box: the steps go to the helper over loopback only.
   nothing; it speaks only what you can't see on screen, a failure, or a
   question. It never reads out the screen unless you ask, and doesn't ask
   "should I…?" when what you want is clear.
-- **Your work is kept.** Emptying the Bin asks you first; quitting an app
+- **Your work is kept.** Emptying the Bin and deleting files for good (⌥⌘⌫)
+  ask you first, as does ⇧⌘D in Mail, which sends; quitting an app
   (the app asks about unsaved work) and moving files to the Bin (⌘Z puts them
   back) don't. The model is told to rely
   on an app's own saving and never close unsaved work unless you asked.
@@ -396,6 +397,19 @@ or correct it, and whenever the model asks (`release_all`), so a key is never
 left down. It types text exactly as given, then reads the field back and tells
 the model what it now holds, so a mistyped search or address is caught before
 Return. It presses any key, including , . / ; ' - = ` and \.
+
+Groot takes the surest way there is: a tool that does the thing outright, then
+a shortcut, then a control or menu item by its name, and a position on the
+screen last. It knows the common shortcuts for windows, browsers, text and
+Finder; where it isn't sure an app has one, it opens the app's menu instead.
+
+Its keys go to the app it works in, never to macOS, so they can't collide with
+what you are doing. That also means **Spotlight (⌘Space), ⌘⇥, Mission Control
+and the screenshot shortcuts can't be pressed**. Groot has its own way to do
+each: `open_app` finds installed apps by name in the index Spotlight uses,
+`focus_window` switches windows and desktops, and it searches for files in
+Finder. An app name that fits several apps opens none: Groot is told which ones
+fit. Asking for one of those shortcuts is refused with what to use instead.
 
 ## Pointing things out
 
