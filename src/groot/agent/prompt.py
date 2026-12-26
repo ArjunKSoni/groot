@@ -592,6 +592,13 @@ def time_context(now: datetime) -> str:
     return f"Current date and time: {stamp} ({zone}, UTC{offset[:3]}:{offset[3:]})"
 
 
+# Said with a message from a chat app (core/chat.py).
+IN_A_CHAT = (
+    "the user reads this in a chat app. They don't see the Mac or the whiteboard, so say "
+    "everything they need in your answer"
+)
+
+
 def build_user_turn(
     question: str,
     now: datetime,
@@ -603,10 +610,12 @@ def build_user_turn(
     earlier: Sequence[str] = (),
     recap: str = "",
     overhearing: bool = False,
+    away: bool = False,
 ) -> str:
     """The question with its context. `earlier` is what happened since the
     model's last reply; `recap` is what a new conversation is told of the ones
-    before it; `overhearing` says the words may not be meant for Groot."""
+    before it; `overhearing` says the words may not be meant for Groot; `away` that
+    the user reads the answer in a chat app."""
     field = "a field is focused: you may fill it" if can_fill else "no field is focused"
     mac = (
         "you may do steps on it with the computer tools"
@@ -616,6 +625,8 @@ def build_user_turn(
     context = f"{time_context(now)}\nFill: {field}\nMac: {mac}"
     if task_id is not None:
         context += f"\nTask: {task_id}"
+    if away:
+        context += f"\nAway: {IN_A_CHAT}"
     if overhearing:
         context += f"\nHeard: {OPEN_MIC}"
     if earlier:
