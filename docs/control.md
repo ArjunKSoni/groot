@@ -119,6 +119,11 @@ display, then looks again every few hundredths of a second:
 | click, key, typing, scroll, drag, moving a window | the screen changed, then held still for 0.2 s | 0.8 s | 1.5 s |
 | opening an app or a web address | the screen changed, then held still for 0.5 s | 3 s | 4 s |
 
+When the model says a click, a key, a scroll, a drag, a moved window or an
+opened address is the task's last step, it is over as soon as the screen has
+changed: nobody looks at what comes after. Instant commands end the same way. A
+step that changes nothing still gets the full time.
+
 Bringing an app forward, raising a window, clicking into a field and asking
 a web page for its controls also wait only until they are ready, not a fixed
 time. Switching to another desktop still waits a quarter of a second: its

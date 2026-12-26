@@ -30,7 +30,14 @@ from groot.agent.steering import Steering
 from groot.config import Effort
 from groot.domain.intent import in_own_words
 from groot.domain.permissions import Decision, PermissionLevel, RunState, decide
-from groot.domain.screen import NO_WINDOW, NOT_SHOWN, UNCHANGED, UNCLEAR, ScreenCapture
+from groot.domain.screen import (
+    CLOSING_LIMIT,
+    NO_WINDOW,
+    NOT_SHOWN,
+    UNCHANGED,
+    UNCLEAR,
+    ScreenCapture,
+)
 from groot.domain.timing import MODEL, PAUSED, TOOL, Timings
 from groot.errors import LLMError, ToolError
 from groot.llm.base import (
@@ -847,9 +854,12 @@ class AgentLoop:
         computer server, or a browser-only key outside a browser) or the helper
         couldn't tell what was meant: the question then goes to the model, as it
         does with what the user answered a step's card (`replied`)."""
+        # The last step ends the task, so the helper needn't watch the screen after it.
+        *first, last = instant.steps
+        last = replace(last, arguments=last.arguments | {"done": instant.done[:CLOSING_LIMIT]})
         calls = [
             ToolCall(f"instant-{index}", f"{COMPUTER}{SEPARATOR}{step.tool}", step.arguments)
-            for index, step in enumerate(instant.steps)
+            for index, step in enumerate((*first, last))
         ]
         if not can_control or any(self._hub.get(call.name) is None for call in calls):
             return None

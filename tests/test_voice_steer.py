@@ -7,7 +7,7 @@ import pytest
 
 from groot.domain.intent import Intent
 from groot.voice import steer
-from groot.voice.base import Microphone, Transcriber
+from groot.voice.base import Microphone, Transcriber, TranscriptStream
 from groot.voice.endpoint import Endpointer
 from groot.voice.steer import SteerListener
 
@@ -99,6 +99,51 @@ def test_a_confirmation_card_takes_the_microphone_from_the_listener() -> None:
     # Assert
     assert opened == []
     assert not speech.locked()
+
+
+def test_a_stop_is_passed_on_sooner_once_its_words_are_known() -> None:
+    # Arrange
+    steered: list[tuple[str, Intent]] = []
+    audio = [b"stop", *[b""] * 12]
+
+    class Stream(TranscriptStream):
+        said = ""
+
+        def feed(self, frame: bytes) -> bool:
+            self.said = self.said or frame.decode()
+            return bool(frame)
+
+        def so_far(self) -> str:
+            return self.said
+
+        def finish(self) -> str:
+            return self.said
+
+        def cancel(self) -> None:
+            pass
+
+    class Mic:
+        def open(self) -> "Mic":
+            return self
+
+        def read(self, timeout: float) -> bytes:
+            return audio.pop(0)
+
+    class Recognizer:
+        def open(self) -> Stream:
+            return Stream()
+
+    hearing = listener(steered)
+    hearing._microphone = cast(Microphone, Mic())
+    hearing._transcriber = cast(Transcriber, Recognizer())
+
+    # Act
+    while audio and not steered:
+        hearing.step()
+
+    # Assert
+    assert steered == [("stop", Intent.STOP)]
+    assert len(audio) >= 6  # after about 0.4 s of quiet, not the whole 1.2 s
 
 
 def test_a_plainly_finished_command_ends_the_turn_sooner() -> None:

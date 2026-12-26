@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from groot.config import Settings
+from groot.domain.intent import COMPLETE, UNFINISHED
 from groot.errors import GrootError, VoiceError
 from groot.voice import runtime
 from groot.voice.audio import FRAME_SECONDS, FrameSource
@@ -215,6 +216,46 @@ def device(settings: Settings) -> Iterator[Device]:
     device.runtime.close()
 
 
+class EarlyWords(Words):
+    """A recognizer that knows the words only once the speaker has gone quiet."""
+
+    def __init__(self) -> None:
+        super().__init__(streams_words=False)
+        self.quiet = False
+
+    def feed(self, frame: bytes) -> bool:
+        self.quiet = not frame
+        return super().feed(frame)
+
+    def so_far(self) -> str:
+        return self.finish() if self.quiet else ""
+
+
+@pytest.mark.parametrize(
+    ("said", "scale"),
+    [("Groot, open my notes.", COMPLETE), ("Groot, open my", UNFINISHED), ("Groot, my cats", 1.0)],
+)
+def test_the_pause_follows_words_known_only_once_the_speaker_is_quiet(
+    device: Device, settings: Settings, monkeypatch: pytest.MonkeyPatch, said: str, scale: float
+) -> None:
+    # Arrange
+    settings.voice_wake = "apple"
+    device.listener.streams_words = False
+    monkeypatch.setattr(device.listener, "open", EarlyWords)
+    monkeypatch.setattr(AppleTranscriber, "open_wake", lambda self: Words(True))
+    device.runtime._engines.wake = build_wake(settings, device.listener)
+    device.mic.say(said, silence=25)
+
+    # Act
+    device.command("arm")
+    device.sent.wait(3)
+
+    # Assert
+    timings = device.requests[0]["timings"]
+    assert isinstance(timings, dict)
+    assert timings["pause"] == round(settings.voice_pause_seconds * scale * 1000)
+
+
 def test_a_question_carries_how_long_hearing_it_took(device: Device, settings: Settings) -> None:
     # Arrange
     device.mic.say("Groot, what is on tomorrow?")
@@ -226,7 +267,7 @@ def test_a_question_carries_how_long_hearing_it_took(device: Device, settings: S
     # Assert
     timings = device.requests[0]["timings"]
     assert isinstance(timings, dict)
-    assert timings["pause"] == round(settings.voice_pause_seconds * 1000)
+    assert timings["pause"] == round(settings.voice_pause_seconds * COMPLETE * 1000)
     assert timings["transcribe"] >= 0
     assert "helper" not in timings
 

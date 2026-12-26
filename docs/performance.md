@@ -88,7 +88,8 @@ simulated Mac at 0.45 s a step, the mean of three runs each:
 
 `benchmarks/live_model.py` asks a real model the same tasks under different
 ways of offering it tools, back to back, and compares speed, tokens and right
-answers. It uses your model account, but none of your data. A few runs an hour is
+answers. `--tasks short` asks for one step on what is showing ("Pause the video."),
+where one round is all it should take. It uses your model account, but none of your data. A few runs an hour is
 plenty: a long one can use up a ChatGPT plan's five-hour allowance, and Groot
 then can't answer you either. The plan also refuses most open connections once
 about ten questions are asked at once, and those replies are slower. So the script
@@ -144,6 +145,10 @@ The helper's fixed waits that became readiness checks (after bringing an app
 forward 300 ms, raising a window 150 ms, clicking into a named field 150 ms,
 a page's first control search 400 ms, after a confirmation 300 ms) are not in
 these numbers: see them live as "Mac helper: doing the step" in `groot perf`.
+
+One step that waited for its screen took 0.3 to 0.9 s for a click and 1.2 to
+1.8 s for a web address, in a week of real use. Most of that is waiting for the
+screen to hold still, which the last step of a task no longer does.
 
 The voice stages come before the service's own time, so a question's total is
 the service's time plus them. Instant commands
