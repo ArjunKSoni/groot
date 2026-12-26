@@ -517,9 +517,41 @@ private struct TextSizeRow: View {
     }
 }
 
-/// The settings kept on this Mac, at the top of General and found by search too.
+/// Whether Groot says its responses aloud. Kept on this Mac and applied at once,
+/// even to what is being said.
+private struct SpokenResponsesRow: View {
+    @AppStorage(VoiceOutput.key) private var spoken = true
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Speak responses").font(Typeface.body)
+                Text("Off, Groot shows its answers in larger text and says nothing. It still listens. "
+                    + "Listening sounds and reminders have their own settings. Kept on this Mac.")
+                    .font(Typeface.detail)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Toggle("Speak responses", isOn: $spoken)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+            // The same trailing slot as every setting row.
+            Color.clear.frame(width: 22, height: 22)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+    }
+}
+
+/// The settings kept on this Mac, at the top of their page and found by search too.
 private enum LocalSetting: String, CaseIterable, Identifiable {
-    case appearance, textSize, pointer
+    case appearance, textSize, pointer, speech
+
+    static let general: [LocalSetting] = [.appearance, .textSize, .pointer]
+    /// On the Voice page, under Speaking.
+    static let speaking: [LocalSetting] = [.speech]
 
     var id: String { rawValue }
 
@@ -528,6 +560,7 @@ private enum LocalSetting: String, CaseIterable, Identifiable {
         case .appearance: AppearanceRow()
         case .textSize: TextSizeRow()
         case .pointer: PointerRow()
+        case .speech: SpokenResponsesRow()
         }
     }
 
@@ -536,6 +569,7 @@ private enum LocalSetting: String, CaseIterable, Identifiable {
         case .appearance: "appearance light dark theme look general"
         case .textSize: "text size large larger font bigger accessibility general"
         case .pointer: "always show groot's pointer cursor general"
+        case .speech: "speak responses spoken answers aloud voice output mute silent quiet speaking"
         }
         return Setting.matches(words, in: [text])
     }
@@ -1067,12 +1101,17 @@ private struct SettingsView: View {
                     ForEach(buckets, id: \.title) { bucket in
                         VStack(alignment: .leading, spacing: 6) {
                             CardTitle(bucket.title)
-                            Card { rows(bucket.entries, local: [], catalog) }
+                            Card {
+                                rows(
+                                    bucket.entries,
+                                    local: group == "Voice" && bucket.title == "Speaking" ? LocalSetting.speaking : [],
+                                    catalog)
+                            }
                         }
                     }
                 }
             } else {
-                Card { rows(entries, local: group == "General" ? LocalSetting.allCases : [], catalog) }
+                Card { rows(entries, local: group == "General" ? LocalSetting.general : [], catalog) }
             }
         }
         .id(preferences.revision)
