@@ -73,7 +73,7 @@ JOIN_SECONDS = 5.0
 RETRY_SECONDS = 3.0
 # How long an awake Groot goes on listening to talk that isn't meant for it. A pause of
 # `voice_awake_seconds` ends it sooner.
-ASIDE_SECONDS = 120.0
+ASIDE_SECONDS = 30.0
 # How much of a question is said again before its answer.
 ABOUT_LIMIT = 60
 
