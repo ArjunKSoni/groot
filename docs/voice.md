@@ -58,7 +58,9 @@ menu shows the real keys.
 1. Press **⌥⇧/** or choose **Arm Groot**. The arming sound plays once the
    microphone opens. Unrelated speech is discarded on the device.
 2. Say **“Groot”** or **“Hey Groot”** and wait for the listening sound, or
-   ask **“Groot, what’s on tomorrow?”** in one breath. A 1.2-second pause
+   ask **“Groot, what’s on tomorrow?”** in one breath. What follows the name is
+   the request, a second “Groot” in it included (“Groot, open the Groot repo”),
+   and the microphone stays open if you pause after the name. A 1.2-second pause
    ends a turn (`voice_pause_seconds`), with a 30-second limit after speech
    begins. Words start a turn; once started, the pause is timed from your
    voice, since recognizers report words late and in bursts. Sound with no
@@ -94,7 +96,7 @@ menu shows the real keys.
    that would answer you: if the words weren't meant for it, it says nothing,
    does nothing and waits for its name again. Start with “Groot” when you want
    to be sure. The first thing you say after its name always counts as meant for it.
-4. Say **“that’s all”** or **“thanks Groot”**, or stay quiet for 20 seconds.
+4. Say **“that’s all”**, **“thanks Groot”** or **“stop listening”**, or stay quiet for 20 seconds.
    Groot waits for the wake phrase again, keeping the conversation.
 5. Press **⌥⇧/** again or choose **Disarm Groot** to close the microphone.
    Arming and disarming end the conversation; the next one still knows what you

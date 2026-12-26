@@ -385,7 +385,8 @@ class Settings(BaseSettings):
         scope="client",
     )
     voice_sleep_phrases: str = setting(
-        "that's all, thanks groot, thank you groot, go to sleep",
+        "that's all, thanks groot, thank you groot, go to sleep, stop listening, "
+        "stop listening now, stop listening to me, stop listening to me now",
         group="Voice",
         section="Conversation",
         help="What puts Groot back to sleep, comma separated.",

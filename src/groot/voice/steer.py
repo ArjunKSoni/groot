@@ -25,7 +25,7 @@ from groot.domain.intent import Intent, addressed, classify, continues, pause_sc
 from groot.voice.audio import FRAME_SECONDS, FrameSource, loudness
 from groot.voice.base import Microphone, Transcriber, TranscriptStream
 from groot.voice.endpoint import Endpointer
-from groot.voice.phrases import after_wake, contains
+from groot.voice.phrases import after_last_wake, after_wake, contains
 
 READ_TIMEOUT = 0.2
 
@@ -103,6 +103,11 @@ class SteerListener:
         woken = contains(said, self._wake)
         text = after_wake(said, self._wake) if woken else said
         intent = classify(text)
+        if woken and intent is Intent.REQUEST:
+            # Said twice over ("Groot, stop! Groot, stop!"), the last call is the one.
+            again = after_last_wake(said, self._wake)
+            if steers(classify(again)):
+                text, intent = again, classify(again)
         if not text.strip():
             return
         if (
