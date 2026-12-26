@@ -18,7 +18,8 @@ from groot.domain.screen import ScreenCapture
 from groot.errors import GrootError
 
 # Seconds a client waits for the service: a question, or a task on the Mac.
-ASK_TIMEOUT = 180.0
+# Longer than making a tool may take (agent/loop.py, WRITING_SECONDS).
+ASK_TIMEOUT = 420.0
 CONTROL_TIMEOUT = 900.0
 # Said after an answer that proposes something.
 WAITS_FOR_OK = "Nothing has run yet: it waits for your OK."

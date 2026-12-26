@@ -15,6 +15,7 @@ from groot.config import Settings
 from groot.core.actions import ActionError, ActionExecutor, ActionResult
 from groot.core.jobs.reminders import ReminderJob
 from groot.errors import ToolError
+from groot.llm import agent_cli
 from groot.servers.memory.server import build_server as memory_server
 from groot.servers.reminders.store import ReminderStore
 from groot.servers.workspace import agents
@@ -335,13 +336,12 @@ async def test_cancel_stops_worker_without_report(
     # Arrange
     fake_agent(monkeypatch, "import time; time.sleep(60)")
     started = asyncio.Event()
-    exchange = agents._exchange
 
-    async def signal_start(process: asyncio.subprocess.Process, prompt: bytes) -> str:
+    async def signal_start(process: asyncio.subprocess.Process, prompt: bytes, limit: int) -> str:
         started.set()
-        return await exchange(process, prompt)
+        return await agent_cli.exchange(process, prompt, limit)
 
-    monkeypatch.setattr(agents, "_exchange", signal_start)
+    monkeypatch.setattr(agents, "exchange", signal_start)
     workers = agents.Runs(book, None)
     run = await workers.start("codex", "Draft", space, "Write", False, ".", [])
     await asyncio.wait_for(started.wait(), 5)

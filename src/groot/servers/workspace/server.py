@@ -11,7 +11,8 @@ from pydantic import Field
 
 from groot.domain import backlog
 from groot.domain.workspace import WorkspaceRef
-from groot.servers.workspace.agents import Agent, Runs
+from groot.llm.agent_cli import Agent
+from groot.servers.workspace.agents import Runs
 from groot.servers.workspace.store import Kind, Label, Notebook, View
 
 Offset = Annotated[int, Field(ge=0, le=10_000_000)]

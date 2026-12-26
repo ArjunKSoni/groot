@@ -4,22 +4,19 @@ import asyncio
 import json
 import os
 import secrets
-import shutil
-import signal
 import sqlite3
 from collections.abc import Sequence
-from contextlib import suppress
 from datetime import datetime, timedelta
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from typing import Any, Literal
+from typing import Any
 
 from groot.errors import ToolError
+from groot.llm import agent_cli
+from groot.llm.agent_cli import Agent, exchange, running
 from groot.servers.files import read_inside
 from groot.servers.process import is_elsewhere
 from groot.servers.workspace.store import BODY_LIMIT, Notebook
 
-Agent = Literal["claude", "codex"]
 INPUT_BYTES = 256_000
 TIMEOUT = 1800
 # A run started longer ago than this is over, whoever has its process id now.
@@ -35,71 +32,7 @@ For code, include a reviewable unified diff. Do not apply it."""
 
 
 def command(agent: Agent, web: bool) -> list[str]:
-    if agent not in ("claude", "codex"):
-        raise ToolError("Unknown agent")
-    executable = shutil.which(agent)
-    if not executable:
-        directories = [Path.home() / ".local" / "bin"]
-        if agent == "codex":
-            directories.append(Path("/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin"))
-        executable = shutil.which(agent, path=os.pathsep.join(map(str, directories)))
-    if not executable or not os.path.isabs(executable):
-        raise ToolError(f"Install {agent} on the service PATH and sign in first")
-    if agent == "claude":
-        tools = "WebSearch" if web else ""
-        return [
-            executable,
-            "--print",
-            "--safe-mode",
-            "--restricted",
-            "--strict-mcp-config",
-            "--no-session-persistence",
-            "--disable-slash-commands",
-            "--permission-mode",
-            "dontAsk",
-            "--tools",
-            tools,
-            "--system-prompt",
-            POLICY,
-            *(["--allowedTools", "WebSearch"] if web else []),
-        ]
-    disabled = (
-        "shell_tool",
-        "shell_snapshot",
-        "hooks",
-        "multi_agent",
-        "multi_agent_v2",
-        "view_image",
-        "image_generation",
-        "browser_use",
-        "computer_use",
-        "in_app_local_automation",
-        "plugins",
-        "remote_plugin",
-        "apps",
-        "skill_mcp_dependency_install",
-    )
-    return [
-        executable,
-        "--ask-for-approval",
-        "never",
-        "exec",
-        "--ephemeral",
-        "--ignore-user-config",
-        "--ignore-rules",
-        "--no-subagents",
-        "--skip-git-repo-check",
-        "--sandbox",
-        "read-only",
-        *(flag for feature in disabled for flag in ("--disable", feature)),
-        "-c",
-        "project_doc_max_bytes=0",
-        "-c",
-        'web_search="live"' if web else 'web_search="disabled"',
-        "-c",
-        "developer_instructions=" + json.dumps(POLICY),
-        "-",
-    ]
+    return agent_cli.command(agent, POLICY, web=web)
 
 
 def sources(root: Path | None, directory: str, files: list[str]) -> dict[str, str]:
@@ -121,22 +54,6 @@ def sources(root: Path | None, directory: str, files: list[str]) -> dict[str, st
         except (OSError, ValueError) as exc:
             raise ToolError("Cannot read selected UTF-8 files inside the agent root") from exc
     return result
-
-
-async def _exchange(process: asyncio.subprocess.Process, prompt: bytes) -> str:
-    assert process.stdin and process.stdout
-    process.stdin.write(prompt)
-    await process.stdin.drain()
-    process.stdin.close()
-    output = bytearray()
-    while chunk := await process.stdout.read(65536):
-        output.extend(chunk)
-        if len(output) > BODY_LIMIT:
-            raise ToolError("Agent report exceeded size limit")
-    text = output.decode(errors="replace").replace("\0", "").strip()
-    if await process.wait() or not text:
-        raise ToolError("Agent failed. Check CLI version, sign-in and usage limits")
-    return text
 
 
 class Runs:
@@ -217,37 +134,16 @@ class Runs:
             if run_id in self.stopping:
                 self._end(run_id, self.stopping[run_id])
                 return
-            with TemporaryDirectory(prefix="groot-run-") as directory:
-                env = {
-                    "PATH": os.environ.get("PATH", os.defpath),
-                    "HOME": str(Path.home()),
-                    "LANG": "en_US.UTF-8",
-                }
-                # Claude Code needs USER to find its existing macOS Keychain login.
-                if user := os.environ.get("USER"):
-                    env["USER"] = user
-                process = await asyncio.create_subprocess_exec(
-                    *args,
-                    cwd=directory,
-                    env=env,
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.DEVNULL,
-                    start_new_session=True,
-                )
+            async with running(args) as process:
                 self.processes[run_id] = process
                 try:
                     if run_id in self.stopping:
                         self._end(run_id, self.stopping[run_id])
                         return
-                    output = await asyncio.wait_for(_exchange(process, prompt), TIMEOUT)
-                    self.book.finish(run_id, output)
+                    work = exchange(process, prompt, BODY_LIMIT)
+                    self.book.finish(run_id, await asyncio.wait_for(work, TIMEOUT))
                 finally:
                     self.processes.pop(run_id, None)
-                    if process.returncode is None:
-                        with suppress(ProcessLookupError):
-                            os.killpg(process.pid, signal.SIGKILL)
-                        await process.communicate()
         except asyncio.CancelledError:
             self._end(run_id, self.stopping.get(run_id, "interrupted"))
         except TimeoutError:

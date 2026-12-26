@@ -11,8 +11,9 @@ from datetime import datetime
 from typing import Any
 
 from groot.agent.loop import AgentLoop
-from groot.agent.made import SAVE_TOOL, SAVE_TOOL_WITH_ACCESS, TOOLBOX
+from groot.agent.made import SAVE_TOOL, SAVE_TOOL_WITH_ACCESS
 from groot.core.actions import Follow
+from groot.domain.made import TOOLBOX
 from groot.domain.text import truncate
 from groot.errors import ToolError
 from groot.storage.actions import PendingAction

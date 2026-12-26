@@ -21,10 +21,10 @@ from datetime import datetime, time
 from typing import Any
 
 from groot.agent.loop import AgentLoop
-from groot.agent.made import TOOLBOX
 from groot.agent.prompt import WORDING_INSTRUCTIONS
 from groot.agent.values import to_text
 from groot.core.jobs.base import JobResult, within
+from groot.domain.made import TOOLBOX
 from groot.errors import GrootError, LLMError, ToolError
 from groot.llm.base import BaseLLMProvider, Usage
 from groot.notify.base import Notifier

@@ -24,6 +24,10 @@ MAX_SITES = 5
 MAX_FOLDERS = 5
 TEXT_ARGUMENT_CHARS = 2_000
 MAIN = "main"
+# The server that keeps them, and what the model makes and runs one with.
+TOOLBOX = "toolbox"
+MAKE_TOOL = "make_tool"
+RUN_MADE_TOOL = "run_made_tool"
 # What a script may be given beside Groot's tools, and so can't be a tool's name.
 GATE_FUNCTIONS = ("fetch", "list_files", "read_file")
 

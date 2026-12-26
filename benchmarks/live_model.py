@@ -33,6 +33,7 @@ from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -47,7 +48,7 @@ from groot.config import REPO_ROOT, Settings
 from groot.domain.intent import looks_at_screen
 from groot.errors import GrootError
 from groot.llm.base import BaseLLMProvider, ToolSpec
-from groot.llm.registry import build_provider
+from groot.llm.registry import build_provider, build_writer
 from groot.servers.computer.server import build_server as build_computer
 from groot.storage.actions import ActionStore
 from groot.storage.database import connect
@@ -345,7 +346,12 @@ async def own_servers(data: Path) -> AsyncIterator[ToolHub]:
 
 @asynccontextmanager
 async def open_bench(
-    own: ToolHub, sandbox: Sandbox, now: datetime, helper_seconds: float
+    own: ToolHub,
+    sandbox: Sandbox,
+    now: datetime,
+    helper_seconds: float,
+    settings: Settings,
+    provider: BaseLLMProvider,
 ) -> AsyncIterator[Bench]:
     """What one lane of tasks runs on: its own simulated Mac and its own stand-in
     for a server the user added, beside Groot's servers, which every lane shares."""
@@ -359,7 +365,8 @@ async def open_bench(
     async with BenchHub([(computer, build_computer(mac)), (tracker.spec(), added)]) as hub:
         hub.share(own)
         facts = await calendar_facts(hub, now)
-        yield Bench(mac, hub, ran, now, CodeMode(hub, sandbox), MadeTools(hub, sandbox), facts)
+        made = MadeTools(hub, sandbox, partial(build_writer, settings, provider))
+        yield Bench(mac, hub, ran, now, CodeMode(hub, sandbox), made, facts)
 
 
 async def calendar_facts(hub: ToolHub, now: datetime) -> dict[str, str]:
@@ -518,7 +525,7 @@ async def measure(args: argparse.Namespace) -> list[Sample]:
 
     async def lane(own: ToolHub, sandbox: Sandbox) -> None:
         nonlocal failed
-        async with open_bench(own, sandbox, now, args.helper_seconds) as bench:
+        async with open_bench(own, sandbox, now, args.helper_seconds, settings, provider) as bench:
             while rounds:
                 task, turn = rounds.popleft()
                 first = turn % len(variants)
@@ -535,7 +542,7 @@ async def measure(args: argparse.Namespace) -> list[Sample]:
 
     with tempfile.TemporaryDirectory(dir=REPO_ROOT / ".groot", prefix="bench-") as data:
         async with own_servers(Path(data)) as own, Sandbox(Path(data)) as sandbox:
-            async with open_bench(own, sandbox, now, 0) as bench:
+            async with open_bench(own, sandbox, now, 0, settings, provider) as bench:
                 # Not counted: puts each variant's instructions and tools in the cache.
                 for variant in variants:
                     await ask(provider, settings, bench, tasks[0], variant)

@@ -1,10 +1,11 @@
 """Composition root: the one place that wires settings, storage, tools, model and jobs."""
 
 import logging
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
+from functools import partial
 
 from groot.agent.code import CodeMode, kept_for_code
 from groot.agent.loop import AgentLoop
@@ -27,8 +28,9 @@ from groot.core.tasks import TaskBoard
 from groot.core.todos import TodoList
 from groot.core.toolbox import Toolbox, after_confirming
 from groot.errors import ConfigError
+from groot.llm.base import StructuredModel
 from groot.llm.openai_compatible import local_text_provider
-from groot.llm.registry import build_provider
+from groot.llm.registry import build_provider, build_writer
 from groot.notify.registry import build_notifier
 from groot.storage.actions import ActionStore
 from groot.storage.database import connect
@@ -99,11 +101,13 @@ def code_mode(settings: Settings, hub: ToolHub, sandbox: Sandbox | None) -> Code
     return CodeMode(hub, sandbox)
 
 
-async def made_tools(settings: Settings, hub: ToolHub, sandbox: Sandbox | None) -> MadeTools | None:
+async def made_tools(
+    settings: Settings, hub: ToolHub, sandbox: Sandbox | None, writer: Callable[[], StructuredModel]
+) -> MadeTools | None:
     """The tools Groot makes for itself, when that is on and they can run."""
     if sandbox is None or not makes_tools(settings, hub):
         return None
-    made = MadeTools(hub, sandbox)
+    made = MadeTools(hub, sandbox, writer)
     await made.refresh()
     return made
 
@@ -202,7 +206,8 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                         writes=writes,
                         profile_path=settings.profile_path,
                     )
-                made = await made_tools(settings, hub, sandbox)
+                writer = partial(build_writer, settings, provider)
+                made = await made_tools(settings, hub, sandbox, writer)
                 agent = AgentLoop(
                     provider,
                     hub,

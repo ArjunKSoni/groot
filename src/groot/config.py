@@ -242,6 +242,23 @@ class Settings(BaseSettings):
         group="Made by Groot",
         help="Let Groot write small tools for what it can't do yet, and use them again.",
     )
+    # A tool is written once and used for months: worth a stronger model than the one
+    # that answers in a second (llm/registry.py, `build_writer`).
+    tool_writer: str = setting(
+        "same",
+        group="Made by Groot",
+        help="Who writes them. Claude Code and Codex use their own sign-in on this machine.",
+    )
+    tool_writer_model: str = setting(
+        "",
+        group="Made by Groot",
+        help="The model that writes them. Empty: the strongest one Groot knows there.",
+    )
+    tool_writer_effort: Effort = setting(
+        "high",
+        group="Made by Groot",
+        help="How hard it thinks while writing. Only making a tool gets slower.",
+    )
     # The journal (storage/journal.py): each question and its answer in two short,
     # redacted lines, so a new conversation knows what came before it.
     journal_days: int = setting(

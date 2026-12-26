@@ -12,7 +12,7 @@ import sys
 from collections.abc import Awaitable, Callable
 from functools import partial
 from pathlib import Path
-from typing import Any, Literal, cast, get_args, get_origin
+from typing import TYPE_CHECKING, Any, Literal, cast, get_args, get_origin
 from zoneinfo import available_timezones
 
 from pydantic import SecretStr, ValidationError
@@ -24,17 +24,21 @@ from groot.config import NOTIFY_CHANNELS, Settings
 from groot.errors import ConfigError, GrootError, NotifyError
 from groot.notify.registry import build_notifier
 
+if TYPE_CHECKING:
+    from groot.llm.base import StructuredModel
+
 Kind = Literal["bool", "int", "float", "text", "path", "choice", "multiselect", "secret"]
 
 
 def _engine_choices() -> dict[str, Callable[[], list[str]]]:
     """Settings whose choices are a registry's names."""
-    from groot.llm.registry import PROVIDERS
+    from groot.llm.registry import AGENTS, PROVIDERS, SAME
     from groot.voice.models import MLX_ENGINES, MLX_RECOGNIZERS, mlx_supported
     from groot.voice.registry import MICROPHONES, SYNTHESIZERS, TRANSCRIBERS, WAKE_DETECTORS
 
     return {
         "llm_provider": lambda: sorted(PROVIDERS),
+        "tool_writer": lambda: [SAME, *sorted(AGENTS), *sorted(PROVIDERS)],
         "voice_stt": lambda: sorted(
             TRANSCRIBERS if mlx_supported() else TRANSCRIBERS.keys() - MLX_RECOGNIZERS.keys()
         ),
@@ -76,6 +80,17 @@ def _choices(name: str) -> list[str]:
 SUGGESTION_TIMEOUT = 8.0
 
 
+def _writer(settings: Settings) -> "type[StructuredModel] | None":
+    """Who writes Groot's tools; None when `.env` names nobody Groot knows, which this
+    page is there to put right."""
+    from groot.llm.registry import writer_class
+
+    try:
+        return writer_class(settings)
+    except ConfigError:
+        return None
+
+
 def _suggestions(settings: Settings) -> dict[str, list[str]]:
     """Values worth offering for a free-text setting, known without asking anything.
 
@@ -98,6 +113,9 @@ def _suggestions(settings: Settings) -> dict[str, list[str]]:
         for provider in PROVIDERS.values()
         if provider.known_models
     }
+    if (writer := _writer(settings)) is not None:
+        names = dict.fromkeys((writer.strongest, *writer.known_models))
+        found["tool_writer_model"] = [name for name in names if name]
     calendars = [c.strip() for c in settings.google_calendar_id.split(",") if c.strip()]
     found |= {
         "timezone": sorted(zone for zone in available_timezones() if "/" in zone),
@@ -122,6 +140,15 @@ def _choice_labels() -> dict[str, dict[str, str]]:
     from groot.voice.models import MLX_STT_LABELS, TTS_LABELS
 
     return {
+        "tool_writer": {
+            "same": "The account that answers",
+            "claude_code": "Claude Code",
+            "codex": "Codex",
+            "anthropic": "Anthropic API",
+            "chatgpt": "ChatGPT plan",
+            "openai": "OpenAI API",
+            "openai_compatible": "Compatible server",
+        },
         "notify_channel": {
             "macos": "macOS",
             "linux": "Linux",
@@ -153,6 +180,24 @@ def _choice_labels() -> dict[str, dict[str, str]]:
 
 
 def _notes(settings: Settings) -> dict[str, str]:
+    return _writer_note(settings) | _voice_note(settings)
+
+
+def _writer_note(settings: Settings) -> dict[str, str]:
+    """Which model writes Groot's tools now, or that the agent for it isn't here."""
+    from groot.llm.agent_cli import find
+    from groot.llm.registry import AGENTS, writer_model
+
+    if _writer(settings) is None:
+        return {}
+    agent = AGENTS.get(settings.tool_writer)
+    if agent is not None and find(agent.agent) is None:
+        return {"tool_writer": f"{agent.label} isn't installed on this machine."}
+    model = writer_model(settings)
+    return {"tool_writer": f"Written with {model}." if model else "Choose a model for it below."}
+
+
+def _voice_note(settings: Settings) -> dict[str, str]:
     from groot.voice.models import KOKORO_SIZES, TTS_APPROX_SIZE, tts_model_ready
 
     engine = settings.voice_tts
@@ -173,6 +218,7 @@ def _notes(settings: Settings) -> dict[str, str]:
 async def live_suggestions(settings: Settings) -> dict[str, list[str]]:
     """Values that take asking to know: the models each provider lists, this
     Mac's voices, microphones and speakers. Whatever can't be had in time is left out."""
+    from groot.llm.base import BaseLLMProvider
     from groot.llm.registry import PROVIDERS
     from groot.voice.audio import device_names
     from groot.voice.tts.say import voices
@@ -194,7 +240,11 @@ async def live_suggestions(settings: Settings) -> dict[str, list[str]]:
 
     names = list(asks)
     results = await asyncio.gather(*(ask(asks[name]) for name in names))
-    return {name: values for name, values in zip(names, results, strict=True) if values}
+    found = {name: values for name, values in zip(names, results, strict=True) if values}
+    writer = _writer(settings)
+    if writer and issubclass(writer, BaseLLMProvider) and writer.model_setting in found:
+        found["tool_writer_model"] = found[writer.model_setting]
+    return found
 
 
 def env_name(name: str) -> str:
@@ -311,5 +361,8 @@ def change(path: Path, name: str, value: str | None) -> None:
 
     try:
         envfile.change(path, key, value, validate)
+        if name == "tool_writer":
+            # A model belongs to who offers it: the next one starts with its strongest.
+            envfile.change(path, env_name("tool_writer_model"), None, validate)
     except OSError as exc:
         raise ConfigError(f"Could not save {name}: {exc.strerror}") from None

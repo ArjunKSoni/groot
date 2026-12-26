@@ -15,12 +15,10 @@ from groot.agent.code import RUN_CODE, CodeMode
 from groot.agent.code_run import Call, Ran
 from groot.agent.instant import Instant, is_browser
 from groot.agent.made import (
-    MAKE_TOOL,
     PRETENDED,
-    RUN_MADE_TOOL,
-    TOOLBOX,
     Changes,
     MadeTools,
+    Ready,
     failed_outcome,
 )
 from groot.agent.prompt import (
@@ -36,8 +34,10 @@ from groot.agent.routing import Scope, selected
 from groot.agent.signatures import required
 from groot.agent.speech import QUIET, Say, SpokenReply
 from groot.agent.steering import Steering
+from groot.agent.writer import WRITINGS, Job, Written
 from groot.config import Effort
 from groot.domain.intent import in_own_words
+from groot.domain.made import MAKE_TOOL, RUN_MADE_TOOL, TOOLBOX
 from groot.domain.permissions import Decision, PermissionLevel, RunState, decide
 from groot.domain.screen import (
     CLOSING_LIMIT,
@@ -48,7 +48,7 @@ from groot.domain.screen import (
     ScreenCapture,
 )
 from groot.domain.timing import MODEL, PAUSED, TOOL, Timings
-from groot.errors import LLMError, ToolError
+from groot.errors import ConfigError, LLMError, ToolError
 from groot.llm.base import (
     BaseLLMProvider,
     ImageInput,
@@ -100,6 +100,8 @@ class AgentRun:
     replied: str = ""
     # A tool was made or changed for this question: one is enough.
     made: bool = False
+    # What another model wrote for it, counted apart from the answer's own tokens.
+    written: list[Written] = field(default_factory=list)
     # The user asked for a fact to be saved and whether they did couldn't be
     # checked: it is learned from their own words instead (core/jobs/learn.py).
     to_learn: bool = False
@@ -173,6 +175,17 @@ _TOO_MANY = (
     f"Not proposed: at most {CODE_PROPOSALS} changes at once. Ask the user before proposing more."
 )
 _NOBODY_THERE = "Not run: this runs on a timer, and nobody is there to say yes to a change."
+# How long making a tool may take in all, so that the client is still waiting.
+WRITING_SECONDS = 300.0
+_WRITING = "I'm writing a tool for that. It can take a minute or two."
+_TOO_SLOW = (
+    f"Nothing was saved: writing it took over {WRITING_SECONDS / 60:.0f} minutes. The user can "
+    "pick a quicker model or less effort in Settings, Made by Groot."
+)
+_NO_WRITER = (
+    "Nothing was made: the model that writes tools failed. The user chooses it in Settings, "
+    "Made by Groot."
+)
 _ONE_TOOL = "Not made: one tool per question. Ask the user before making or changing another."
 _LEARNED_LATER = "It will be saved shortly, from the user's own words. Just say “Noted.”"
 RELEASE_ALL = "release_all"
@@ -431,6 +444,7 @@ class AgentLoop:
                     can_control=can_control,
                     now=now,
                     request_id=request_id,
+                    say=say,
                 )
                 failed = any(o.is_error for o in outcomes)
                 run.must_speak = run.must_speak or failed
@@ -484,6 +498,7 @@ class AgentLoop:
         can_control: bool,
         now: datetime,
         request_id: str,
+        say: Say | None,
     ) -> list[ToolOutcome]:
         """One turn's tool calls. Reads that need nothing from each other run
         together; anything else runs in order, and the user's steering is
@@ -494,10 +509,13 @@ class AgentLoop:
                 return asyncio.ensure_future(
                     self._run_code(self._code, call, state, run, steer, now, request_id)
                 )
-            if self._made is not None and call.name in (MAKE_TOOL, RUN_MADE_TOOL):
-                work = self._make_tool if call.name == MAKE_TOOL else self._run_made_tool
+            if self._made is not None and call.name == MAKE_TOOL:
                 return asyncio.ensure_future(
-                    work(self._made, call, state, run, steer, now, request_id)
+                    self._make_tool(self._made, call, state, run, steer, now, request_id, say)
+                )
+            if self._made is not None and call.name == RUN_MADE_TOOL:
+                return asyncio.ensure_future(
+                    self._run_made_tool(self._made, call, state, run, steer, now, request_id)
                 )
             return asyncio.ensure_future(
                 self._execute(
@@ -567,37 +585,35 @@ class AgentLoop:
         steer: Steering,
         now: datetime,
         request_id: str,
+        say: Say | None,
     ) -> ToolOutcome:
-        """A tool the model wrote: checked, tried if it reaches nothing new, and
-        saved through the same checks as any change (`_execute`)."""
+        """A tool made for the user: written by the model chosen for that, and saved
+        through the same checks as any change (`_execute`)."""
 
         async def make() -> ToolOutcome:
             if run.made:
                 return ToolOutcome(call.id, _ONE_TOOL, is_error=True)
-            # Its script was written before it was tried: what that reads can't
-            # have had a hand in it.
-            written = replace(state)
             try:
-                ready = await made.check(call.arguments)
-                tried = ""
-                if not ready.plan.has_access:
-                    trial = self._from_code(
-                        call.id, state, run, steer, now, request_id, changes=Changes.PRETEND
+                job = await made.job(call.arguments, now)
+                if say is not None:
+                    say(_WRITING)
+                async with asyncio.timeout(WRITING_SECONDS):
+                    drafted = await steer.race(
+                        self._draft(made, job, call.id, state, run, steer, now, request_id)
                     )
-                    ran = await made.try_out(ready.plan, call.id, trial)
-                    if ran.outcome.is_error:
-                        content = f"Nothing was saved: it failed.\n{ran.outcome.content}"
-                        return replace(ran.outcome, content=content)
-                    tried = f"\nIt returned:\n{ran.outcome.content}"
+            except TimeoutError:
+                return ToolOutcome(call.id, _TOO_SLOW, is_error=True)
             except ToolError as exc:
                 return failed_outcome(call.id, exc)
-            if steer.stopped or steer.corrected:
-                why = "stopped" if steer.stopped else "corrected"
-                return ToolOutcome(call.id, _NOT_RUN[why], is_error=True)
+            except (LLMError, ConfigError) as exc:
+                return ToolOutcome(call.id, f"{_NO_WRITER} {exc}", is_error=True)
+            if isinstance(drafted, str):
+                return ToolOutcome(call.id, _NOT_RUN[drafted], is_error=True)
+            ready, before, tried = drafted
             waiting = len(run.proposals)
             saved = await self._execute(
                 ToolCall(f"{call.id}-save", ready.saver.spec.name, ready.arguments()),
-                written,
+                before,
                 run,
                 can_fill=False,
                 can_control=False,
@@ -614,6 +630,57 @@ class AgentLoop:
             return ToolOutcome(call.id, f"Saved as {ready.plan.name}.{tried}")
 
         return await self._timed(call, run, request_id, make())
+
+    async def _draft(
+        self,
+        made: MadeTools,
+        job: Job,
+        call_id: str,
+        state: RunState,
+        run: AgentRun,
+        steer: Steering,
+        now: datetime,
+        request_id: str,
+    ) -> tuple[Ready, RunState, str]:
+        """The tool written, checked and, when it reaches nothing new, tried, with what
+        is wrong going back to its writer. Also what the conversation had read when it
+        was written: what the trial reads can't have had a hand in it, but in the next
+        writing it can. Raises ToolError when nothing comes of it, LLMError or ConfigError
+        when its writer can't be asked."""
+        while True:
+            before = replace(state)
+            written = await made.write(job)
+            run.written.append(written)
+            self._trace.step(
+                request_id,
+                "model",
+                f"{written.provider} {written.model}",
+                duration_ms=written.ms,
+                detail={
+                    "round": job.writings + 1,
+                    "text": written.problem or str(written.reply.get("script", "")),
+                    "input_tokens": written.usage.input_tokens,
+                    "output_tokens": written.usage.output_tokens,
+                },
+            )
+            if written.problem:
+                raise ToolError(f"Nothing was made: {written.problem}")
+            try:
+                ready = await made.check(job, written)
+                if ready.plan.has_access:
+                    return ready, before, ""
+                trial = self._from_code(
+                    call_id, state, run, steer, now, request_id, changes=Changes.PRETEND
+                )
+                ran = await made.try_out(ready.plan, call_id, trial)
+                if not ran.outcome.is_error:
+                    return ready, before, f"\nIt returned:\n{ran.outcome.content}"
+                wrong = ran.outcome.content
+            except ToolError as exc:
+                wrong = str(exc)
+            job = job.again(written.reply, wrong)
+            if job.writings >= WRITINGS:
+                raise ToolError(f"Nothing was saved: after {WRITINGS} tries it fails.\n{wrong}")
 
     async def _run_made_tool(
         self,

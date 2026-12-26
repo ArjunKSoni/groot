@@ -169,8 +169,7 @@ def build_server(
         old = store.named(name)
         if old is not None and not change:
             raise ToolError(
-                f"there is already a made tool {name!r} ({old.plan.purpose}). Use it with "
-                "run_made_tool, or set change to true to replace its script"
+                f"there is already a made tool {name!r} ({old.plan.purpose}): use another name"
             )
         if old is None and change:
             raise ToolError(f"there is no made tool {name!r} to change")

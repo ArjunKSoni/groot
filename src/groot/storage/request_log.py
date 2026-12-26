@@ -34,6 +34,8 @@ class RequestRecord:
 
 
 TIMER_CLIENT = "timer"
+# A made tool being written: logged beside the question it was for, not as one.
+TOOL_WRITING = "tool_writing"
 # The provider an instant command is logged under: it calls no model.
 INSTANT_PROVIDER = "instant"
 # Time inside the service that no stage accounts for: Groot's own work.

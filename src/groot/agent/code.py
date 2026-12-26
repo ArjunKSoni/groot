@@ -112,7 +112,7 @@ class CodeMode:
         best = sorted((-score, name) for score, name in scored if score)[:FOUND]
         if not best:
             return f"No tool matches. Servers: {', '.join(self._servers)}."
-        return "\n\n".join(_described(name, self._callable[name]) for _, name in best)
+        return "\n\n".join(described(name, self._callable[name]) for _, name in best)
 
 
 def _asks_first(tool: RegisteredTool) -> bool:
@@ -161,7 +161,8 @@ def _score(tool: RegisteredTool, words: set[str]) -> int:
     )
 
 
-def _described(name: str, tool: RegisteredTool) -> str:
+def described(name: str, tool: RegisteredTool) -> str:
+    """All there is to know to call a tool."""
     lines = [_line(name, tool), tool.spec.description.strip()]
     if _asks_first(tool):
         lines.append("Each call waits for the user's yes.")

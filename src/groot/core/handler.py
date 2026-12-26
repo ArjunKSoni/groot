@@ -53,6 +53,7 @@ from groot.storage.request_log import (
     INSTANT_PROVIDER,
     OTHER,
     TIMER_CLIENT,
+    TOOL_WRITING,
     RequestLog,
     RequestRecord,
 )
@@ -736,6 +737,21 @@ class EventHandler:
                 timings=timings,
             )
         )
+        for number, written in enumerate(run.written):
+            self._log.add(
+                RequestRecord(
+                    id=f"{trace.id}-tool-{number}",
+                    created_at=trace.now,
+                    client=TIMER_CLIENT,
+                    event_type=TOOL_WRITING,
+                    provider=written.provider,
+                    model=written.model,
+                    outcome="ok",
+                    tools_called=[],
+                    usage=written.usage,
+                    latency_ms=round(written.ms),
+                )
+            )
         # Ids, counts and times only, as in the request log: never what was said.
         log.info(
             "request %s %s %s %s in %d ms, %d tools, %d+%d tokens",
@@ -776,6 +792,7 @@ def _combined(total: AgentRun, run: AgentRun) -> AgentRun:
         tools_called=total.tools_called + run.tools_called,
         proposals=total.proposals + run.proposals,
         fills=total.fills + run.fills,
+        written=total.written + run.written,
         controlled=total.controlled or run.controlled,
         must_speak=total.must_speak or run.must_speak,
         speak=total.speak or run.speak,

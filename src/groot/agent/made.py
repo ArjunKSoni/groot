@@ -1,9 +1,10 @@
 """Tools Groot makes for itself: written once, checked, kept, and run again by name.
 
 When Groot can't do something with its tools and a short script could, the model
-writes one with `make_tool`. It is checked and, when it reaches nothing new, tried
-once before it is kept; a website or a folder waits for the user's yes first. From
-then on any conversation runs it with `run_made_tool`, and a timer can too.
+asks for one with `make_tool`, and a model picked for that writes it (agent/writer.py).
+It is checked and, when it reaches nothing new, tried once before it is kept; a website
+or a folder waits for the user's yes first. From then on any conversation runs it with
+`run_made_tool`, and a timer can too.
 
 The script runs in the sandbox of code mode (tools/sandbox.py) and is given only
 the tools it said it uses and, for the access the user approved, the gate's three
@@ -12,92 +13,71 @@ functions (servers/toolbox/gate.py). Each call it makes goes to the agent loop
 but for reading what was approved for it.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from enum import Enum, auto
 from typing import Any
 
+from groot.agent.code import described
 from groot.agent.code_run import HANDS_ON, Call, CodeRun, Function, Ran, as_functions
+from groot.agent.signatures import signature
+from groot.agent.writer import Job, ToolWriter, Written
 from groot.domain.made import (
     GATE_FUNCTIONS,
     MAIN,
-    PURPOSE_CHARS,
-    SCRIPT_CHARS,
+    MAKE_TOOL,
+    RUN_MADE_TOOL,
+    TOOLBOX,
     Scalar,
     ToolPlan,
     plan_from,
 )
 from groot.domain.permissions import PermissionLevel
 from groot.errors import ToolError
-from groot.llm.base import ToolOutcome, ToolSpec
+from groot.llm.base import StructuredModel, ToolOutcome, ToolSpec
 from groot.tools.hub import SEPARATOR, RegisteredTool, ToolHub
 from groot.tools.sandbox import Sandbox
 
-TOOLBOX = "toolbox"
-MAKE_TOOL = "make_tool"
-RUN_MADE_TOOL = "run_made_tool"
 SAVE_TOOL = f"{TOOLBOX}{SEPARATOR}save_tool"
 SAVE_TOOL_WITH_ACCESS = f"{TOOLBOX}{SEPARATOR}save_tool_with_access"
 # Pages and files one run may read.
 FETCHES = 20
 # How much of the instructions the made tools may take, then their names alone.
 INDEX_CHARS = 4_000
+# What the writer of a tool may be told: the task, and Groot's tools in full. Past that
+# each is one line of code.
+TASK_CHARS = 4_000
+DESCRIBED_CHARS = 60_000
 # What a change gives back while a tool is only being tried.
 PRETENDED = "not run while testing"
 
 MAKE_TOOL_SPEC = ToolSpec(
     name=MAKE_TOOL,
     description=(
-        "Make a small tool in Python for what your tools can't do, run it, and keep it for "
-        "next time. `script` defines `async def main(...)` with exactly the `parameters`, and "
-        "returns what answers the question (text, numbers, lists, dicts). It may import "
-        "asyncio, json, re, math, datetime, collections and statistics. It has no files, "
-        "network or packages of its own, only these async functions: each tool named in "
-        "`uses`, by its name with keyword arguments; with `sites`, fetch(url, params={}) -> "
-        "{status, url, json | text, html?}, a GET over https to those exact hosts, never one "
-        "that needs a key or sign-in; with `folders`, list_files(folder) -> {files: [{path, "
-        "bytes, changed}]} and read_file(path) -> {path, text}, text files only. `first_run` "
-        "is what this question needs, by parameter name. With sites or folders it waits for "
-        "the user's yes and then runs; without, it runs now. `change` replaces the script of "
-        "a made tool of the same name."
+        "Have a small tool made for what your tools can't do. A Python script is written "
+        "for it, checked, run, and kept for next time. It can read public websites (no key "
+        "or sign-in) and text files in the user's folders, work things out, and call your "
+        "other tools, except computer and desk. With a website or folder it waits for the "
+        "user's yes and then runs; without, it runs now. Writing it takes a minute or two."
     ),
     input_schema={
         "type": "object",
         "properties": {
-            "name": {"type": "string", "description": "snake_case, such as exchange_rate"},
-            "purpose": {
+            "task": {
                 "type": "string",
-                "maxLength": PURPOSE_CHARS,
-                "description": "What it does, in one plain sentence for the user",
+                "maxLength": TASK_CHARS,
+                "description": (
+                    "All its writer is told: what to find or do, every value, name, website "
+                    "and folder the user gave, what to return, and what may differ next time"
+                ),
             },
-            "script": {"type": "string", "maxLength": SCRIPT_CHARS},
-            "parameters": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "name": {"type": "string"},
-                        "type": {"type": "string", "enum": ["str", "int", "float", "bool"]},
-                        "description": {"type": "string"},
-                        "default": {
-                            "type": ["string", "number", "boolean"],
-                            "description": "Leave out when it must be given",
-                        },
-                    },
-                    "required": ["name", "type"],
-                },
+            "change": {
+                "type": "string",
+                "description": "The name of a made tool to change, instead of making one",
             },
-            "sites": {"type": "array", "items": {"type": "string"}},
-            "folders": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "Full paths, or ~/...",
-            },
-            "uses": {"type": "array", "items": {"type": "string"}},
-            "first_run": {"type": "object"},
-            "change": {"type": "boolean"},
         },
-        "required": ["name", "purpose", "script"],
+        "required": ["task"],
         "additionalProperties": False,
     },
 )
@@ -151,11 +131,14 @@ class Ready:
 
 
 class MadeTools:
-    """`refresh` it before the first conversation and after every change."""
+    """`refresh` it before the first conversation and after every change. `writer` is
+    the model that writes them, built when one is to be written."""
 
     specs = (MAKE_TOOL_SPEC, RUN_MADE_TOOL_SPEC)
 
-    def __init__(self, hub: ToolHub, sandbox: Sandbox) -> None:
+    def __init__(
+        self, hub: ToolHub, sandbox: Sandbox, writer: Callable[[], StructuredModel]
+    ) -> None:
         self._hub = hub
         self._sandbox = sandbox
         # Never one made tool from another, nor the toolbox's own.
@@ -164,6 +147,7 @@ class MadeTools:
             for tool in hub.registered()
             if not tool.internal and tool.permission not in HANDS_ON and tool.server.name != TOOLBOX
         )
+        self._writer = ToolWriter(writer, _in_full(self._callable))
         self.index = ""
 
     async def refresh(self) -> None:
@@ -180,11 +164,27 @@ class MadeTools:
         found = await self._ask("made_tool", name=name, tool_id=tool_id)
         return Kept(found["id"], found["on"], ToolPlan.model_validate(found["plan"]))
 
-    async def check(self, written: Mapping[str, Any]) -> Ready:
-        """What the model wrote, checked by everything but running it. Raises ToolError."""
-        fields = {k: v for k, v in written.items() if k != "change" and v is not None}
+    async def job(self, asked: Mapping[str, Any], now: datetime) -> Job:
+        """What the model asked to have made. Raises ToolError."""
+        task = str(asked.get("task") or "").strip()
+        if not task or len(task) > TASK_CHARS:
+            raise ToolError(f"task: say what it should do, in at most {TASK_CHARS} characters")
+        if name := str(asked.get("change") or "").strip():
+            return Job(task, now, changing=(await self.find(name=name)).plan)
+        listed = (await self._ask("made_tools"))["tools"]
+        return Job(task, now, taken=tuple(tool["name"] for tool in listed))
+
+    async def write(self, job: Job) -> Written:
+        """Raises LLMError or ConfigError when its writer can't."""
+        return await self._writer.write(job)
+
+    async def check(self, job: Job, written: Written) -> Ready:
+        """What was written, checked by everything but running it. Raises ToolError."""
+        fields = written.fields()
         if "changes" in fields:
             raise ToolError("changes: not something you set")
+        if job.changing is not None:
+            fields["name"] = job.changing.name
         plan = plan_from(fields)
         if unknown := [name for name in plan.uses if name not in self._callable]:
             raise ToolError(
@@ -198,7 +198,7 @@ class MadeTools:
         checked = await self._ask(
             "check_tool",
             plan=plan.model_copy(update={"changes": changes}).model_dump(mode="json"),
-            change=written.get("change") is True,
+            change=job.changing is not None,
         )
         if (loaded := await self._sandbox.run(plan.script, {})).error is not None:
             raise ToolError(f"The script doesn't load.\n{loaded.error}")
@@ -260,6 +260,16 @@ class MadeTools:
 
     async def _ask(self, tool: str, **arguments: object) -> dict[str, Any]:
         return await self._hub.call_internal_json(f"{TOOLBOX}{SEPARATOR}{tool}", arguments)
+
+
+def _in_full(tools: Mapping[str, RegisteredTool]) -> str:
+    """Groot's tools for the writer, in full detail while that fits."""
+    text = "\n\n".join(described(name, tool) for name, tool in tools.items())
+    if len(text) <= DESCRIBED_CHARS:
+        return text
+    return "\n".join(
+        signature(name, tool.spec.input_schema, tool.output_schema) for name, tool in tools.items()
+    )
 
 
 def failed_outcome(call_id: str, exc: ToolError) -> ToolOutcome:
