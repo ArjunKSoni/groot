@@ -237,7 +237,9 @@ class FakeHelper:
         self._refusal = refusal
         self._note = note
         self._said = said or {}
-        self.screen = Screenshot(image_base64="AAAA", width=1568, height=980, app=app)
+        self.screen: Screenshot | None = Screenshot(
+            image_base64="AAAA", width=1568, height=980, app=app
+        )
 
     async def send(self, command: dict[str, Any]) -> HelperReply:
         self.commands.append(command)

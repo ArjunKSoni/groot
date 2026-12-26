@@ -118,6 +118,8 @@ class Rig:
 async def rig(
     settings: Settings, steps: list[Step], extra: list[tuple[ServerSpec, MCPServer]] | None = None
 ) -> AsyncIterator[Rig]:
+    # Steering needs an active model turn, even for an ordinary open command.
+    settings = settings.model_copy(update={"instant_commands": False})
     helper = TimedHelper()
     store = TaskStore(None)
     provider = SlowProvider(settings, steps)

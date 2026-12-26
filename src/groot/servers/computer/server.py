@@ -238,13 +238,18 @@ def build_server(helper: Helper) -> MCPServer:
         return as_result(await helper.send(command | {"observe": False}))
 
     @server.tool()
-    async def screenshot(display: DisplayNumber | None = None) -> CallToolResult:
+    async def screenshot(
+        display: DisplayNumber | None = None, controls: bool = False
+    ) -> CallToolResult:
         """See the display the app you work in is on. Start a task with this unless
         opening an app or a site is enough to begin. With several displays, `display`
-        (1 is the main one) sees another; clicking there works in that display's pixels."""
+        (1 is the main one) sees another. For labels alone, controls=true asks for
+        visible buttons and links instead of an image when available."""
         command: dict[str, Any] = {"action": "screenshot"}
         if display is not None:
             command["display"] = display
+        elif controls:
+            command["controls"] = True
         return await step(command)
 
     @server.tool()

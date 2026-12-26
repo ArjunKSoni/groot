@@ -314,6 +314,9 @@ one of these phrases and nothing more:
 
 | Say | Does |
 | --- | --- |
+| "Open Chrome", "open YouTube", "search YouTube for lo-fi" | Opens the installed app or search page for a direct request |
+| "Open Google and search for redwoods" | Opens the results in one step |
+| "What time is it?", "What's today's date?" | Answers from the service clock in your time zone |
 | "scroll down" / "scroll up" (add "a little", "a lot" or "3 times") | Scrolls the middle of the app's front window |
 | "page down" / "page up" | Presses Page Down or Page Up |
 | "scroll to the top" / "scroll to the bottom" | Presses ⌘↑ or ⌘↓ |
@@ -384,8 +387,16 @@ Esc halfway through, Groot releases the button where it stopped.
 
 ## What the model sees
 
-Each step sends the model a screenshot of the display Groot's app is on, with
-both pointers hidden, scaled to at most 1568 pixels across (about 2,000 tokens). Groot never
+A task on the screen always starts with a screenshot. The model can also ask
+for up to 40 visible button, link or tab labels from Accessibility instead of
+a picture, the page's own before a browser's toolbar and tabs (in Chrome and
+Electron apps, once their page tree is ready). Field values are excluded. The
+helper checks a named control again before clicking.
+
+The helper hides both pointers. It limits the longest screenshot edge to 1568
+pixels. A successful closing step omits its
+last image from the transcript. A step reporting no change can reuse an
+identical image. Groot never
 saves these screenshots. The model sees every screenshot of a task until
 there are twelve, then only the latest three, and so on in batches. Dropping
 them in batches helps keep the conversation in the prompt cache.

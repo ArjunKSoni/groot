@@ -1162,6 +1162,7 @@ async def test_a_done_line_saves_the_round_that_only_says_so(
     # Assert
     assert (result.outcome, result.answer) == (Outcome.OK, "Opened Spotify.")
     assert not result.speak
+    assert provider.outcomes[0].image is None
     assert "the user was shown “Opened Spotify.”" in provider.outcomes[0].content
 
 

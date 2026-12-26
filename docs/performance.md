@@ -99,6 +99,14 @@ asks four at a time and says how many replies that happened to.
 uv run --with pillow python benchmarks/live_model.py --tasks mac --variants own,all,code
 ```
 
+The `routed` variant asks as a typed question does with Smart context on: each
+question gets the tools routing picks for it. Compare it with `code`, Groot as
+shipped with every tool, after changing what routing picks:
+
+```sh
+uv run --with pillow python benchmarks/live_model.py --variants code,routed
+```
+
 With a 59-tool server added, listing its tools made every Mac question 0.30 s
 slower. [Code mode](code-mode.md) brings that to 0.09 s, which can't be told
 apart from none, and answers questions to that server in 5.2 s instead of 6.8 s.
@@ -136,8 +144,10 @@ It is off by default because it
 shared with ChatGPT and Codex: once it runs out, Groot can't answer at all. Only
 your own questions use it, never a briefing or another job.
 
-Getting ready while you speak sends the instructions and tools once more for
-each new conversation. That request isn't in Groot's token counts.
+A new conversation is prepared with every tool, so it serves the first
+question whatever Smart context picks for it. The Token Usage
+page counts completed preparations separately, including those for which the
+provider returned no token usage.
 
 The helper's fixed waits that became readiness checks (after bringing an app
 forward 300 ms, raising a window 150 ms, clicking into a named field 150 ms,
@@ -190,3 +200,59 @@ the same tool, or any request or tool failure. High means twice the threshold
 or at least three affected questions. These are triage heuristics. Repeated
 steps can be essential. Reproduce with a sanitized case and compare the same
 stage and call counts before proposing a fix.
+
+## Token usage
+
+Open **Settings → Token Usage** on the service Mac, or run
+`groot tokens --days 7`. Add `--json` for the same aggregate data the helper
+uses. Today, 7 days and 30 days include the current calendar day in Groot's
+time zone. Refresh to include new requests. The report reads local counts
+without loading the journal, trace or screen contents.
+
+- Total tokens include fresh input, cache reads, cache writes and output.
+  The input cache hit rate is cache reads divided by all three input counts.
+  Provider limits and charges may use different weights.
+- The daily graph switches between fresh input and total tokens. Hover over a
+  bar for its value. Activity separates questions involving computer tools,
+  other questions, instant commands and scheduled jobs.
+- Requests include jobs that used no tokens. A question counts as successful
+  when the service recorded an OK outcome. This does not verify the result
+  of a model's answer. Rounds count timed attempts, including interrupted
+  calls. Only questions with measured rounds or known zero calls count toward
+  that average.
+- Images count new pictures added to the model context, excluding replays.
+  Cold input counts fresh input and cache writes on a session's first
+  model call when no cached input was reported. Older records may lack these
+  counters. Preparation totals include only usage returned by the provider.
+
+### Adjusting consumption
+
+Under **Settings → Model**, Smart context selects a smaller set of tools
+and instructions for a clear calendar or workspace question typed in a new
+conversation. Anything that can be about the Mac (a step, or "this email" on
+the screen) and unclear questions get the full set, and a spoken question uses
+the full set prepared while you spoke. A follow-up keeps its conversation's
+set, and the set only ever widens. When a needed capability is missing, the
+model can ask for the full set at any point; it is told what it already did,
+so nothing runs twice. The permission checks apply in every mode. Focused
+prompts retain handwritten profile text, common preferences and the learned
+facts for that set, the same for every question so the prompt cache holds. Older information
+remains available through the existing memory and recall tools.
+
+Context token budget is off (0) by default: a conversation stays whole, so a
+Mac task keeps its screenshots (up to 12 before the oldest are cleared) and its
+prompt cache. Set it, for example to 32,000, to use fewer tokens in long
+conversations. Groot then checks the most recent round's reported context size
+between questions. Above the budget it starts a new session with up to three
+short, redacted exchanges, got ready while you speak like any new one. The
+permission state and pending notes carry forward.
+Switch off Smart context to keep the full prompt for every question.
+
+Local text model is optional. Leave it empty unless you run a trusted
+OpenAI-compatible Chat Completions service on this Mac. Set its model name
+and port (default 11434). Direct, standalone requests of up to 1,200 characters
+beginning with `Rewrite:`, `Fix grammar:`, `Shorten:` or `Proofread:` can then
+run at `http://127.0.0.1:<port>/v1` without tools, profile, screen or history.
+Use a typed or held request outside a listening session without a screen or
+fill. Local edits are independent of the current conversation. Failed local
+edits are never automatically retried with the main provider.

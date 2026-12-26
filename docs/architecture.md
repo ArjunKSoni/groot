@@ -57,7 +57,7 @@ loop never imports a server or an integration.
 
 1. Typed questions use `groot ask`. Voice hotkeys reach `groot voice --stdio` over a private pipe. Both use `client.py`, which POSTs `{"text": ...}` to `/events` with the bearer token.
 2. `handle(event)` stamps the current time in your zone. If the last answer came less than `GROOT_CONVERSATION_MINUTES` ago, or the question comes from a conversation session (`in_session`, the helper's ⌥⇧/), it takes that conversation from `core/conversations.py` (in memory only) to follow up on; otherwise it loads `profile.md`, the loop starts a new one and `core/recap.py` adds what the journal holds that this question needs.
-3. A new conversation opens a model session with a cacheable system prompt (instructions + profile) and the sorted tool list. The loop sends the question with the date, time, zone and whether a field can be filled. A follow-up adds it to the same session, which keeps its transcript and its taint.
+3. A new conversation opens a model session with a cacheable system prompt and a sorted tool list. Smart context gives a clear calendar or workspace question a smaller set (`agent/routing.py`) with the learned facts for that set (`core/context.py`, the same for every question, so the prompt cache holds); anything that can be about the Mac gets every tool, so a Mac conversation stays in one session. The loop sends the question with the date, time, zone and whether a field can be filled. Related follow-ups share that session, and its set only ever widens. When the model asks for more tools, at any point, or at the token budget, a compact session keeps the last three redacted exchanges and the same permission state.
 4. For each tool call the loop asks `domain/permissions.decide`: reads run, writes become **proposals**, and some tools are denied outright after untrusted content.
    Tools of servers you added are, past about ten, called from code instead: the model calls `run_code`, `agent/code.py` runs it in `tools/sandbox.py`, and each call the code makes comes back to the loop for the same decision ([code-mode.md](code-mode.md)).
 5. The rules server queries its source (fixture or Google), maps results to narrow domain models (no descriptions, bodies or links), applies your rulebook and returns what passes.
@@ -142,8 +142,9 @@ only when it came with the turn's last call, nothing failed and the user is
 not steering, waiting to confirm something or asking to be told something.
 
 When the user starts speaking, the voice runtime calls
-`/conversation/prepare`, which carries no words: `EventHandler.prepare` starts
-the conversation the question will use, or takes the one it will continue, and
+`/conversation/prepare`, which carries no words. `EventHandler.prepare`
+prepares the current conversation below budget, or a new one with every tool,
+which then serves the first question whatever its scope.
 `LLMSession.prepare` lets the adapter get ready. Only the ChatGPT adapter
 does something with it, over the connection each of its conversations keeps
 open (`llm/chatgpt_connection.py`).

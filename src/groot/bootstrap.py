@@ -24,6 +24,7 @@ from groot.core.memories import Memories
 from groot.core.tasks import TaskBoard
 from groot.core.todos import TodoList
 from groot.errors import ConfigError
+from groot.llm.openai_compatible import local_text_provider
 from groot.llm.registry import build_provider
 from groot.notify.registry import build_notifier
 from groot.storage.actions import ActionStore
@@ -119,7 +120,14 @@ def open_journal(settings: Settings) -> Iterator[Journal | None]:
 async def open_services(settings: Settings) -> AsyncIterator[Services]:
     conn = connect(settings.db_path)
     try:
-        async with open_hub(settings) as hub, open_code_mode(settings, hub) as code:
+        async with (
+            open_hub(settings) as hub,
+            open_code_mode(settings, hub) as code,
+            AsyncExitStack() as stack,
+        ):
+            local = local_text_provider(settings)
+            if local is not None:
+                stack.push_async_callback(local.client().close)
             with open_trace(settings) as trace, open_journal(settings) as journal:
                 provider = build_provider(settings)
                 log.info("model: %s %s", provider.name, provider.model)
@@ -181,7 +189,9 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                 )
                 board = TaskBoard(hub)
                 yield Services(
-                    handler=EventHandler(settings, agent, request_log, jobs, board, trace, journal),
+                    handler=EventHandler(
+                        settings, agent, request_log, jobs, board, trace, journal, local=local
+                    ),
                     request_log=request_log,
                     actions=ActionExecutor(
                         hub,

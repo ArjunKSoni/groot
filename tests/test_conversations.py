@@ -438,6 +438,7 @@ def test_fresh_start_is_said_at_the_beginning(text: str, expected: tuple[bool, s
 
 @pytest.fixture
 def chat(settings: Settings) -> Iterator[tuple[TestClient, ScriptedProvider]]:
+    settings = settings.model_copy(update={"smart_context": False})
     turns = [text_turn("One."), text_turn("Two."), text_turn("Three.")]
     provider = ScriptedProvider(settings, turns)
     with build_client(settings, provider) as client:

@@ -560,7 +560,7 @@ _OWN_RECORDS = frozenset(
 # A request that names a site and starts by going there begins on another screen
 # than the one in front now.
 _GOES_TO = frozenset({"open", "play", "search", "find", "watch", "listen", "put", "start", "show"})
-_SITES = frozenset(
+SITES = frozenset(
     {"youtube", "spotify", "netflix", "google", "wikipedia", "reddit", "github", "amazon"}
 )
 
@@ -581,7 +581,7 @@ def looks_at_screen(text: str) -> bool:
         return False
     if _ON_SCREEN.intersection(words):
         return True
-    if words[0] in _GOES_TO and _SITES.intersection(words):
+    if words[0] in _GOES_TO and SITES.intersection(words):
         return False
     return words[0] in COMMAND_VERBS
 

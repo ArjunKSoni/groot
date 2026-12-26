@@ -236,6 +236,18 @@ final class Controller {
             targetApp = front
         }
         try? await bringForward()
+        if action == "screenshot", command["controls"] as? Bool == true,
+            Permissions.screenRecording, Permissions.accessibility,
+            let front = Self.controllable(NSWorkspace.shared.frontmostApplication),
+            front.processIdentifier == targetApp?.processIdentifier,
+            let window = ControlWindow.visible().first(where: { $0.pid == front.processIdentifier && $0.layer == 0 }) {
+            let labels = try await Elements.labels(in: window)
+            try checkActive()
+            if !labels.isEmpty, Self.inFront(front) {
+                geometry = nil
+                return ["ok": true, "note": "Visible controls: " + labels.joined(separator: " | ")]
+            }
+        }
         return ["ok": true, "note": note, "screen": try await screenshot()]
     }
 

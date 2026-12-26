@@ -27,6 +27,8 @@ class RequestRecord:
     screen: bool = False
     # Whether it followed up on the question before.
     followup: bool = False
+    images: int = 0
+    cold_input: int = 0
     # Where the time went, stage by stage (domain/timing.py).
     timings: Timings = field(default_factory=Timings)
 
@@ -98,8 +100,8 @@ class RequestLog:
                 INSERT INTO request_log (
                     id, created_at, client, event_type, provider, model, outcome,
                     tools_called, input_tokens, output_tokens, cache_read_tokens,
-                    cache_write_tokens, latency_ms, screen, followup
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    cache_write_tokens, latency_ms, screen, followup, images, cold_input
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record.id,
@@ -117,6 +119,8 @@ class RequestLog:
                     record.latency_ms,
                     int(record.screen),
                     int(record.followup),
+                    record.images,
+                    record.cold_input,
                 ),
             )
             self._conn.executemany(
@@ -135,6 +139,22 @@ class RequestLog:
             (event_type,),
         ).fetchone()
         return LastRun(datetime.fromisoformat(row["created_at"]), row["outcome"]) if row else None
+
+    def prepared(self, now: datetime, provider: str, model: str, usage: Usage | None) -> None:
+        """Count even unused preparations. A missing usage report differs from zero."""
+        with self._conn:
+            self._conn.execute(
+                "INSERT INTO preparation VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    now.isoformat(),
+                    provider,
+                    model,
+                    usage.input_tokens if usage else None,
+                    usage.cache_read_tokens if usage else None,
+                    usage.cache_write_tokens if usage else None,
+                    usage.output_tokens if usage else None,
+                ),
+            )
 
     def performance(self, *, since: datetime, slowest: int = 5) -> Performance:
         """Questions asked since `since` (timers aside) that were timed."""

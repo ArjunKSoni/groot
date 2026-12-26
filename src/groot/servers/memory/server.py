@@ -12,7 +12,6 @@ with when it was saved and how: `asked` (the user said to remember it) or
 
 import difflib
 import hashlib
-import re
 from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
@@ -23,15 +22,13 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from groot.domain.text import strip_links
-from groot.memory.profile import LEARNED_HEADING
+from groot.memory.profile import LEARNED_HEADING, SAVED, fact_of, is_learned_heading, learned_lines
 
 FACT_LIMIT = 300
 MAX_FACTS = 200
 # How alike a request to forget must be to a learned fact to remove it.
 MATCH_THRESHOLD = 0.6
 How = Literal["asked", "learned"]
-# "added" is from before Groot kept how it came to know a fact.
-_SAVED = re.compile(r"\s*\((asked|learned|added) (\d{4}-\d{2}-\d{2})\)$")
 
 
 def build_server(profile_path: Path) -> MCPServer:
@@ -113,7 +110,7 @@ def fact_id(fact: str) -> str:
 
 def append_fact(path: Path, fact: str, today: date, *, how: How = "asked") -> None:
     text = path.read_text() if path.exists() else "# Profile\n"
-    if not any(_is_learned_heading(line) for line in text.splitlines()):
+    if not any(is_learned_heading(line) for line in text.splitlines()):
         text = text.rstrip() + f"\n\n{LEARNED_HEADING}\n"
     path.write_text(f"{text.rstrip()}\n{_line(fact, how, today)}\n")
 
@@ -124,18 +121,18 @@ def _line(fact: str, how: How, today: date) -> str:
 
 def learned_facts(path: Path) -> list[str]:
     """The facts under the Learned heading, without their dates."""
-    return [_fact_of(line) for line in _learned(path)]
+    return [fact_of(line) for line in _learned(path)]
 
 
 def _learned(path: Path) -> list[str]:
     lines = path.read_text().splitlines() if path.exists() else []
-    return [lines[i] for i in _learned_lines(lines)]
+    return [lines[i] for i in learned_lines(lines)]
 
 
 def _shown(line: str) -> dict[str, str]:
-    fact = _fact_of(line)
+    fact = fact_of(line)
     shown = {"id": fact_id(fact), "fact": fact}
-    if saved := _SAVED.search(line):
+    if saved := SAVED.search(line):
         how, since = saved.groups()
         shown["since"] = since
         if how != "added":
@@ -146,7 +143,7 @@ def _shown(line: str) -> dict[str, str]:
 def remove_fact(path: Path, fact: str) -> str:
     """Remove the learned fact most like `fact` and return it."""
     lines = path.read_text().splitlines() if path.exists() else []
-    removed = _fact_of(lines.pop(_closest(lines, fact, _learned_lines(lines))))
+    removed = fact_of(lines.pop(_closest(lines, fact, learned_lines(lines))))
     path.write_text("\n".join(lines) + "\n")
     return removed
 
@@ -154,11 +151,11 @@ def remove_fact(path: Path, fact: str) -> str:
 def revise_facts(path: Path, facts: Sequence[str], fact: str, today: date) -> None:
     """Put `fact` in place of the learned facts most like `facts`, all or nothing."""
     lines = path.read_text().splitlines() if path.exists() else []
-    left = _learned_lines(lines)
+    left = learned_lines(lines)
     for old in facts:
         left.remove(_closest(lines, old, left))
-    replaced = sorted(set(_learned_lines(lines)) - set(left))
-    known = any(_fact_of(lines[index]).casefold() == fact.casefold() for index in left)
+    replaced = sorted(set(learned_lines(lines)) - set(left))
+    known = any(fact_of(lines[index]).casefold() == fact.casefold() for index in left)
     lines[replaced[0]] = _line(fact, "asked", today)
     for index in reversed(replaced if known else replaced[1:]):
         del lines[index]
@@ -170,7 +167,7 @@ def _closest(lines: list[str], fact: str, among: Sequence[int]) -> int:
     wanted = " ".join(fact.split()).casefold()
     best = max(
         (
-            (difflib.SequenceMatcher(None, wanted, _fact_of(lines[i]).casefold()).ratio(), i)
+            (difflib.SequenceMatcher(None, wanted, fact_of(lines[i]).casefold()).ratio(), i)
             for i in among
         ),
         default=None,
@@ -178,26 +175,3 @@ def _closest(lines: list[str], fact: str, among: Sequence[int]) -> int:
     if best is None or best[0] < MATCH_THRESHOLD:
         raise ToolError(f"no remembered fact like {fact!r}")
     return best[1]
-
-
-def _learned_lines(lines: list[str]) -> list[int]:
-    """Indexes of the fact lines in the Learned section, up to the next heading."""
-    start = next((i for i, line in enumerate(lines) if _is_learned_heading(line)), None)
-    if start is None:
-        return []
-    found: list[int] = []
-    for index in range(start + 1, len(lines)):
-        if lines[index].startswith("#"):
-            break
-        if lines[index].startswith("- "):
-            found.append(index)
-    return found
-
-
-def _is_learned_heading(line: str) -> bool:
-    # Profiles from before facts saved themselves say "## Learned (approved by you)".
-    return line.startswith(LEARNED_HEADING)
-
-
-def _fact_of(line: str) -> str:
-    return _SAVED.sub("", line.removeprefix("- ")).strip()

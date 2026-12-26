@@ -239,6 +239,7 @@ you set one up.
 | `groot timeline` | Shows questions, replies and what went wrong, redacted. |
 | `groot mcp` | Lists, adds, tests and sets the levels of MCP servers. |
 | `groot settings` | Lists and edits validated settings. |
+| `groot tokens --days 7` | Token usage by day, activity and model. Also in Settings → Token Usage. |
 | `groot stats` | Weekly use: your questions, voice questions, tokens and typical speed. |
 | `groot perf` | Where the time goes, stage by stage, and what would make Groot faster. |
 | `groot label-mail` / `groot eval-mail` | Label real mail, then score Groot's triage against you (target 27 of 30). |
