@@ -141,6 +141,7 @@ private struct Section: Identifiable {
         Section(title: "Holds", symbol: "calendar.badge.clock", about: "Time Groot proposes to keep free on your calendar."),
         Section(title: "Schedule", symbol: "clock", about: "When briefings and mail alerts happen."),
         Section(title: "Notifications", symbol: "bell", about: "Where briefings, alerts and reminders reach you."),
+        Section(title: ChatApp.page, symbol: "bubble.left.and.bubble.right", about: "Talk to Groot from an app on your phone, and get every notification there."),
         Section(title: "Voice", symbol: "waveform", about: "How Groot listens and speaks."),
         Section(title: MCPPane.title, symbol: "puzzlepiece.extension", about: MCPPane.about),
         Section(title: PrivacyPane.title, symbol: "hand.raised", about: PrivacyPane.about),
@@ -309,7 +310,7 @@ private final class Preferences: ObservableObject {
         }
         message = "\(entry.title) saved."
         // An earlier result says nothing about the new destination.
-        if entry.group == "Notifications" { channelTests = [:] }
+        if ["Notifications", ChatApp.page].contains(entry.group) { channelTests = [:] }
         await apply(entry.scope, entry.name)
         await reload()
         if entry.name == "voice_tts" {
@@ -764,28 +765,51 @@ private struct PaneHeader<Trailing: View>: View {
     }
 }
 
-/// A test for each selected channel, with how its last one went.
+/// A chat app Groot can be talked to in. All of them are set up on one page.
+private struct ChatApp {
+    /// Its name for `groot notify-test`, and the setting that connects it.
+    let channel, title, setting: String
+
+    static let page = "Chat Apps"
+    static let all = [ChatApp(channel: "discord", title: "Discord", setting: "discord_bot_token")]
+
+    func isConnected(in catalog: Catalog) -> Bool {
+        catalog.settings.first { $0.name == setting }?.value.text == "true"
+    }
+}
+
+/// A test for each place notifications go to, with how its last one went.
 private struct ChannelTests: View {
-    let channels: Setting?
+    let catalog: Catalog
+    /// Leaves out the banners.
+    var chatAppsOnly = false
     @ObservedObject var preferences: Preferences
 
+    private var banners: Setting? { catalog.settings.first { $0.name == "notify_channel" } }
+
+    /// The banners that are ticked, and the chat apps that are connected.
     private var selected: [String] {
-        guard let channels else { return [] }
-        let on = channels.value.text.split(separator: ",").map(String.init)
-        return channels.choices.filter(on.contains)
+        let apps = ChatApp.all.filter { $0.isConnected(in: catalog) }.map(\.channel)
+        guard !chatAppsOnly, let banners else { return apps }
+        let on = banners.value.text.split(separator: ",").map(String.init)
+        return banners.choices.filter(on.contains) + apps
+    }
+
+    private func title(_ channel: String) -> String {
+        ChatApp.all.first { $0.channel == channel }?.title ?? banners?.label(for: channel) ?? channel
     }
 
     var body: some View {
-        if let channels, !selected.isEmpty {
+        if !selected.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                CardTitle("Test each channel")
+                CardTitle(chatAppsOnly ? "Test the connection" : "Test each channel")
                 Card {
                     ForEach(selected, id: \.self) { channel in
                         if channel != selected.first { Divider().padding(.leading, 14) }
-                        row(channel, title: channels.label(for: channel))
+                        row(channel, title: title(channel))
                     }
                 }
-                if selected.count > 1 {
+                if !chatAppsOnly, selected.count > 1 {
                     HStack {
                         Spacer()
                         Button("Test All") { preferences.testNotifications() }
@@ -809,6 +833,8 @@ private struct ChannelTests: View {
                     .font(Typeface.detail)
                     .foregroundStyle(result?.ok == false ? Palette.problem : Color.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                    // What to do about it can hold an address to open.
+                    .textSelection(.enabled)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Button("Test") { preferences.testNotifications(channel) }
@@ -1084,8 +1110,11 @@ private struct SettingsView: View {
             }
         }
         if group == "Notifications" {
-            ChannelTests(channels: catalog.settings.first { $0.name == "notify_channel" }, preferences: preferences)
+            ChannelTests(catalog: catalog, preferences: preferences)
             QuietHours(preview: catalog.quiet_hours)
+        }
+        if group == ChatApp.page {
+            ChannelTests(catalog: catalog, chatAppsOnly: true, preferences: preferences)
         }
     }
 
