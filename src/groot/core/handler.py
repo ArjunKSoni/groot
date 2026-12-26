@@ -52,6 +52,7 @@ from groot.core.recap import recap_for
 from groot.core.tasks import TaskBoard
 from groot.domain.intent import (
     Intent,
+    addressed,
     classify,
     in_the_background,
     looks_at_screen,
@@ -94,6 +95,8 @@ _TAKES_LONG = "This is taking a while. I'll keep at it and tell you when it's do
 _KEPT_STEPS = frozenset({"open_app", "open_url"})
 # How much of an answer from the background the conversation is told.
 NOTE_CHARS = 600
+# At most one emoji for other people's talk in this long: more would be a nuisance.
+REACTION_GAP = timedelta(minutes=5)
 # The same for the first run of a tool it made: an error comes at its end.
 FIRST_RUN_CHARS = 2_000
 
@@ -202,6 +205,8 @@ class EventHandler:
         # Tasks on the Mac take turns: there is one pointer.
         self._lane = asyncio.Lock()
         self._pending: set[asyncio.Future[Any]] = set()
+        # When Groot last showed an emoji for talk that wasn't meant for it.
+        self._reacted: datetime | None = None
 
     async def handle(self, event: Event, say: Say | None = None) -> EventResult:
         """`say`, from a voice client, gets a spoken reply a sentence at a
@@ -344,13 +349,13 @@ class EventHandler:
         if event.steer and event.voice_turn is not None:
             for active in reversed(self._active):
                 if active.voice_turn == event.voice_turn:
-                    return self._steer(trace, active, question, intent, event.make_way)
+                    return self._steer(trace, active, question, intent, event)
             return EventResult(request_id=trace.id, answer="", outcome="ignored", speak=False)
         if self._active and event.steer:
             # To the task on the Mac (the one the voice listener hears over),
             # never a typed question that happens to be running too.
             target = next((a for a in reversed(self._active) if a.can_control), self._active[-1])
-            return self._steer(trace, target, question, intent, event.make_way)
+            return self._steer(trace, target, question, intent, event)
         if event.steer:
             # Said to a task that has already finished: the helper no longer
             # takes its steps, so it starts nothing; the user can ask again.
@@ -587,10 +592,11 @@ class EventHandler:
         return EventResult(request_id=trace.id, answer=run.answer, outcome="ok", timings=timings)
 
     def _steer(
-        self, trace: _Trace, active: _Active, said: str, intent: Intent, make_way: bool
+        self, trace: _Trace, active: _Active, said: str, intent: Intent, event: UserMessage
     ) -> EventResult:
         """What the user said to the run in progress: done at once, answered briefly.
         When it only has to `make_way` for something else, it goes on if it can."""
+        make_way, overheard = event.make_way, event.overhearing
         steering = active.steering
         trace.parent = active.request_id
         self._trace.step(
@@ -631,7 +637,7 @@ class EventHandler:
                     request_id=trace.id, answer=answer, outcome="queued", speak=False
                 )
             case _:
-                steering.correct(said)
+                steering.correct(said, overheard=overheard)
                 if active.task_id is not None and self._board is not None:
                     self._aside(self._board.correct(active.task_id, said))
         return EventResult(
@@ -727,7 +733,15 @@ class EventHandler:
             speak=total.speak or away,
             streamed=total.streamed and not away,
             timings=timings,
+            reaction=self._now_and_then(total.reaction, trace.now),
         )
+
+    def _now_and_then(self, reaction: str, now: datetime) -> str:
+        """A reaction to other people's talk, but not to every line of it."""
+        if not reaction or (self._reacted and now - self._reacted < REACTION_GAP):
+            return ""
+        self._reacted = now
+        return reaction
 
     def _compact(self, previous: Conversation, event: UserMessage, scope: Scope) -> Conversation:
         """At a question boundary only. Retain the permission state even without a journal.
@@ -766,7 +780,10 @@ class EventHandler:
                 can_control=can_control,
                 steering=active.steering,
                 task_id=active.task_id,
-                look_first=can_control and looks_at_screen(question),
+                look_first=can_control
+                and looks_at_screen(question)
+                # Never for talk that may not be for Groot.
+                and (not event.overhearing or addressed(question)),
                 say=say,
                 overhearing=event.overhearing and not queued,
                 progress=run,
