@@ -76,7 +76,7 @@ To get them on your phone too, and to talk to Groot from there,
 
 | Where | How |
 | --- | --- |
-| Mac, with the helper | The helper starts the service and restarts it if it stops. Turn on **Open at Login** in its menu. See [Voice and the Mac helper](voice.md#set-it-up). |
+| Mac, with the helper | Set up by the [Mac installer](voice.md#set-it-up). The helper starts the service and restarts it if it stops. Turn on **Open at Login** in its menu. See [Voice and the Mac helper](voice.md#set-it-up). |
 | Mac, without the helper | A [launchd service](#launchd). |
 | Ubuntu or a Raspberry Pi | systemd user services, set up by the [Linux installer](linux.md#install). |
 | Always-on box | Docker: see [the always-on box](always-on.md). |

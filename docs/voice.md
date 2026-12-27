@@ -8,8 +8,17 @@ device. Only recognized questions go to the service. A tap shorter than
 
 ## Set it up
 
-The helper is a menu bar app built from `clients/macos/Sources/`. It needs
-macOS 26 and the command line tools for `swiftc`:
+The helper is a menu bar app built from `clients/macos/Sources/`. On an Apple
+silicon Mac with macOS 26, the installer sets up everything and starts it:
+
+```sh
+deploy/macos/install.sh
+```
+
+Run it again after `git pull` to update. It keeps your settings, data, sign-in,
+permissions and any extra voice engines. It uses your uv, or fetches one into
+`.tools/` in the repo. To use another model than ChatGPT, press Ctrl-C at the sign-in,
+[choose it](setup.md#choose-a-model) in `.env` and run it again. Step by step, it is:
 
 ```sh
 xcode-select --install          # once, if `swiftc` is missing
@@ -23,7 +32,8 @@ Allow microphone access when macOS prompts you. For screen questions (⌥⇧S) a
 Accessibility and Screen Recording from the helper's menu. Builds signed with
 the "Groot Local" certificate keep these permissions; without it each rebuild
 is a new ad-hoc signed app and macOS asks again. Turn on **Open at Login** in its menu to start it with
-your Mac.
+your Mac. Apps opened at login don't see an API key you exported in a terminal:
+with Anthropic, use `ant auth login`.
 
 The helper starts the Groot service and, when Groot reaches Claude through
 OCP, OCP too, unless they are already running. It restarts either one if it
@@ -135,7 +145,8 @@ Groot” to wake it. Audio stays in memory.
 While waiting for the wake phrase, Groot retries a failed listener up to
 three times. Three seconds without any audio frames also triggers recovery.
 A quiet room still produces frames. Disarming cancels retries. If the
-problem persists, Groot disarms and reports the error.
+problem persists, Groot disarms and reports the error. When the microphone in use has gone,
+such as a headset that disconnected, the next try finds the ones there are now.
 
 Armed sessions and explicit `groot ask --session` requests have no fixed
 question count. Long sessions can use more tokens and still depend on the
