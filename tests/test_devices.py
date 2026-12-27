@@ -1,0 +1,615 @@
+"""Devices of one user: joining with a code, who is trusted, who is live, and removing."""
+
+import asyncio
+import stat
+from pathlib import Path
+
+import pytest
+
+from groot.core.devices import (
+    ASK_EVERY,
+    GONE_AFTER,
+    INVITATION_LASTS,
+    TELL_FOR,
+    Devices,
+    this_machine,
+)
+from groot.domain.devices import Admission, Contact, Invitation
+from groot.errors import DeviceError
+from tests.fake_network import Network, device, until
+
+pytestmark = pytest.mark.anyio
+
+
+async def let_in(host: Devices, *, yes: bool = True) -> None:
+    """The user answers, on `host`, whoever knocks first."""
+    await until(lambda: bool(host.listing().waiting))
+    host.decide(host.listing().waiting[0].id, yes=yes)
+
+
+async def join(host: Devices, newcomer: Devices) -> None:
+    code = await host.invite()
+    await asyncio.gather(newcomer.join(code), let_in(host))
+
+
+def names(devices: Devices) -> list[str]:
+    return sorted(d.name for d in devices.listing().devices if not d.this)
+
+
+async def ids(devices: Devices) -> dict[str, str]:
+    return {d.name: d.id for d in devices.listing().devices}
+
+
+def test_code_brings_back_the_invitation() -> None:
+    # Arrange
+    invitation = Invitation(
+        device="ab" * 32,
+        secret="s" * 32,
+        contact=Contact(relay="https://relay.test/", addresses=("10.0.0.2:5000",)),
+    )
+
+    # Act
+    read = Invitation.read(f"  {invitation.code}\n")
+
+    # Assert
+    assert read == invitation
+
+
+@pytest.mark.parametrize("code", ["", "hello", "groot-", "groot-e30", "groot-%%%"])
+def test_what_is_not_a_code_is_refused_in_plain_words(code: str) -> None:
+    # Act & Assert
+    with pytest.raises(DeviceError, match="isn't a code"):
+        Invitation.read(code)
+
+
+async def test_newcomer_and_host_know_each_other_after_a_yes(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+
+    # Act
+    await join(laptop, desktop)
+
+    # Assert
+    assert names(laptop) == ["desktop"]
+    assert names(desktop) == ["laptop"]
+
+
+async def test_nobody_joins_without_the_users_yes(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    code = await laptop.invite()
+
+    # Act
+    with pytest.raises(DeviceError, match="said no"):
+        await asyncio.gather(desktop.join(code), let_in(laptop, yes=False))
+
+    # Assert
+    assert names(laptop) == names(desktop) == []
+
+
+async def test_the_user_sees_who_knocks_before_saying_yes(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop = device(network, tmp_path, "laptop")
+    desktop = device(network, tmp_path, "desktop", system="macOS")
+    code = await laptop.invite()
+
+    # Act
+    joining = asyncio.create_task(desktop.join(code))
+    await until(lambda: bool(laptop.listing().waiting))
+    waiting = laptop.listing().waiting
+
+    # Assert
+    assert [(w.name, w.system) for w in waiting] == [("desktop", "macOS")]
+    assert names(laptop) == []
+    joining.cancel()
+
+
+async def test_code_runs_out(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    code = await laptop.invite()
+    network.now += INVITATION_LASTS
+
+    # Act & Assert
+    with pytest.raises(DeviceError, match="no longer works"):
+        await desktop.join(code)
+
+
+async def test_code_works_for_one_device_only(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop, other = (device(network, tmp_path, n) for n in ("laptop", "desktop", "other"))
+    code = await laptop.invite()
+    first = asyncio.create_task(desktop.join(code))
+    await until(lambda: bool(laptop.listing().waiting))
+
+    # Act & Assert
+    with pytest.raises(DeviceError, match="no longer works"):
+        await other.join(code)
+    assert [w.name for w in laptop.listing().waiting] == ["desktop"]
+    first.cancel()
+
+
+async def test_guessed_secret_never_reaches_the_user(tmp_path: Path) -> None:
+    # Arrange
+    laptop = device(Network(), tmp_path, "laptop")
+    real = Invitation.read(await laptop.invite())
+    asked = {"ask": "join", "me": {"name": "desktop", "system": "Linux"}}
+
+    # Act
+    with pytest.raises(DeviceError, match="no longer works"):
+        await laptop.answer("cd" * 32, {**asked, "secret": "x" * len(real.secret)})
+    guessed = laptop.listing().waiting
+    await laptop.answer("cd" * 32, {**asked, "secret": real.secret})
+
+    # Assert
+    assert guessed == []
+    assert [w.name for w in laptop.listing().waiting] == ["desktop"]
+
+
+async def test_stranger_is_heard_only_while_a_code_is_out(tmp_path: Path) -> None:
+    # Arrange
+    network, stranger = Network(), "cd" * 32
+    laptop = device(network, tmp_path, "laptop")
+
+    # Act
+    before = laptop.admit(stranger)
+    await laptop.invite()
+    meanwhile = laptop.admit(stranger)
+    network.now += INVITATION_LASTS
+    after = laptop.admit(stranger)
+
+    # Assert
+    assert (before, meanwhile, after) == (Admission.UNKNOWN, Admission.YES, Admission.UNKNOWN)
+
+
+async def test_stranger_may_only_ask_to_join(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop = device(network, tmp_path, "laptop")
+    await laptop.invite()
+
+    # Act & Assert
+    with pytest.raises(DeviceError, match="not one of"):
+        await laptop.answer("cd" * 32, {"ask": "hello", "devices": [], "removed": []})
+
+
+async def test_name_from_another_machine_cannot_hold_control_characters(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop = device(network, tmp_path, "laptop")
+    desktop = device(network, tmp_path, "desk\x1b[2Jtop")
+
+    # Act
+    await join(laptop, desktop)
+
+    # Assert
+    assert names(laptop) == ["desk[2Jtop"]
+
+
+async def test_third_device_is_known_to_all(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop, pi = (device(network, tmp_path, n) for n in ("laptop", "desktop", "pi"))
+    await join(laptop, desktop)
+
+    # Act
+    await join(desktop, pi)
+    await desktop.ask_around()
+
+    # Assert
+    assert names(laptop) == ["desktop", "pi"]
+    assert names(pi) == ["desktop", "laptop"]
+
+
+async def test_newcomer_one_device_has_not_heard_of_is_not_taken_for_removed(
+    tmp_path: Path,
+) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop, pi = (device(network, tmp_path, n) for n in ("laptop", "desktop", "pi"))
+    await join(laptop, desktop)
+    network.away.add((await ids(desktop))["laptop"])
+    await join(desktop, pi)
+    network.away.clear()
+
+    # Act
+    await pi.ask_around()
+
+    # Assert
+    assert names(pi) == ["desktop", "laptop"]
+    assert not pi.listing().was_removed
+
+
+async def test_device_is_live_while_it_answers(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    await join(laptop, desktop)
+    await laptop.ask_around()
+    before = [d.live for d in laptop.listing().devices if not d.this]
+    network.away.add((await ids(laptop))["desktop"])
+
+    # Act
+    for _ in range(3):
+        network.later(seconds=ASK_EVERY)
+        await laptop.ask_around()
+    after = [d.live for d in laptop.listing().devices if not d.this]
+
+    # Assert
+    assert (before, after) == ([True], [False])
+
+
+async def test_removed_device_is_refused_and_told(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    await join(laptop, desktop)
+
+    # Act
+    await laptop.remove((await ids(laptop))["desktop"])
+    await desktop.ask_around()
+
+    # Assert
+    assert names(laptop) == names(desktop) == []
+    assert desktop.listing().was_removed
+
+
+async def test_removal_reaches_the_other_devices(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop, pi = (device(network, tmp_path, n) for n in ("laptop", "desktop", "pi"))
+    await join(laptop, desktop)
+    await join(laptop, pi)
+    await laptop.ask_around()
+
+    # Act
+    await laptop.remove((await ids(laptop))["desktop"])
+
+    # Assert
+    assert names(pi) == ["laptop"]
+
+
+async def test_removed_device_cannot_come_back_through_one_that_slept(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop, pi = (device(network, tmp_path, n) for n in ("laptop", "desktop", "pi"))
+    await join(laptop, desktop)
+    await join(laptop, pi)
+    await laptop.ask_around()
+    known = await ids(laptop)
+    network.away.add(known["pi"])
+    await laptop.remove(known["desktop"])
+    network.away.clear()
+
+    # Act: the Pi still lists the desktop when it wakes and talks to the laptop.
+    await pi.ask_around()
+
+    # Assert
+    assert names(laptop) == ["pi"]
+    assert names(pi) == ["laptop"]
+
+
+async def test_removed_device_can_join_again_as_a_new_one(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    await join(laptop, desktop)
+    old = (await ids(laptop))["desktop"]
+    await laptop.remove(old)
+    await desktop.ask_around()
+
+    # Act
+    await join(laptop, desktop)
+
+    # Assert
+    assert names(laptop) == ["desktop"]
+    assert (await ids(laptop))["desktop"] != old
+    assert not desktop.listing().was_removed
+
+
+async def test_device_that_leaves_is_gone_from_the_others(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    await join(laptop, desktop)
+
+    # Act
+    await desktop.leave()
+
+    # Assert
+    assert names(laptop) == names(desktop) == []
+    assert not (tmp_path / "desktop" / "device-key").exists()
+
+
+async def test_device_in_a_group_cannot_join_another(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop, other = (device(network, tmp_path, n) for n in ("laptop", "desktop", "other"))
+    await join(laptop, desktop)
+    code = await other.invite()
+
+    # Act & Assert
+    with pytest.raises(DeviceError, match="already"):
+        await desktop.join(code)
+
+
+async def test_alone_no_line_is_opened(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop = device(network, tmp_path, "laptop")
+
+    # Act
+    await laptop.start()
+
+    # Assert
+    assert network.lines == {}
+    assert [(d.name, d.this) for d in laptop.listing().devices] == [("laptop", True)]
+
+
+async def test_after_a_restart_the_others_are_still_known(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    await join(laptop, desktop)
+    known = await ids(desktop)
+    await laptop.close()
+    again = device(network, tmp_path, "laptop", sleep=asyncio.sleep)
+
+    # Act
+    await again.start()
+    await desktop.ask_around()
+    live = [d.live for d in desktop.listing().devices if not d.this]
+    await again.close()
+
+    # Assert
+    assert live == [True]
+    assert {d.id for d in again.listing().devices if d.name == "desktop"} == {known["desktop"]}
+
+
+async def test_key_is_readable_only_by_the_user(tmp_path: Path) -> None:
+    # Arrange
+    laptop = device(Network(), tmp_path, "laptop")
+
+    # Act
+    await laptop.invite()
+
+    # Assert
+    assert stat.S_IMODE((tmp_path / "laptop" / "device-key").stat().st_mode) == 0o600
+
+
+async def test_newcomer_that_gave_up_is_no_longer_waiting(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    code = await laptop.invite()
+    joining = asyncio.create_task(desktop.join(code))
+    await until(lambda: bool(laptop.listing().waiting))
+    waiting = laptop.listing().waiting
+    joining.cancel()
+    await asyncio.gather(joining, return_exceptions=True)
+
+    # Act
+    network.later(seconds=GONE_AFTER.total_seconds())
+
+    # Assert
+    assert laptop.listing().waiting == []
+    with pytest.raises(DeviceError, match="given up"):
+        laptop.decide(waiting[0].id, yes=True)
+
+
+async def test_code_can_be_used_again_after_a_newcomer_gave_up(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    code = await laptop.invite()
+    first = asyncio.create_task(desktop.join(code))
+    await until(lambda: bool(laptop.listing().waiting))
+    first.cancel()
+    await asyncio.gather(first, return_exceptions=True)
+    network.later(seconds=GONE_AFTER.total_seconds())
+
+    # Act
+    await asyncio.gather(desktop.join(code), let_in(laptop))
+
+    # Assert
+    assert names(laptop) == ["desktop"]
+
+
+async def test_running_devices_see_each_other_live_as_soon_as_one_has_joined(
+    tmp_path: Path,
+) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    await laptop.start()
+    await desktop.start()
+
+    # Act
+    await join(laptop, desktop)
+    await until(lambda: all(d.live for side in (laptop, desktop) for d in side.listing().devices))
+
+    # Assert
+    assert names(laptop) == ["desktop"]
+    await laptop.close()
+    await desktop.close()
+
+
+async def test_running_device_hangs_up_once_nobody_is_expected(tmp_path: Path, quick: None) -> None:
+    # Arrange
+    network = Network()
+    laptop = device(network, tmp_path, "laptop")
+    await laptop.start()
+    await laptop.invite()
+
+    # Act
+    network.now += INVITATION_LASTS
+    await until(lambda: not network.lines)
+
+    # Assert
+    assert laptop.listing().inviting_until is None
+    await laptop.close()
+
+
+@pytest.fixture
+def quick(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Running devices ask around all the time."""
+    monkeypatch.setattr("groot.core.devices.ASK_EVERY", 0.01)
+
+
+async def test_last_other_device_hears_that_it_was_removed(tmp_path: Path, quick: None) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    await laptop.start()
+    await desktop.start()
+    await join(laptop, desktop)
+
+    # Act
+    await laptop.remove((await ids(laptop))["desktop"])
+    await until(lambda: desktop.listing().was_removed)
+
+    # Assert: nobody is left to tell, so neither stays connected.
+    await until(lambda: not network.lines)
+    await laptop.close()
+    await desktop.close()
+
+
+async def test_device_that_slept_hears_it_was_removed_when_it_wakes(
+    tmp_path: Path, quick: None
+) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    await join(laptop, desktop)
+    await desktop.close()
+    await laptop.remove((await ids(laptop))["desktop"])
+    await laptop.close()
+
+    # Act
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    await laptop.start()
+    await desktop.start()
+    await until(lambda: desktop.listing().was_removed)
+
+    # Assert
+    assert names(desktop) == []
+    await laptop.close()
+    await desktop.close()
+
+
+async def test_removed_device_that_never_comes_back_is_not_waited_for_for_ever(
+    tmp_path: Path, quick: None
+) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    await laptop.start()
+    await join(laptop, desktop)
+    await desktop.close()
+    await laptop.remove((await ids(laptop))["desktop"])
+    await asyncio.sleep(0.05)
+    waited = bool(network.lines)
+
+    # Act
+    network.now += TELL_FOR
+    await until(lambda: not network.lines)
+
+    # Assert
+    assert waited
+    await laptop.close()
+
+
+async def test_nobody_waits_for_a_device_that_left_by_itself(tmp_path: Path, quick: None) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    await laptop.start()
+    await desktop.start()
+    await join(laptop, desktop)
+
+    # Act
+    await desktop.leave()
+    await until(lambda: not network.lines)
+
+    # Assert
+    assert names(laptop) == []
+    await laptop.close()
+    await desktop.close()
+
+
+async def test_device_joins_one_code_at_a_time(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    code = await laptop.invite()
+    first = asyncio.create_task(desktop.join(code))
+    await until(lambda: bool(laptop.listing().waiting))
+
+    # Act
+    with pytest.raises(DeviceError, match="already waiting"):
+        await desktop.join(code)
+    await asyncio.gather(first, let_in(laptop))
+
+    # Assert
+    assert names(desktop) == ["laptop"]
+
+
+async def test_device_that_gave_up_can_join_again(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    first = asyncio.create_task(desktop.join(await laptop.invite()))
+    await until(lambda: bool(laptop.listing().waiting))
+    first.cancel()
+    await asyncio.gather(first, return_exceptions=True)
+
+    # Act
+    await join(laptop, desktop)
+
+    # Assert
+    assert names(desktop) == ["laptop"]
+
+
+@pytest.mark.parametrize(
+    ("host", "name"),
+    [
+        ("Asha-MacBook.local", "Asha-MacBook"),
+        ("pi", "pi"),
+        ("box.lan.example", "box"),
+        ("", "Groot"),
+    ],
+)
+def test_device_without_a_name_goes_by_its_host(
+    monkeypatch: pytest.MonkeyPatch, host: str, name: str
+) -> None:
+    # Arrange
+    monkeypatch.setattr("platform.node", lambda: host)
+
+    # Act
+    found, system = this_machine()
+
+    # Assert
+    assert found == name
+    assert system
+
+
+async def test_what_a_device_can_do_is_told_in_words(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    laptop.can = lambda: ("claude", "server:jira", "server:web")
+    desktop.can = lambda: ("codex", "server:web")
+    await join(laptop, desktop)
+    await desktop.ask_around()
+
+    # Act
+    can = {found.name: found.can for found in laptop.listing().devices}
+
+    # Assert
+    # What works on every device says nothing about one.
+    assert can == {"laptop": ["Claude Code", "jira"], "desktop": ["Codex"]}

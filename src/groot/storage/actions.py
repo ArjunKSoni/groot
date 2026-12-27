@@ -32,6 +32,8 @@ class PendingAction:
     status: ActionStatus
     result: str | None = None
     decided_at: datetime | None = None
+    # The user's device that proposed it, by the name its data goes by.
+    device: str = ""
 
     def describe(self) -> str:
         """The exact action, shown in full."""
@@ -40,8 +42,13 @@ class PendingAction:
 
 
 class ActionStore:
-    def __init__(self, conn: sqlite3.Connection) -> None:
+    def __init__(self, conn: sqlite3.Connection, *, device: str = "") -> None:
         self._conn = conn
+        self.device = device
+        if device:
+            with conn:
+                # From before proposals said so.
+                conn.execute("UPDATE pending_actions SET device = ? WHERE device = ''", (device,))
 
     def propose(
         self,
@@ -62,11 +69,12 @@ class ActionStore:
             permission=permission,
             tainted=tainted,
             status=ActionStatus.PENDING,
+            device=self.device,
         )
         with self._conn:
             self._conn.execute(
                 "INSERT INTO pending_actions (id, created_at, request_id, tool, arguments, "
-                "permission, tainted, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "permission, tainted, status, device) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     action.id,
                     now.isoformat(),
@@ -76,6 +84,7 @@ class ActionStore:
                     permission.value,
                     int(tainted),
                     action.status.value,
+                    action.device,
                 ),
             )
         return action
@@ -120,8 +129,20 @@ class ActionStore:
             )
         return cursor.rowcount == 1
 
+    def claim(self, action_id: str, now: datetime) -> bool:
+        """Takes on what was confirmed on another device. False when it was before."""
+        with self._conn:
+            cursor = self._conn.execute(
+                "INSERT OR IGNORE INTO begun_for_others (action, at) VALUES (?, ?)",
+                (action_id, now.isoformat()),
+            )
+        return cursor.rowcount == 1
+
     def purge(self, before: datetime) -> int:
         with self._conn:
+            self._conn.execute(
+                "DELETE FROM begun_for_others WHERE action NOT IN (SELECT id FROM pending_actions)"
+            )
             cursor = self._conn.execute(
                 "DELETE FROM pending_actions WHERE created_at < ?", (before.isoformat(),)
             )
@@ -140,4 +161,5 @@ def _from_row(row: sqlite3.Row) -> PendingAction:
         status=ActionStatus(row["status"]),
         result=row["result"],
         decided_at=datetime.fromisoformat(row["decided_at"]) if row["decided_at"] else None,
+        device=row["device"],
     )

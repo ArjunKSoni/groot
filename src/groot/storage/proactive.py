@@ -5,6 +5,8 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
+from groot.storage.ids import next_id
+
 
 @dataclass(frozen=True)
 class BriefingRecord:
@@ -40,9 +42,10 @@ class ProactiveLog:
     def record_briefing(self, record: BriefingRecord) -> None:
         with self._conn:
             self._conn.execute(
-                "INSERT INTO briefings (created_at, local_date, events, rulebook_surfaced, "
-                "judged_surfaced, sent) VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO briefings (id, created_at, local_date, events, rulebook_surfaced, "
+                "judged_surfaced, sent) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
+                    next_id(),
                     record.created_at.isoformat(),
                     record.local_date.isoformat(),
                     record.events,

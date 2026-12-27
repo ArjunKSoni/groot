@@ -117,6 +117,16 @@ same conditions, but the times are longer than yours will be.
 Finding a control by name in a window of 2,000 elements went from 0.37 s to
 0.18 s, and finding that there is none from 3.7 s to 0.2 to 0.7 s.
 
+With [several devices](devices.md) nothing of what they tell each other is on the path of an answer. A question's whole
+way through the service with an instant model, the median of `benchmarks/control_latency.py`:
+
+| Another device | Groot's own time |
+| --- | --- |
+| None | 1.7 ms |
+| There | 2.2 ms |
+| Takes a second for everything | 1.6 ms |
+| Never answers | 1.9 ms |
+
 ## The ChatGPT connection
 
 On a ChatGPT plan a conversation keeps a connection open

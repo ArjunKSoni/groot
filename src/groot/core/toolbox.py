@@ -31,20 +31,27 @@ class Toolbox:
         *,
         works: bool = True,
         why_not: str = "",
+        name_of: Callable[[str], str] = str,
     ) -> None:
         """`changed` is told after each change. `works` is false when no made tool
-        can run here, and `why_not` says why."""
+        can run here, and `why_not` says why. `name_of` is what the user calls the
+        device their data names so."""
         self._hub = hub
         self._changed = changed
         self._works = works
         self._why_not = why_not
+        self._name_of = name_of
 
     async def listing(self) -> dict[str, Any]:
         """Every made tool in full, the deleted ones, and whether they can run."""
         about: dict[str, Any] = {"works": self._works, "why_not": self._why_not}
         if self._hub.lookup(_own("made_tools")) is None:
             return about | {"tools": [], "deleted": []}
-        return about | await self._hub.call_internal_json(_own("made_tools"), {})
+        listed = await self._hub.call_internal_json(_own("made_tools"), {})
+        for tool in listed["tools"]:
+            if tool["folders_on"]:
+                tool["folders_on"] = self._name_of(tool["folders_on"])
+        return about | listed
 
     async def turn(self, tool_id: str, *, on: bool) -> None:
         if on:

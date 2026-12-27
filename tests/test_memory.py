@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
+from groot.memory.profile import apart, fact_of
 from groot.servers.memory.server import (
     MAX_FACTS,
     append_fact,
@@ -70,7 +71,7 @@ def test_forget_removes_only_the_closest_learned_fact(tmp_path: Path) -> None:
     removed = remove_fact(profile, "ariel is my manager")
 
     # Assert
-    assert removed == "Ariel is my manager"
+    assert fact_of(removed) == "Ariel is my manager"
     assert learned_facts(profile) == ["I take the train on Fridays"]
     assert profile.read_text().startswith(HAND_WRITTEN)
 
@@ -237,3 +238,75 @@ async def test_revise_checks_the_new_fact_like_remember(tmp_path: Path) -> None:
     # Assert
     assert is_error
     assert learned_facts(profile) == ["Likes coffee"]
+
+
+# About one of the user's devices
+
+
+async def test_a_fact_about_a_device_says_which(tmp_path: Path) -> None:
+    # Arrange
+    profile = tmp_path / "profile.md"
+
+    # Act
+    await call(profile, "remember", fact="Stands in the kitchen", device="Pi (old)")
+    listed, _ = await call(profile, "list_memories")
+
+    # Assert
+    assert profile.read_text().endswith(f"(asked {date.today().isoformat()}, about Pi old)\n")
+    (fact,) = json.loads(listed)["facts"]
+    assert (fact["fact"], fact["device"], fact["how"]) == (
+        "Stands in the kitchen",
+        "Pi old",
+        "asked",
+    )
+
+
+async def test_the_same_can_be_known_of_two_devices(tmp_path: Path) -> None:
+    # Arrange
+    profile = tmp_path / "profile.md"
+
+    # Act
+    for device in ("Pi", "Mac", "pi"):
+        await call(profile, "remember", fact="Stands in the kitchen", device=device)
+    listed, _ = await call(profile, "list_memories")
+
+    # Assert
+    assert [fact["device"] for fact in json.loads(listed)["facts"]] == ["Pi", "Mac"]
+    assert len({fact["id"] for fact in json.loads(listed)["facts"]}) == 2
+
+
+async def test_a_corrected_fact_stays_with_its_device(tmp_path: Path) -> None:
+    # Arrange
+    profile = tmp_path / "profile.md"
+    await call(profile, "remember", fact="Stands in the kitchen", device="Pi")
+
+    # Act
+    await call(profile, "revise", facts=["Stands in the kitchen"], fact="Stands in the hall")
+    listed, _ = await call(profile, "list_memories")
+
+    # Assert
+    (fact,) = json.loads(listed)["facts"]
+    assert (fact["fact"], fact["device"]) == ("Stands in the hall", "Pi")
+
+
+def test_only_facts_about_a_device_of_the_users_are_taken_out() -> None:
+    # Arrange
+    profile = "\n".join(
+        [
+            "# Profile",
+            "## Learned",
+            "- Likes tea (asked 2027-01-04)",
+            "- Stands in the kitchen (asked 2027-01-04, about Pi)",
+            "- Was sold (asked 2027-01-04, about Old laptop)",
+        ]
+    )
+
+    # Act
+    general, about = apart(profile, ["pi", "Mac"])
+
+    # Assert
+    assert "kitchen" not in general
+    assert "Likes tea" in general
+    # No device goes by that name any more, so nobody else would say it.
+    assert "Was sold" in general
+    assert about == {"pi": ["Stands in the kitchen"]}

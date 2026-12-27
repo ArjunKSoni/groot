@@ -26,12 +26,15 @@ class Memories:
         facts: list[dict[str, str]] = (await self._hub.call_user_json(LIST_TOOL, {}))["facts"]
         return facts
 
-    async def remember(self, fact: str) -> dict[str, Any]:
-        """Save one fact the user typed.
+    async def remember(self, fact: str, device: str = "") -> dict[str, Any]:
+        """Save one fact the user typed, about themselves or one of their devices.
 
         Raises ToolError when it is empty or too long, or memory is full.
         """
-        return await self._hub.call_user_json(REMEMBER_TOOL, {"fact": fact})
+        said: dict[str, object] = {"fact": fact}
+        if device:
+            said["device"] = device
+        return await self._hub.call_user_json(REMEMBER_TOOL, said)
 
     async def learn(self, fact: str) -> dict[str, Any]:
         """Save one fact the learning job picked up from what the user said."""

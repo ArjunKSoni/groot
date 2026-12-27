@@ -718,7 +718,7 @@ async def test_the_next_question_knows_what_became_of_a_tool_on_a_card(rig: Rig,
     if yes:
         handler.decided(await executor.confirm(proposal.id, now), now)
     else:
-        handler.decided(executor.reject(proposal.id, now), now)
+        handler.decided(await executor.reject(proposal.id, now), now)
     await handler.handle(UserMessage(text="Fix it", client="voice"))
 
     # Assert

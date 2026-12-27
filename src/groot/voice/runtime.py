@@ -74,6 +74,13 @@ RETRY_SECONDS = 3.0
 # How long an awake Groot goes on listening to talk that isn't meant for it. A pause of
 # `voice_awake_seconds` ends it sooner.
 ASIDE_SECONDS = 30.0
+# How long ago Groot's name can have been said, when its words come as they are spoken and
+# when only a pause ends them.
+NAME_SECONDS = 3.0
+NAME_AND_PAUSE_SECONDS = 10.0
+# The most an answer waits to hear whether another device gives it. It is mostly known
+# before the user has finished speaking.
+WHOSE_SECONDS = 1.5
 # How much of a question is said again before its answer.
 ABOUT_LIMIT = 60
 
@@ -95,6 +102,12 @@ class Service(Protocol):
     def reset(self) -> None: ...
 
     def prepare(self, *, in_session: bool) -> None: ...
+
+    def heard(self, how: str, *, level: float, within: float) -> dict[str, Any]:
+        """Says how loud the user was heard here, never what they said, since other
+        devices may have heard them too (core/nearest.py). `answer`: whether it is this
+        one that answers; `others`: whether there are any."""
+        ...
 
     def finished(self, after: str | None) -> dict[str, Any] | None:
         """The next work that ended in the background, waiting a while for one.
@@ -120,8 +133,24 @@ class HttpService:
             self._settings, "POST", "/conversation/prepare", {"in_session": in_session}, timeout=3
         )
 
+    def heard(self, how: str, *, level: float, within: float) -> dict[str, Any]:
+        told = {"how": how, "level": level, "within": within}
+        answer: dict[str, Any] = client.request(
+            self._settings, "POST", "/voice/heard", told, timeout=3
+        )
+        return answer
+
     def finished(self, after: str | None) -> dict[str, Any] | None:
         return client.next_finished(self._settings, after)
+
+
+class _Call:
+    """Whether what was said is this device's to answer, once the service knows."""
+
+    def __init__(self) -> None:
+        self.known = threading.Event()
+        self.answer = True
+        self.others = False
 
 
 class Spoken:
@@ -248,6 +277,9 @@ class VoiceRuntime:
         self._overheard = False
         # Seconds listened since the last thing that was meant for Groot.
         self._aside = 0.0
+        # Whose what is being said is to answer, and how loud the last thing said was.
+        self._call = _Call()
+        self._loudest = 0.0
         # The session ended from a steer ("that's all"): sleep after the answer.
         self._ended = False
         # A new command said while a task ran: asked as soon as that task stops.
@@ -374,6 +406,20 @@ class VoiceRuntime:
         ):
             self._end_activity()
 
+    def closed(self, *, within: float) -> bool:
+        """Whether it has closed, waiting this many seconds for it."""
+        return self._closed.wait(within)
+
+    @property
+    def quiet(self) -> bool:
+        """Whether nothing goes on, but for listening for its name."""
+        with self._lock:
+            busy = self._activity is not None and self._activity.is_alive()
+            waiting = self.armed and self.state == "armed"
+            return not (self._paused or self._news or self._sounding.is_set()) and (
+                waiting or not busy
+            )
+
     def _start(self, activity: Callable[[], None], *, armed: bool) -> None:
         self._end_activity(replaced=True)
         self._cancel.clear()
@@ -484,6 +530,31 @@ class VoiceRuntime:
 
         self._background(tell)
 
+    def _ask_whose(self, how: str, level: float, within: float) -> None:
+        """Other devices may have heard it too: the service finds out which of them is the
+        nearest, while the user goes on speaking."""
+        call = self._call = _Call()
+
+        def ask() -> None:
+            # Without the service nobody else can know better.
+            with contextlib.suppress(GrootError):
+                told = self._service.heard(how, level=level, within=within)
+                call.answer, call.others = told["answer"], told["others"]
+            call.known.set()
+
+        self._background(ask)
+
+    def _is_ours(self) -> bool:
+        self._call.known.wait(WHOSE_SECONDS)
+        return self._call.answer
+
+    def _still_ours(self, within: float) -> bool:
+        """The same for what is said without the name, in the conversation: the user may
+        have called another device meanwhile."""
+        if self._is_ours() and self._call.others:
+            self._ask_whose("spoken", self._loudest, within)
+        return self._is_ours()
+
     # Hold to talk
 
     def _hold(self) -> None:
@@ -555,6 +626,9 @@ class VoiceRuntime:
                         self._engines.chimes.play(Cue.ARMED)
                         announce = False
                     said = self._wait_for_wake(source)
+                    if said is not None and not self._is_ours():
+                        # The device that is nearer to the user answers.
+                        continue
                     question = after_wake(said, self._wake_phrases) if said is not None else None
                     if question == "":
                         # Only the name was heard, and the request may already be
@@ -602,6 +676,8 @@ class VoiceRuntime:
                 missed = 0
                 recent.append(frame)
                 if wake.feed(frame):
+                    within = NAME_SECONDS if wake.utterance is None else NAME_AND_PAUSE_SECONDS
+                    self._ask_whose("called", max(map(loudness, recent)), within)
                     self._engines.chimes.play(Cue.LISTEN)
                     self._set("listening")
                     if self._engines.wake.transcriber is not self._engines.transcriber:
@@ -699,7 +775,10 @@ class VoiceRuntime:
                         self._engines.chimes.play(Cue.LISTEN)
                     self._set("listening")
                     try:
-                        said = self._hear(source, over)
+                        started = time.monotonic()
+                        said = self._hear(source, over, awake=True)
+                        if said and not self._still_ours(time.monotonic() - started):
+                            return
                         break
                     except _News:
                         # It came out of the blue: what is said next may be to anyone.
@@ -737,16 +816,21 @@ class VoiceRuntime:
         *,
         fallback: TranscriptStream | None = None,
         in_session: bool = True,
+        awake: bool = False,
     ) -> str | None:
-        """One thing said, ended by a pause; None after the configured time without words."""
+        """One thing said, ended by a pause; None after the configured time without words.
+        `awake`: Groot listens without its name being said."""
         stream = live or self._engines.transcriber.open()
         endpointer = Endpointer(self._settings.voice_pause_seconds)
         at = 0.0
         coming = False
+        self._loudest = 0.0
         try:
             for frame in preroll:
                 at += FRAME_SECONDS
-                endpointer.sounded(at, loudness(frame))
+                level = loudness(frame)
+                self._loudest = max(self._loudest, level)
+                endpointer.sounded(at, level)
                 if live is None and stream.feed(frame):
                     endpointer.heard(at)
             if live is not None or fallback is not None:
@@ -759,6 +843,8 @@ class VoiceRuntime:
                 if endpointer.started and not coming:
                     coming = True
                     self._question_coming(in_session=in_session)
+                    if awake:
+                        self._ask_whose("speaking", self._loudest, at)
                 fresh = self._read(source)
                 if fresh is None:
                     continue
@@ -767,6 +853,7 @@ class VoiceRuntime:
                 at += FRAME_SECONDS
                 level = loudness(fresh)
                 self._emit({"event": "level", "level": level})
+                self._loudest = max(self._loudest, level)
                 endpointer.sounded(at, level)
                 if stream.feed(fresh):
                     endpointer.heard(at)

@@ -5,6 +5,7 @@ Uses the Responses API. The conversation is kept server-side and chained with
 """
 
 import json
+import os
 from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any
@@ -40,6 +41,14 @@ from groot.llm.base import (
 MAX_OUTPUT_TOKENS = 16_000
 
 
+def _client(settings: Settings) -> openai.AsyncOpenAI:
+    kept = settings.openai_api_key.get_secret_value()
+    if not kept or "OPENAI_API_KEY" in os.environ:
+        # The SDK reads it from there itself.
+        return openai.AsyncOpenAI()
+    return openai.AsyncOpenAI(api_key=kept)
+
+
 class OpenAIProvider(BaseLLMProvider):
     name = "openai"
     model_setting = "openai_model"
@@ -49,7 +58,7 @@ class OpenAIProvider(BaseLLMProvider):
         """Every model the API key can use, by name."""
         with mapped_errors("OpenAI", credentials_hint="check OPENAI_API_KEY"):
             try:
-                client = openai.AsyncOpenAI()
+                client = _client(settings)
             except openai.OpenAIError as exc:
                 raise LLMError(f"OpenAI client could not start: {exc}") from exc
             async with client:
@@ -67,10 +76,10 @@ class OpenAIProvider(BaseLLMProvider):
         return self.settings.openai_model
 
     def client(self) -> openai.AsyncOpenAI:
-        """Built on first use; reads OPENAI_API_KEY from the environment."""
+        """Built on first use, with OPENAI_API_KEY from the environment or the setting."""
         if self._client is None:
             try:
-                self._client = openai.AsyncOpenAI()
+                self._client = _client(self.settings)
             except openai.OpenAIError as exc:
                 raise LLMError(f"OpenAI client could not start: {exc}") from exc
         return self._client

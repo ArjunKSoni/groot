@@ -33,6 +33,9 @@ Choose the machine's role before running the installer.
   [remote client instructions](always-on.md#5-point-your-clients-at-the-box) to
   put its API token in `~/.groot/api-token` with mode 600 in a directory with
   mode 700. This machine runs only the voice unit. Keep scheduling on one host.
+- **One of several devices.** Install it as an assistant host, then
+  [add it to your others](devices.md#add-a-device). It gets its model, settings and sign-ins from them, and may
+  have the scheduler on like the rest: only one of them does what is due.
 
 ```sh
 deploy/linux/install.sh

@@ -606,3 +606,51 @@ def test_saving_a_server_with_another_address_forgets_its_sign_in(
 
     # Assert
     assert oauth.token_path(settings.mcp_auth_dir, "tracker").exists() is kept
+
+
+class Elsewhere:
+    """Another device that renews the sign-in: its tokens arrive as a file."""
+
+    def __init__(self, auth_dir: Path) -> None:
+        self.asked: list[str] = []
+        self._auth_dir = auth_dir
+
+    def renews(self, kind: str, how: object) -> None:
+        return None
+
+    async def renewed_elsewhere(self, kind: str) -> bool:
+        self.asked.append(kind)
+        path = oauth.token_path(self._auth_dir, "tracker")
+        data = json.loads(path.read_text())
+        data["tokens"]["access_token"] = "access-2"
+        data["expires_at"] = time.time() + 3600
+        path.write_text(json.dumps(data))
+        return True
+
+
+async def test_a_shared_sign_in_is_renewed_by_the_device_that_does_so(tmp_path: Path) -> None:
+    # Arrange
+    due = {
+        "url": URL,
+        "tokens": {"access_token": "access-1", "refresh_token": "once", "token_type": "Bearer"},
+        "client_info": {"client_id": "groot", "redirect_uris": ["http://127.0.0.1:1/callback"]},
+        "expires_at": time.time() - 10,
+    }
+    path = oauth.token_path(tmp_path, "tracker")
+    path.write_text(json.dumps(due))
+    renewals = Elsewhere(tmp_path)
+    signer = oauth.shared(yours(), tmp_path, renewals)
+    seen: list[str] = []
+
+    def server(request: httpx2.Request) -> httpx2.Response:
+        seen.append(f"{request.url.host} {request.headers.get('authorization')}")
+        return httpx2.Response(200)
+
+    # Act
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(server)) as http:
+        for _ in range(2):
+            await http.get(URL, auth=signer)
+
+    # Assert
+    assert renewals.asked == ["mcp tracker"]
+    assert seen == ["mcp.example.test Bearer access-2"] * 2

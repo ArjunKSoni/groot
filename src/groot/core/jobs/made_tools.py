@@ -63,6 +63,8 @@ class MadeToolsJob:
         due = (await self._hub.call_internal_json(DUE_TOOL, {}))["timers"]
         if self._quiet_hours and within(now.time(), *self._quiet_hours):
             due = [timer for timer in due if timer["tell"] == "every_time"]
+        # Those whose folder is on a device that is away wait until it is back.
+        due = [timer for timer in due if self._runs(timer)]
         if not due:
             return JobResult(summary="Nothing due.", tools_called=[DUE_TOOL], quiet=True)
         result = JobResult(summary="", tools_called=[DUE_TOOL])
@@ -71,6 +73,10 @@ class MadeToolsJob:
         # Looking and finding nothing new is not worth a row in the request log.
         result.quiet = not any(told) and not result.usage.output_tokens
         return result
+
+    def _runs(self, timer: dict[str, Any]) -> bool:
+        there = self._hub.elsewhere
+        return not timer["runs_on"] or (there is not None and there.is_there(timer["runs_on"]))
 
     async def _look(self, timer: dict[str, Any], now: datetime, result: JobResult) -> bool:
         """Runs one timer's tool and tells you if there is something. Whether it did."""

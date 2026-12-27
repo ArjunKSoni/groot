@@ -188,6 +188,25 @@ Starting over keeps the `RunState`: a shorter transcript never makes a
 conversation less tainted. More rounds are never more power: every step still
 goes through `_execute`.
 
+### All Devices Are One Groot
+
+The user's devices are one assistant (`docs/devices.md`, `core/group.py`). Each thinks for itself on a full copy
+of everything; no question waits for another device, and with one device none of this runs. No
+device is special, so never write code or words that make one the "server": the master
+(`core/master.py`) is one of them for the time being and does only what must happen once. Something new
+that must happen once asks `Master.leads()`.
+What Groot keeps is the same on every device by itself: a new table is a line in `storage/synced.py`, a new
+file one in `core/shared_files.py`, a new setting is everywhere unless it says `here`. Stores know nothing of it.
+Any two devices merge directly, and the later change stays: never add an order that one device decides.
+The loop knows nothing of devices, and only the hub knows where a tool runs (`tools/elsewhere.py`,
+`core/work.py`). What is handed over is one call that has been through `_execute` here, never a conversation, and the
+device that does it checks it again: only tools of servers the user added, at its own registry's level, and a change only
+as the proposal the user confirmed, claimed once. After a change with no answer, never ask a second
+device. A peer is a device, not a client: it can't ask as the user, confirm for them, or reach
+`local_control`, `local_input`, the screen or an internal tool. Never hand those over.
+Every device gives the model the same instructions and tools, in the same order: what is about one device is a
+note (`Talks.place`). The table of devices belongs to the event loop: never read it in a thread.
+
 ### Workspace And Delegation
 
 Long-running work belongs in generic workspace entries. Keep personal facts
@@ -204,13 +223,25 @@ code for one question, and the made tools kept for next time.
 ### Security Invariants
 
 - The service binds to loopback only (enforced in `config.py`) and requires the bearer token.
+- The one other way in is the connection between the user's devices (`integrations/iroh/line.py`,
+  the only code that imports `iroh`), open only once there is another device or a code is out.
+  It hears only keys the user said yes to: `Devices.admit` is asked before anything is read, and
+  again for each question. A newcomer with a code may only ask to join. Never let a device in
+  without the user's click, serve the API over it, or let the model add or remove one.
+  A device's private key (`device-key`) never leaves it; a code is never logged or an argument.
+- What Groot keeps is on the user's own devices, sign-ins and servers' secrets included. Only the code that
+  shares it (`core/sync.py`) sends it to another one: never to a tool, a log or the model. Logs name
+  databases and counts, never what was sent. A conversation is in their memory only (`core/talks.py`), its taint with it.
+- A sign-in that changes when it is renewed is renewed by the master alone, and only when it knows it has the newest
+  (`Master.may_renew`): a spent one could end it for all. A removed device erases what was shared; a lost one's sign-ins
+  are ended (`core/lost.py`).
 - No first-party outbound tool that runs unasked: nothing of Groot's own fetches
   URLs or calls webhooks, but for one: a made tool may GET from a host the user
   approved for that tool, through the toolbox gate, and nowhere else. The only first-party tool that sends messages is
   `send_email` (off unless `mail_send_enabled`): `irreversible_write`, so every
   message is a proposal shown in full and sent from the assistant account only
   once the user confirms it. Only jobs use `notify/`, sending link-free text to
-  one fixed recipient: this machine, or whoever made the Discord bot. Groot's answers
+  one fixed recipient: the user's own devices, or whoever made the Discord bot. Groot's answers
   go to Discord only for what the user wrote there, and to nobody else. A briefing is
   written by a model session with no tools.
   What it asks a server the user added is an entry they wrote (`briefing`), asked by
@@ -219,7 +250,7 @@ code for one question, and the made tools kept for next time.
   `read` runs without a confirmation; everything else is a proposal.
 - A server the user adds gets only its own env (never `GROOT_*`), runs from the
   home directory, has 30 s to answer and is skipped, not fatal, if it fails. Its
-  secrets live only in owner-only `~/.groot/servers.toml`, travel to the CLI on
+  secrets live only in owner-only `~/.groot/servers.toml` on the user's devices, travel to the CLI on
   stdin and are never listed or logged: only their names. A web address server
   that signs in through the browser keeps its tokens owner-only in
   `~/.groot/mcp-auth/` (`tools/oauth.py`); only `groot mcp login` (Settings'
@@ -267,7 +298,8 @@ code for one question, and the made tools kept for next time.
   contents. Deleting the journal or the trace there is the user's own click: never a
   tool. Something new that keeps the user's words must be listed there.
 - Answers of work in the background wait for their client in memory only, never in a
-  file or a log. `GET /finished` gives them to the device that asked: a random id in the
+  file or a log. `GET /finished` gives them to the device that asked, or the one the user has turned to since
+  (`core/telling.py`): a random id in the
   data folder (`client.device_id`), which says nothing about the machine or the user.
 - The board's cards are kept owner-only in `board.db`; one the user didn't keep goes after
   `retention_days` without a change. What a live card showed is in memory only.
@@ -291,7 +323,7 @@ fix the cause. Remove unused code instead of commenting it out.
 - `config/` — the server registry, MCP presets, the example rulebook and the offline fixtures.
 - `clients/` — thin clients: the macOS hold-to-talk helper (`clients/macos`).
 - `deploy/` — the Mac installer and launchd user service (laptop), the Linux installer and systemd units (Ubuntu, Raspberry Pi) and Docker compose (always-on box).
-- `docs/` — architecture, features, Google setup and one guide per area (mail, voice, Linux, always-on, holds, events and email, control, MCP servers, code mode, made tools, the whiteboard, Discord).
+- `docs/` — architecture, features, Google setup and one guide per area (mail, voice, Linux, always-on, holds, events and email, control, MCP servers, code mode, made tools, the whiteboard, Discord, your devices).
 - `benchmarks/` — what Groot itself adds (`control_latency.py`) and the real model's speed, tokens and right answers (`live_model.py`, uses the model account).
 - `tests/` — pytest, async tests via the anyio plugin.
 

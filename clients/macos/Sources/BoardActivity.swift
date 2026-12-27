@@ -3,7 +3,7 @@
 import SwiftUI
 
 enum ActivityKind: String, CaseIterable, Identifiable {
-    case outputs, changes, tokens
+    case outputs, changes, replaced, tokens
 
     var id: String { rawValue }
     var title: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
@@ -14,10 +14,12 @@ final class ActivityModel: ObservableObject {
     @Published var kind = ActivityKind.outputs
     let outputs = OutputsModel()
     let changes = ChangesModel()
+    let replaced = ReplacedModel()
     let tokens = TokensModel()
 
     func reload() async {
         switch kind {
+        case .replaced: await replaced.reload()
         case .outputs: await outputs.reload()
         case .changes: await changes.reload()
         case .tokens: await tokens.reload()
@@ -44,6 +46,7 @@ struct ActivityView: View {
             switch model.kind {
             case .outputs: OutputsView(model: model.outputs)
             case .changes: ChangesView(model: model.changes)
+            case .replaced: ReplacedView(model: model.replaced)
             case .tokens: TokensView(model: model.tokens)
             }
         }
@@ -260,5 +263,70 @@ private struct HistoryRow: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: - Replaced
+
+/// A text that a later change on another device replaced.
+struct Replaced: Decodable, Identifiable {
+    let id, at, of, text, by: String
+
+    var when: String { ISODate.parse(at).map(BoardCard.moment) ?? at }
+}
+
+@MainActor
+final class ReplacedModel: ObservableObject {
+    @Published private(set) var texts: [Replaced]?
+    @Published private(set) var problem = ""
+    @Published private(set) var busy = false
+
+    func reload() async {
+        let output = await Groot.run(["devices", "--json", "replaced"])
+        guard output.status == 0,
+              let found = try? JSONDecoder().decode([Replaced].self, from: Data(output.stdout.utf8))
+        else { return problem = "Couldn't load what was replaced. \(output.error)" }
+        problem = ""
+        texts = found
+    }
+
+    func putBack(_ text: Replaced) {
+        busy = true
+        Task {
+            let output = await Groot.run(["devices", "put-back", text.id])
+            await reload()
+            if output.status != 0 { problem = "Not put back. \(output.error)" }
+            busy = false
+        }
+    }
+}
+
+struct ReplacedView: View {
+    @ObservedObject var model: ReplacedModel
+
+    var body: some View {
+        LibraryList(problem: model.problem) {
+            LibraryNote("When you change the same thing on two devices before they meet, the later change stays. What it replaced is here.")
+            if let texts = model.texts {
+                if texts.isEmpty { LibraryNote("Nothing was replaced.") }
+                ForEach(texts) { text in
+                    BoardSheet {
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(text.text).font(Typeface.body).textSelection(.enabled)
+                                Text("\(text.of), written on \(text.by), \(text.when)")
+                                    .font(Typeface.detail)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            Button("Put Back") { model.putBack(text) }.buttonStyle(.secondary).disabled(model.busy)
+                        }
+                    }
+                }
+            } else if model.problem.isEmpty {
+                ProgressView().controlSize(.small)
+            }
+        }
     }
 }

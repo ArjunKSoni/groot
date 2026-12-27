@@ -34,6 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from groot.config import LOOPBACK_HOSTS
 from groot.domain.permissions import PermissionLevel
 from groot.errors import ConfigError
+from groot.storage.files import exclusively
 
 SERVER_NAME = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
 # Environment variable and HTTP header names a server you add may be given.
@@ -110,6 +111,9 @@ class ServerSpec(BaseModel):
     required: bool = False
     # Added by you rather than shipped with Groot.
     added: bool = False
+    # The only one of your devices it runs on, by the name its data goes by: for a
+    # server that reads that machine's files or apps. Empty: every device.
+    only_on: str = ""
     # What the morning briefing asks this server, if you added it.
     briefing: tuple[BriefingEntry, ...] = Field(default=(), max_length=MAX_BRIEFING_ENTRIES)
 
@@ -140,6 +144,8 @@ class ServerSpec(BaseModel):
             self._check_added()
         elif self.briefing:
             raise ValueError(f"server {self.name!r}: only a server you add has briefing entries")
+        elif self.only_on:
+            raise ValueError(f"server {self.name!r}: Groot's own servers run on every device")
         return self
 
     def _check_added(self) -> None:
@@ -168,6 +174,15 @@ class ServerSpec(BaseModel):
             or self.required
         ):
             raise ValueError(f"server {self.name!r}: only Groot's own servers set those options")
+
+    @classmethod
+    def of_yours(cls, name: str, entry: Mapping[str, Any]) -> Self:
+        """A server you added, from what its entry says."""
+        start = {"permission": ADDED_DEFAULT, "untrusted_content": True}
+        try:
+            return cls(**{**start, **entry, "name": name, "added": True})
+        except (ValidationError, TypeError) as exc:
+            raise ConfigError(f"server {name!r}: {exc}") from exc
 
     def permission_for(self, tool_name: str) -> PermissionLevel:
         return self.tool_permissions.get(tool_name, self.permission)
@@ -264,12 +279,14 @@ def load_servers(path: Path, *, added: bool = False) -> list[ServerSpec]:
     raw = _read(path)
     specs: list[ServerSpec] = []
     for name, entry in raw.get("servers", {}).items():
-        if added:
-            entry = {"permission": ADDED_DEFAULT, "untrusted_content": True, **entry, "added": True}
         try:
-            specs.append(ServerSpec(name=name, **entry))
+            specs.append(
+                ServerSpec.of_yours(name, entry) if added else ServerSpec(name=name, **entry)
+            )
         except (ValidationError, TypeError) as exc:
             raise ConfigError(f"{path}: server {name!r}: {exc}") from exc
+        except ConfigError as exc:
+            raise ConfigError(f"{path}: {exc}") from exc
     return specs
 
 
@@ -278,21 +295,32 @@ def load_registry(builtin_path: Path, added_path: Path) -> Registry:
     builtin = load_servers(builtin_path)
     if not added_path.exists():
         return Registry(tuple(builtin))
-    added = load_servers(added_path, added=True)
+    added, disabled = load_added(added_path)
     taken = {s.name for s in builtin}
     for spec in added:
         if spec.name in taken:
             raise ConfigError(f"{added_path}: {spec.name!r} is one of Groot's own servers")
-    disabled = _read(added_path).get("disabled", [])
+    return Registry(tuple(builtin), tuple(added), disabled)
+
+
+def load_added(path: Path) -> tuple[list[ServerSpec], frozenset[str]]:
+    """Your servers, and the names of those that are off, of either kind."""
+    added = load_servers(path, added=True)
+    disabled = _read(path).get("disabled", [])
     if not isinstance(disabled, list) or not all(isinstance(n, str) for n in disabled):
-        raise ConfigError(f"{added_path}: disabled must be a list of server names")
-    return Registry(tuple(builtin), tuple(added), frozenset(disabled))
+        raise ConfigError(f"{path}: disabled must be a list of server names")
+    return added, frozenset(disabled)
 
 
 def save_registry(registry: Registry, added_path: Path) -> None:
+    with exclusively(added_path):
+        save_added(registry.added, registry.disabled, added_path)
+
+
+def save_added(added: Iterable[ServerSpec], disabled: Iterable[str], added_path: Path) -> None:
     """Writes your servers and what is off, owner-only, checked before replacing the file."""
     added_path.parent.mkdir(parents=True, exist_ok=True)
-    text = _HEADER + _toml(registry.added, registry.disabled)
+    text = _HEADER + _toml(added, disabled)
     with NamedTemporaryFile(mode="w", dir=added_path.parent, delete_on_close=False) as file:
         file.write(text)
         file.close()
@@ -310,22 +338,28 @@ def _read(path: Path) -> dict[str, Any]:
         raise ConfigError(f"{path}: {exc}") from exc
 
 
+def entry_of(spec: ServerSpec) -> dict[str, object]:
+    """What the entry of a server you added says, its secrets included."""
+    fields: dict[str, object] = {
+        "command": spec.command,
+        "args": list(spec.args),
+        "url": spec.url,
+        "env": spec.env,
+        "headers": spec.headers,
+        "auth": spec.auth,
+        "only_on": spec.only_on,
+        "permission": spec.permission.value,
+        "tool_permissions": {k: v.value for k, v in sorted(spec.tool_permissions.items())},
+        "briefing": [entry.model_dump() for entry in spec.briefing],
+    }
+    return {key: value for key, value in fields.items() if value}
+
+
 def _toml(added: Iterable[ServerSpec], disabled: Iterable[str]) -> str:
     lines = [f"disabled = {_value(sorted(disabled))}"]
     for spec in added:
         lines += ["", f"[servers.{spec.name}]"]
-        fields: dict[str, object] = {
-            "command": spec.command,
-            "args": list(spec.args),
-            "url": spec.url,
-            "env": spec.env,
-            "headers": spec.headers,
-            "auth": spec.auth,
-            "permission": spec.permission.value,
-            "tool_permissions": {k: v.value for k, v in sorted(spec.tool_permissions.items())},
-            "briefing": [entry.model_dump() for entry in spec.briefing],
-        }
-        lines += [f"{key} = {_value(value)}" for key, value in fields.items() if value]
+        lines += [f"{key} = {_value(value)}" for key, value in entry_of(spec).items()]
     return "\n".join(lines) + "\n"
 
 

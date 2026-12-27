@@ -17,14 +17,14 @@ from typing import TYPE_CHECKING, Any, Literal, cast, get_args, get_origin
 from zoneinfo import available_timezones
 
 from annotated_types import Ge, Le
-from pydantic import SecretStr, ValidationError
+from pydantic import SecretStr
 from pydantic.fields import FieldInfo
-from pydantic_settings import SettingsError
 
 from groot import envfile
-from groot.config import NOTIFY_CHANNELS, Settings
+from groot.config import NOTIFY_CHANNELS, Settings, is_everywhere
 from groot.core.quiet import preview
 from groot.errors import ConfigError, GrootError
+from groot.shared_settings import change_shared, checked, env_name
 
 if TYPE_CHECKING:
     from groot.llm.base import StructuredModel
@@ -155,6 +155,11 @@ def _choice_labels() -> dict[str, dict[str, str]]:
             "macos": "macOS",
             "linux": "Linux",
         },
+        "device_relay": {
+            "public": "Through iroh's public relays",
+            "own": "Through a relay of your own",
+            "none": "Only on the same network",
+        },
         "voice_tts": dict(TTS_LABELS),
         "voice_stt": {
             "apple": "Apple Speech (Mac)",
@@ -248,11 +253,6 @@ async def live_suggestions(settings: Settings) -> dict[str, list[str]]:
     return found
 
 
-def env_name(name: str) -> str:
-    prefix = Settings.model_config.get("env_prefix", "")
-    return f"{prefix}{name}".upper()
-
-
 def env_file() -> Path:
     return Path(cast(str, Settings.model_config.get("env_file")))
 
@@ -306,6 +306,8 @@ def catalog(settings: Settings, path: Path) -> dict[str, Any]:
     suggested = _suggestions(settings)
     labels_by_name = _choice_labels()
     notes = _notes(settings)
+    shared_path = settings.shared_settings_path
+    shared = shared_path.exists()
     entries = []
     for name, field in Settings.model_fields.items():
         extra = field.json_schema_extra if isinstance(field.json_schema_extra, dict) else {}
@@ -333,13 +335,18 @@ def catalog(settings: Settings, path: Path) -> dict[str, Any]:
                 "restarts": _restarts(name, scope),
                 "default": None if default is None else _shown(default),
                 "value": _shown(getattr(settings, name)),
-                "in_env_file": envfile.has(path, env_name(name)),
+                "in_env_file": envfile.has(path, env_name(name))
+                or (shared and is_everywhere(name) and envfile.has(shared_path, env_name(name))),
+                # The same on all of the user's devices, unless this one has its own.
+                "everywhere": is_everywhere(name),
+                "only_here": shared and is_everywhere(name) and envfile.has(path, env_name(name)),
                 # Set in the process environment, which wins over .env: not editable here.
                 "from_environment": env_name(name) in os.environ,
             }
         )
     return {
         "env_file": str(path),
+        "shared": shared,
         "service_here": not settings.service_url,
         "chatgpt_signed_in": settings.chatgpt_auth_path.exists(),
         "quiet_hours": asdict(preview(settings)),
@@ -347,9 +354,16 @@ def catalog(settings: Settings, path: Path) -> dict[str, Any]:
     }
 
 
-def change(path: Path, name: str, value: str | None) -> None:
-    """Sets one setting in `.env` (None removes it, back to its default), after
-    checking the whole configuration is still valid with it."""
+def banners() -> str:
+    """The `notify_channel` that shows notifications on this machine."""
+    return next(choice for choice in _choices("notify_channel") if choice != "none")
+
+
+def change(path: Path, name: str, value: str | None, *, here: bool = False) -> Path:
+    """Sets one setting (None removes it, back to its default or to what the other devices
+    have), after checking the whole configuration is still valid with it. It is written to
+    `.env`, or for all of the user's devices when they share it; `here`: for this one only.
+    Returns the file it was written to."""
     if name not in Settings.model_fields:
         raise ConfigError(f"no setting {name!r}; see `groot settings`")
     known = _choices(name)
@@ -361,25 +375,32 @@ def change(path: Path, name: str, value: str | None) -> None:
     key = env_name(name)
     if key in os.environ:
         raise ConfigError(f"{key} is set in the environment, which overrides .env")
+    shared = checked(path).shared_settings_path
+    # One this device already has to itself stays so until it is removed here.
+    everywhere = shared.exists() and is_everywhere(name) and not here and not envfile.has(path, key)
 
     def validate(candidate: Path) -> None:
         try:
-            updated = Settings(_env_file=candidate)
-        except ValidationError as exc:
-            reasons = ", ".join(str(error["msg"]) for error in exc.errors())
-            raise ConfigError(f"{name} not changed: {reasons}") from None
-        except SettingsError:
-            raise ConfigError(f"Cannot read the proposed setting {name}") from None
+            updated = checked(path, shared=candidate) if everywhere else checked(candidate)
+        except ConfigError as exc:
+            raise ConfigError(f"{name} not changed: {exc}") from None
         current = getattr(updated, name)
         if isinstance(current, SecretStr):
             current = current.get_secret_value()
         if value is not None and isinstance(current, str) and "$" in value and current != value:
             raise ConfigError(f"{name} would be changed by .env expansion or validation")
 
+    def write(key: str, value: str | None) -> None:
+        if everywhere:
+            change_shared(shared, key, value, validate)
+        else:
+            envfile.change(path, key, value, validate)
+
     try:
-        envfile.change(path, key, value, validate)
+        write(key, value)
         if name == "tool_writer":
             # A model belongs to who offers it: the next one starts with its strongest.
-            envfile.change(path, env_name("tool_writer_model"), None, validate)
+            write(env_name("tool_writer_model"), None)
     except OSError as exc:
         raise ConfigError(f"Could not save {name}: {exc.strerror}") from None
+    return shared if everywhere else path

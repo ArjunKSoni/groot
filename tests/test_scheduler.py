@@ -226,3 +226,69 @@ def test_learning_needs_the_journal_and_its_setting(
 
     # Assert
     assert ("learn" in jobs) is learns
+
+
+@pytest.mark.parametrize(
+    ("takes_over", "ran", "fired_at"),
+    [
+        (at(9, 7, 40), False, [at(9, 7, 40)]),
+        (at(9, 7, 40), True, []),
+        (at(9, 8, 30), False, []),
+    ],
+    ids=["it was not done", "the last master did it", "too late"],
+)
+async def test_a_new_master_does_what_was_due_just_before(
+    takes_over: datetime, ran: bool, fired_at: list[datetime]
+) -> None:
+    # Arrange
+    clock = FakeClock(at(9, 7, 0), until=at(9, 9, 0))
+    fired: list[datetime] = []
+    asked: list[tuple[str, datetime]] = []
+
+    async def fire(event: TimerEvent) -> None:
+        fired.append(clock.now.replace(second=0))
+
+    def was_done(job: str, since: datetime) -> bool:
+        asked.append((job, since))
+        return ran
+
+    scheduler = Scheduler(
+        fire,
+        [Schedule("morning_briefing", daily_at=time(7, 30))],
+        IST,
+        leads=lambda: clock.now >= takes_over,
+        ran=was_done,
+        sleep=clock.sleep,
+        clock=clock,
+    )
+
+    # Act
+    await run_until(scheduler)
+
+    # Assert
+    assert fired == fired_at
+    assert all(since == at(9, 7, 30) for _, since in asked)
+
+
+async def test_only_the_master_fires_timers_but_each_device_purges() -> None:
+    # Arrange
+    clock = FakeClock(at(9, 2, 58), until=at(9, 3, 4))
+    fired: list[str] = []
+
+    async def fire(event: TimerEvent) -> None:
+        fired.append(event.job)
+
+    scheduler = Scheduler(
+        fire,
+        [Schedule("purge", daily_at=time(3, 0)), Schedule("reminders", every=timedelta(minutes=1))],
+        IST,
+        leads=lambda: False,
+        sleep=clock.sleep,
+        clock=clock,
+    )
+
+    # Act
+    await run_until(scheduler)
+
+    # Assert
+    assert fired == ["purge"]

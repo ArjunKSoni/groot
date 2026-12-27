@@ -12,6 +12,7 @@ dependencies = [
     "discord-py>=2.7.1",
     "fastapi>=0.166.0",
     "httpx2>=2.18.1",
+    "iroh>=2.0.0,<3",
     "mcp>=2.3.0",
     "openai[realtime]>=3.66.0",
     "pydantic-monty>=1.7.0",

@@ -4,12 +4,8 @@ The `groot` client commands and the voice runtime (`groot voice`) both ask
 through here, so a question travels the same way whoever asks it.
 """
 
-import contextlib
 import json
-import os
-import re
 import time
-import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -21,6 +17,7 @@ from groot.api.auth import read_token
 from groot.config import Settings
 from groot.domain.screen import ScreenCapture
 from groot.errors import GrootError
+from groot.storage.this_device import this_device
 
 # Seconds a client waits for the service: anything but a question, a question, or a
 # task on the Mac.
@@ -30,6 +27,8 @@ REQUEST_TIMEOUT = 180.0
 # can stop it at any time, and a service that has gone is noticed at once.
 ASK_TIMEOUT = 1800.0
 CONTROL_TIMEOUT = 3600.0
+# Longer than the code for adding a device works (core/devices.py, INVITATION_LASTS).
+JOIN_TIMEOUT = 660.0
 # How long the service holds a request for the next finished work, or for the board to
 # change, when there is none yet.
 FINISHED_WAIT = 25.0
@@ -142,24 +141,8 @@ def ask_streaming(
 
 def device_id(settings: Settings) -> str:
     """This device, for being told of work that finished in the background: whoever asks
-    here, the voice runtime here tells it. A random name, kept with the device's data."""
-    path = settings.data_dir / "device-id"
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with contextlib.suppress(FileExistsError):
-            # Written elsewhere first: nobody ever reads half of it.
-            draft = path.with_name(f"device-id-{os.getpid()}")
-            draft.write_text(uuid.uuid4().hex)
-            try:
-                os.link(draft, path)
-            finally:
-                draft.unlink()
-        known = path.read_text().strip()
-    except OSError as exc:
-        raise GrootError(f"cannot keep this device's id in {path}: {exc.strerror}") from None
-    if not re.fullmatch(r"[0-9a-f]{32}", known):
-        raise GrootError(f"{path} is damaged; delete it and try again")
-    return known
+    here, the voice runtime here tells it."""
+    return this_device(settings.data_dir)
 
 
 def next_finished(settings: Settings, after: str | None) -> dict[str, Any] | None:

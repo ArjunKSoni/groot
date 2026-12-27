@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from groot.domain.text import truncate
 from groot.errors import ToolError
+from groot.storage.database import upgrade
 
 Kind = Literal["space", "document", "section", "item"]
 View = Literal["open", "blocked", "ready", "overdue", "all"]
@@ -40,7 +41,6 @@ class Entry(BaseModel):
 
 
 SCHEMA = """
-BEGIN;
 CREATE TABLE entries (
     rowid INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,
     container TEXT REFERENCES entries(id),
@@ -76,27 +76,21 @@ CREATE TABLE runs (
     started TEXT NOT NULL, ended TEXT, report TEXT REFERENCES entries(id), error TEXT
 );
 CREATE INDEX recent_runs ON runs(started DESC);
-PRAGMA user_version=1;
-COMMIT;
 """
-# Append-only: each sets the version it brings the database to.
+# Append-only, as in storage/database.py.
 MIGRATIONS = (
     SCHEMA,
     # What a run was given, to start it again; which run it takes up; the server
     # process working on it; and whether the user has been told how it ended.
     """
-BEGIN;
 ALTER TABLE runs ADD COLUMN inputs TEXT;
 ALTER TABLE runs ADD COLUMN resumes TEXT;
 ALTER TABLE runs ADD COLUMN owner INTEGER;
 ALTER TABLE runs ADD COLUMN told INTEGER NOT NULL DEFAULT 0;
 UPDATE runs SET told=1 WHERE state!='running';
-PRAGMA user_version=2;
-COMMIT;
 """,
     # The user's own files: the document each one is, and where its copy is kept.
     """
-BEGIN;
 CREATE TABLE files (
     entry TEXT PRIMARY KEY REFERENCES entries(id),
     folder TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL
@@ -105,8 +99,15 @@ CREATE TRIGGER remove_search AFTER DELETE ON entries BEGIN
     INSERT INTO search(search,rowid,title,summary,body,tags)
     VALUES('delete',old.rowid,old.title,old.summary,old.body,old.tags);
 END;
-PRAGMA user_version=3;
-COMMIT;
+""",
+    # Which of the user's devices a run is on. Before there were several: this one.
+    "ALTER TABLE runs ADD COLUMN device TEXT;",
+    # What a run is to be given that waits for a device that can do it, exactly as
+    # confirmed, and which device was asked. Only on the device where it was proposed.
+    """
+CREATE TABLE waiting (
+    run TEXT PRIMARY KEY, prompt TEXT NOT NULL, given_to TEXT NOT NULL DEFAULT ''
+);
 """,
 )
 
@@ -140,12 +141,13 @@ class Notebook:
                 path.touch(mode=0o600)
         self.db = sqlite3.connect(path or ":memory:")
         self.db.row_factory = sqlite3.Row
-        (version,) = self.db.execute("PRAGMA user_version").fetchone()
-        for script in MIGRATIONS[version:]:
-            self.db.executescript(script)
+        upgrade(self.db, MIGRATIONS)
         self.db.execute("PRAGMA foreign_keys=ON")
         # What the user deletes is gone from the disk too.
         self.db.execute("PRAGMA secure_delete=ON")
+
+    def close(self) -> None:
+        self.db.close()
 
     def now(self) -> str:
         return datetime.now(self.tz).isoformat()
@@ -224,7 +226,9 @@ class Notebook:
             previous = unpack(row)
             data = {key: previous[key] for key in Entry.model_fields}
             self.db.execute(
-                "INSERT INTO history VALUES(?,?,?)", (ref, revision - 1, json.dumps(data))
+                # Another of the user's devices may have kept this one already.
+                "INSERT OR REPLACE INTO history VALUES(?,?,?)",
+                (ref, revision - 1, json.dumps(data)),
             )
             if restore is not None:
                 if changes or append is not None or restore >= revision - 1:
@@ -476,6 +480,9 @@ class Notebook:
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             run = self.db.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
+            if run is None:
+                # Its space was deleted on another device meanwhile.
+                raise ToolError("The space for the report is gone")
             report = self._save(
                 {
                     "kind": "document",

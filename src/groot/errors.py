@@ -31,3 +31,23 @@ class ChatError(GrootError):
 
 class VoiceError(GrootError):
     """Speech could not be recorded, recognised or spoken."""
+
+
+class DeviceError(GrootError):
+    """Another of the user's devices could not be reached, or something about them can't be done."""
+
+
+class DeviceUnreachable(DeviceError):
+    """It is off, asleep or out of reach."""
+
+
+class DeviceUnknown(DeviceError):
+    """It doesn't list this device: it may not have heard of it yet."""
+
+
+class DeviceRemoved(DeviceError):
+    """The user took this device off the list over there."""
+
+
+class SyncError(GrootError):
+    """What another device sent of the shared data can't be used here."""

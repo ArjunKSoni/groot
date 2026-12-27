@@ -1,10 +1,12 @@
 """Deletes mail-derived rows and the write log after the retention period (30 days
-by default), made tools you deleted as long ago, the board's old cards, and the journal
-and the conversation trace after their own."""
+by default), made tools you deleted as long ago, the board's old cards, what changes on
+your other devices replaced, and the journal and the conversation trace after their own.
+Every device does it for itself."""
 
 from datetime import datetime, timedelta
 
 from groot.core.jobs.base import JobResult
+from groot.core.sync import Sync
 from groot.storage.actions import ActionStore
 from groot.storage.journal import Journal
 from groot.storage.proactive import ProactiveLog
@@ -29,6 +31,7 @@ class PurgeJob:
         journal: Journal | None = None,
         journal_retention: timedelta = timedelta(days=30),
         hub: ToolHub | None = None,
+        sync: Sync | None = None,
     ) -> None:
         self._log = log
         self._actions = actions
@@ -38,6 +41,7 @@ class PurgeJob:
         self._trace_retention = trace_retention
         self._journal = journal
         self._hub = hub
+        self._sync = sync
         # Its answers may repeat mail, so never longer than mail-derived rows.
         self._journal_retention = min(journal_retention, retention)
 
@@ -55,6 +59,8 @@ class PurgeJob:
         for tool in PURGES:
             if self._hub is not None and self._hub.lookup(tool) is not None:
                 await self._hub.call_internal_json(tool, {})
+        if self._sync is not None:
+            await self._sync.purge(now, self._retention)
         return JobResult(
             summary=f"Purged {alerts} alert record(s), {actions} action(s) "
             f"and {writes} history entr{'y' if writes == 1 else 'ies'}."

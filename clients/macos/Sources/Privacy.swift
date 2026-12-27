@@ -10,6 +10,8 @@ struct Kept: Decodable, Identifiable {
     let oldest: String?
     /// What deleting it all does; empty when it can't be deleted here.
     let deleting: String
+    /// The user's other devices that have yet to hear of a deletion.
+    let still_on: [String]
 
     /// "214, the oldest from 24 Dec 2026".
     var amount: String? {
@@ -70,6 +72,7 @@ struct PrivacyPane: View {
 
     private static let places: [String: BoardPlace] = [
         "memory": .aboutYou, "todos": .today, "reminders": .today, "made_tools": .tools, "workspace": .notebook,
+        "replaced": .replaced,
     ]
 
     var body: some View {
@@ -123,6 +126,9 @@ struct PrivacyPane: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let amount = entry.amount { fact("Now", amount) }
                 fact("Kept", entry.kept_for)
+                if !entry.still_on.isEmpty {
+                    fact("Not deleted yet on", "\(entry.still_on.joined(separator: ", ")), until it is back")
+                }
                 fact("Where", (entry.where as NSString).abbreviatingWithTildeInPath)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

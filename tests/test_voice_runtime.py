@@ -1,23 +1,29 @@
 import asyncio
 import queue
+import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
 import pytest
 
+from groot.cli import _voice_again
 from groot.config import Settings
 from groot.domain.intent import COMPLETE, UNFINISHED
 from groot.errors import GrootError, VoiceError
+from groot.shared_settings import checked
+from groot.storage.files import write_private
 from groot.voice import runtime
 from groot.voice.audio import FRAME_SECONDS, FrameSource
 from groot.voice.barge import after_interrupt, talks_over
 from groot.voice.base import Microphone, Synthesizer, Transcriber, TranscriptStream
 from groot.voice.chimes import Chimes, Cue
 from groot.voice.endpoint import Endpointer
+from groot.voice.follow import follow
 from groot.voice.link import log_emitter, send, serve
 from groot.voice.phrases import after_last_wake, after_wake, only_wake, phrases, with_wake
 from groot.voice.registry import build_wake
@@ -154,6 +160,12 @@ class Device:
         self.prepares: list[tuple[bool, int]] = []
         self.prepared = threading.Event()
         self.unreachable = False
+        # What the service was told of being spoken to: how, whether it was heard at all,
+        # and in how many seconds. Whether there are other devices, and when one of them
+        # is nearer.
+        self.calls: list[tuple[str, bool, float]] = []
+        self.others = False
+        self.nearer_elsewhere: set[str] = set()
         self.delay = threading.Event()
         self.delay.set()
         self.sent = threading.Event()
@@ -199,6 +211,12 @@ class Device:
         self.prepared.set()
         if self.unreachable:
             raise GrootError("the service is not running")
+
+    def heard(self, how: str, *, level: float, within: float) -> dict[str, bool]:
+        self.calls.append((how, level > 0, within))
+        if self.unreachable:
+            raise GrootError("the service is not running")
+        return {"answer": how not in self.nearer_elsewhere, "others": self.others}
 
     def finished(self, after: str | None) -> dict[str, Any] | None:
         try:
@@ -1503,6 +1521,101 @@ def test_journal_never_includes_spoken_text_or_error_details(
     assert "private" not in capsys.readouterr().err
 
 
+# Settings that changed on another of the user's devices
+
+
+def read(settings: Settings) -> Callable[[], Settings]:
+    """The settings as a voice that starts now would read them."""
+    env = settings.data_dir / ".env"
+    env.write_text(f"GROOT_TIMEZONE={settings.timezone}\nGROOT_DATA_DIR={settings.data_dir}\n")
+    return partial(checked, env)
+
+
+def test_a_shared_setting_starts_voice_again_once_it_is_quiet(
+    settings: Settings, device: Device
+) -> None:
+    # Arrange
+    again: list[bool] = []
+    write_private(settings.shared_settings_path, "")
+    device.command("talk")
+    device.wait("listening")
+
+    # Act
+    write_private(settings.shared_settings_path, "GROOT_VOICE_WAKE_PHRASES=computer\n")
+    following = threading.Thread(
+        target=follow,
+        args=(device.runtime, settings, read(settings), again.append),
+        kwargs={"every": 0.01},
+    )
+    following.start()
+    following.join(0.1)
+    before = list(again)
+    device.mic.say("what's on tomorrow")
+    following.join(3)
+
+    # Assert
+    assert before == []
+    assert again == [False]
+
+
+def test_an_armed_device_listens_again_after_starting_again(
+    settings: Settings, device: Device
+) -> None:
+    # Arrange
+    again: list[bool] = []
+    write_private(settings.shared_settings_path, "GROOT_VOICE_PAUSE_SECONDS=2\n")
+    device.command("arm")
+    device.wait("armed")
+
+    # Act
+    follow(device.runtime, settings, read(settings), again.append, every=0.01)
+
+    # Assert
+    assert again == [True]
+
+
+@pytest.mark.parametrize("armed", [True, False])
+def test_voice_starts_again_in_its_own_process(
+    device: Device, monkeypatch: pytest.MonkeyPatch, armed: bool
+) -> None:
+    # Arrange
+    started: list[list[str]] = []
+    monkeypatch.setattr("os.execv", lambda _, argv: started.append(argv))
+    monkeypatch.setattr("sys.orig_argv", ["python", "groot", "voice", "--stdio", "--armed"])
+
+    # Act
+    _voice_again(device.runtime, armed)
+
+    # Assert
+    assert device.runtime.closed(within=0)
+    assert started == [
+        [sys.executable, "groot", "voice", "--stdio", *(["--armed"] if armed else [])]
+    ]
+
+
+@pytest.mark.parametrize("shared", ["", "GROOT_JOURNAL_DAYS=3\n", "GROOT_VOICE_PAUSE_SECONDS=x\n"])
+def test_what_voice_does_not_go_by_leaves_it_running(
+    settings: Settings, device: Device, shared: str
+) -> None:
+    # Arrange
+    again: list[bool] = []
+    write_private(settings.shared_settings_path, shared)
+    following = threading.Thread(
+        target=follow,
+        args=(device.runtime, settings, read(settings), again.append),
+        kwargs={"every": 0.01},
+    )
+
+    # Act
+    following.start()
+    following.join(0.1)
+    device.runtime.close()
+    following.join(3)
+
+    # Assert
+    assert again == []
+
+
 @pytest.mark.anyio
 async def test_socket_is_private_and_cannot_inject_helper_commands(device: Device) -> None:
     # Arrange
@@ -1878,3 +1991,69 @@ def test_arming_before_the_service_is_up_is_not_an_error(
     # Assert
     assert device.requests[0]["new_conversation"] is True
     assert "error" not in [event["event"] for event in device.events.queue]
+
+
+# Several devices in one room
+
+
+def test_a_question_another_device_heard_better_is_left_to_it(device: Device) -> None:
+    # Arrange
+    device.nearer_elsewhere = {"called"}
+    device.mic.say("Groot, what is on tomorrow?")
+
+    # Act
+    device.command("arm")
+    device.wait("armed")
+    device.wait("listening")
+    device.wait("armed")
+
+    # Assert
+    assert device.requests == []
+    assert device.speaker.speech == []
+    assert [how for how, _, _ in device.calls] == ["called"]
+
+
+def test_a_conversation_ends_when_the_user_calls_a_nearer_device(device: Device) -> None:
+    # Arrange
+    device.others = True
+    device.nearer_elsewhere = {"spoken"}
+    device.mic.say("Groot, what is on tomorrow?")
+    device.mic.after_answer("Groot, and Friday?")
+
+    # Act
+    device.command("arm")
+    device.wait("armed")
+    device.wait("armed")
+
+    # Assert
+    assert [request["text"] for request in device.requests] == ["what is on tomorrow?"]
+    assert [how for how, _, _ in device.calls] == ["called", "speaking", "spoken"]
+
+
+def test_with_no_other_device_a_follow_up_is_asked_about_once(device: Device) -> None:
+    # Arrange
+    device.mic.say("Groot, what is on tomorrow?")
+    device.mic.after_answer("And Friday?")
+    device.mic.after_answer("Thanks Groot.")
+
+    # Act
+    device.command("arm")
+    device.wait("armed")
+    device.wait("armed")
+
+    # Assert
+    assert len(device.requests) == 2
+    assert "spoken" not in [how for how, _, _ in device.calls]
+
+
+def test_a_service_that_is_away_does_not_keep_groot_from_answering(device: Device) -> None:
+    # Arrange
+    device.unreachable = True
+    device.mic.say("Groot, what is on tomorrow?")
+
+    # Act
+    device.command("arm")
+    heard = device.sent.wait(3)
+
+    # Assert
+    assert heard

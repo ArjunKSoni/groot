@@ -12,6 +12,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from groot.storage.database import upgrade
+
 MIGRATIONS: tuple[str, ...] = (
     """
     CREATE TABLE cards (
@@ -62,11 +64,10 @@ class BoardStore:
         self._conn.row_factory = sqlite3.Row
         # What is dropped is gone from the disk too.
         self._conn.execute("PRAGMA secure_delete = ON")
-        (version,) = self._conn.execute("PRAGMA user_version").fetchone()
-        for number, script in enumerate(MIGRATIONS[version:], start=version + 1):
-            with self._conn:
-                self._conn.executescript(script)
-                self._conn.execute(f"PRAGMA user_version = {number}")
+        upgrade(self._conn, MIGRATIONS)
+
+    def close(self) -> None:
+        self._conn.close()
 
     def up(self) -> list[Card]:
         """The cards on the board: the kept ones first, each where it was put, then the

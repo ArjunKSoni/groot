@@ -1,9 +1,10 @@
 """Claude adapter. The only module that imports the Anthropic SDK."""
 
 import json
+import os
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, cast
 
 import anthropic
 from anthropic.types.beta import (
@@ -33,6 +34,7 @@ from groot.llm.base import (
     ToolOutcome,
     ToolSpec,
     Usage,
+    without_pictures,
 )
 
 MAX_TOKENS = 16_000
@@ -79,6 +81,14 @@ def mapped_errors() -> Iterator[None]:
         ) from exc
 
 
+def _client(settings: Settings) -> anthropic.AsyncAnthropic:
+    kept = settings.anthropic_api_key.get_secret_value()
+    if not kept or "ANTHROPIC_API_KEY" in os.environ:
+        # The SDK looks for credentials itself.
+        return anthropic.AsyncAnthropic()
+    return anthropic.AsyncAnthropic(api_key=kept)
+
+
 class AnthropicProvider(BaseLLMProvider):
     name = "anthropic"
     model_setting = "anthropic_model"
@@ -89,7 +99,7 @@ class AnthropicProvider(BaseLLMProvider):
     async def list_models(cls, settings: Settings) -> list[str]:
         """Every model the account can use, newest first, as the Models API lists them."""
         with mapped_errors():
-            async with anthropic.AsyncAnthropic() as client:
+            async with _client(settings) as client:
                 return [model.id async for model in client.models.list()]
 
     def __init__(self, settings: Settings, client: anthropic.AsyncAnthropic | None = None) -> None:
@@ -105,10 +115,10 @@ class AnthropicProvider(BaseLLMProvider):
 
         Built on first use, so a credential problem surfaces as an error on the
         request rather than stopping the service from starting. Credentials
-        resolve from ANTHROPIC_API_KEY or an `ant auth login` profile.
+        resolve from ANTHROPIC_API_KEY, the setting or an `ant auth login` profile.
         """
         if self._client is None:
-            self._client = anthropic.AsyncAnthropic()
+            self._client = _client(self.settings)
         return self._client
 
     def open_session(
@@ -216,6 +226,22 @@ class AnthropicSession(LLMSession):
         # Append the reply unchanged: thinking blocks must be replayed as-is.
         self._messages.append({"role": "assistant", "content": response.content})
         return to_model_turn(response)
+
+    def transcript(self) -> list[dict[str, Any]]:
+        said: list[dict[str, Any]] = []
+        for message in self._messages:
+            content: Any = message["content"]
+            if not isinstance(content, str):
+                # Its own blocks exactly as they came, as when they are replayed here.
+                content = [
+                    block.to_dict(mode="json") if isinstance(block, anthropic.BaseModel) else block
+                    for block in content
+                ]
+            said.append({"role": message["role"], "content": without_pictures(content)})
+        return said
+
+    def resume(self, transcript: Sequence[dict[str, Any]]) -> None:
+        self._messages = [cast(BetaMessageParam, message) for message in transcript]
 
 
 def to_model_turn(response: BetaMessage) -> ModelTurn:

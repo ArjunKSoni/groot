@@ -15,7 +15,7 @@ from groot.errors import NotifyError, ToolError, VoiceError
 from groot.notify.base import MultiNotifier, NullNotifier
 from groot.notify.linux import LinuxNotifier
 from groot.notify.macos import MacNotifier
-from groot.notify.registry import build_notifier
+from groot.notify.registry import build_notifiers
 from groot.notify.speech import Reader
 from groot.servers.reminders.server import build_server
 from groot.servers.reminders.store import ReminderStore
@@ -411,7 +411,7 @@ async def test_reminders_are_read_in_the_voice_that_reads_the_answers(
 ) -> None:
     # Arrange
     settings = spoken_settings(tmp_path, notify_channel=channel, voice_tts=engine)
-    notifier = build_notifier(settings)
+    notifier, _ = build_notifiers(settings)
 
     # Act
     await notifier.announce("Reminder: stretch https://evil.example")
@@ -429,7 +429,7 @@ async def test_a_voice_too_big_for_the_service_leaves_reminders_to_the_system_vo
     settings = spoken_settings(
         tmp_path, notify_channel="macos", voice_tts="maya", voice_tts_voice="Ahana"
     )
-    notifier = build_notifier(settings)
+    notifier, _ = build_notifiers(settings)
 
     # Act
     await notifier.announce("Reminder: stretch")

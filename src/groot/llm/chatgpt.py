@@ -37,6 +37,7 @@ from openai.types.shared_params import Reasoning
 from websockets.exceptions import WebSocketException
 
 from groot.config import Effort, Settings
+from groot.domain.signins import LeftToTheService, Renewals
 from groot.errors import AuthError, LLMError
 from groot.llm.base import (
     SCREENSHOT_LIMIT,
@@ -50,8 +51,9 @@ from groot.llm.base import (
     TextSink,
     ToolOutcome,
     ToolSpec,
+    without_pictures,
 )
-from groot.llm.chatgpt_auth import LOGIN_HINT, RESOURCE, ChatGPTTokens
+from groot.llm.chatgpt_auth import LOGIN_HINT, RESOURCE, SIGN_IN, ChatGPTTokens
 from groot.llm.chatgpt_connection import (
     OPEN_SECONDS,
     ConnectionLost,
@@ -107,8 +109,15 @@ class ChatGPTProvider(BaseLLMProvider):
     ) -> None:
         super().__init__(settings)
         self._client = client
-        self._tokens = tokens or ChatGPTTokens(settings.chatgpt_auth_path)
+        shared = settings.shared_settings_path.exists()
+        self.tokens = tokens or ChatGPTTokens(
+            settings.chatgpt_auth_path, renewals=LeftToTheService() if shared else None
+        )
         self._connect_after = 0.0
+
+    def share_sign_in(self, renewals: Renewals) -> None:
+        self.tokens.renewals = renewals
+        renewals.renews(SIGN_IN, self.tokens.access_token)
 
     @property
     def model(self) -> str:
@@ -119,7 +128,7 @@ class ChatGPTProvider(BaseLLMProvider):
         request, so the hourly access token renews without a new client."""
         if self._client is None:
             self._client = openai.AsyncOpenAI(
-                api_key=self._tokens.access_token, base_url=RESOURCE, max_retries=0
+                api_key=self.tokens.access_token, base_url=RESOURCE, max_retries=0
             )
         return self._client
 
@@ -129,7 +138,7 @@ class ChatGPTProvider(BaseLLMProvider):
             raise ConnectionLost("it could not be opened a moment ago")
         # Renewing the hourly token can take seconds, which say nothing about
         # whether connections work here: done first, outside the time limit.
-        await self._tokens.access_token()
+        await self.tokens.access_token()
         try:
             async with asyncio.timeout(OPEN_SECONDS):
                 return await (
@@ -399,6 +408,13 @@ class ChatGPTSession(LLMSession):
             for item in response.output
         )
         return to_model_turn(response)
+
+    def transcript(self) -> list[dict[str, Any]]:
+        said: list[dict[str, Any]] = without_pictures(self._input, text_type="input_text")
+        return said
+
+    def resume(self, transcript: Sequence[dict[str, Any]]) -> None:
+        self._input = [cast(ResponseInputItemParam, item) for item in transcript]
 
 
 def _log_lost(what: str, lost: ConnectionLost) -> None:

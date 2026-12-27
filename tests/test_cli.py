@@ -1,4 +1,5 @@
 import argparse
+import io
 import json
 import logging
 from itertools import islice
@@ -16,6 +17,7 @@ from groot.cli import (
     cmd_board,
     cmd_client_settings,
     cmd_confirm,
+    cmd_devices,
     cmd_reminders,
     cmd_tasks,
     cmd_tools,
@@ -87,6 +89,7 @@ RATE_TOOL = {
     "on": True,
     "sites": ["api.example.com"],
     "folders": [],
+    "folders_on": "",
     "uses": [],
     "runs": 2,
     "last_run": "2026-12-26T09:14:00+05:30",
@@ -404,3 +407,313 @@ def test_watching_the_board_goes_on_when_the_service_restarts(
     # Assert
     assert seen == [BOARD, None, None, BOARD]
     assert paths == ["/board", *["/board?after=a-1&wait=25"] * 3]
+
+
+LAPTOP = {
+    "id": "aa" * 32,
+    "name": "Laptop",
+    "system": "macOS 26.6",
+    "this": True,
+    "live": True,
+    "seen_at": None,
+    "here": "laptop-data",
+    "master": False,
+    "needs_update": False,
+    "can": [],
+}
+PI = LAPTOP | {
+    "id": "bb" * 32,
+    "here": "pi-data",
+    "name": "Pi",
+    "system": "Debian 13",
+    "this": False,
+    "master": True,
+}
+OFFICE = PI | {
+    "id": "cc" * 32,
+    "here": "office-data",
+    "master": False,
+    "name": "Office",
+    "live": False,
+    "seen_at": "2026-12-28T14:10:00+05:30",
+}
+NEWCOMER = {"id": "dd" * 32, "name": "Desk", "system": "Ubuntu 26.04"}
+
+
+class Together:
+    """A service with other devices. Each look at the list gives the next of `lists`."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *lists: dict[str, Any]) -> None:
+        self.asked: list[tuple[str, str, object]] = []
+        self._lists = list(lists)
+        monkeypatch.setattr(client, "request", self._request)
+        monkeypatch.setattr("time.sleep", lambda _: None)
+
+    def _request(
+        self, _: Settings, method: str, path: str, payload: object = None, **__: object
+    ) -> Any:
+        if (method, path) == ("GET", "/devices"):
+            return self._lists.pop(0) if len(self._lists) > 1 else self._lists[0]
+        self.asked.append((method, path, payload))
+        return {
+            "code": "groot-abc",
+            "not_told": ["Office"],
+            "sign_in_again": ["ChatGPT"] if "lost" in path else [],
+            "change": ["Discord bot token"] if "lost" in path else [],
+        }
+
+
+def listed(*devices: dict[str, Any], **more: Any) -> dict[str, Any]:
+    """What GET /devices answers."""
+    nothing: dict[str, Any] = {
+        "waiting": [],
+        "inviting_until": None,
+        "was_removed": False,
+        "always_on": True,
+        "has_data": False,
+        "work": [],
+    }
+    return {"devices": list(devices), **nothing, **more}
+
+
+def answers(monkeypatch: pytest.MonkeyPatch, *typed: str) -> None:
+    replies = iter(typed)
+    monkeypatch.setattr("builtins.input", lambda _="": next(replies))
+
+
+def test_devices_are_listed_with_who_is_there(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Arrange
+    Together(monkeypatch, listed(LAPTOP, PI, OFFICE))
+
+    # Act
+    cmd_devices(settings, _parser().parse_args(["devices"]))
+
+    # Assert
+    assert capsys.readouterr().out.splitlines() == [
+        "Laptop  (macOS 26.6)  this device",
+        "Pi  (Debian 13)  there now, master",
+        "Office  (Debian 13)  last seen Mon 28 Dec, 14:10",
+    ]
+
+
+def test_what_waits_for_a_device_is_listed_and_cancelled(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Arrange
+    waits = {
+        "id": "abcdefabcdef",
+        "title": "Prices",
+        "needs": "Claude Code",
+        "asked": "2026-12-28T13:52:00+05:30",
+    }
+    service = Together(
+        monkeypatch, listed(LAPTOP | {"can": ["Claude Code", "jira"]}, PI, work=[waits])
+    )
+
+    # Act
+    cmd_devices(settings, _parser().parse_args(["devices"]))
+    cmd_devices(settings, _parser().parse_args(["devices", "cancel", "abcdefabcdef"]))
+
+    # Assert
+    said = capsys.readouterr().out
+    assert "this device  Claude Code · jira" in said
+    assert "[abcdefabcdef] Prices  needs Claude Code, asked Mon 13:52" in said
+    assert service.asked == [("DELETE", "/devices/work/abcdefabcdef", None)]
+
+
+def test_a_device_the_user_removed_elsewhere_says_so(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Arrange
+    Together(monkeypatch, listed(LAPTOP, was_removed=True))
+
+    # Act
+    cmd_devices(settings, _parser().parse_args(["devices"]))
+
+    # Assert
+    assert "was removed from your other devices" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("typed", "answer"), [("y", "accept"), ("", "refuse")])
+def test_adding_a_device_shows_the_code_and_asks_who_may_join(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    typed: str,
+    answer: str,
+) -> None:
+    # Arrange
+    until = "2026-12-28T14:20:00+05:30"
+    service = Together(
+        monkeypatch,
+        listed(LAPTOP, inviting_until=until),
+        listed(LAPTOP, inviting_until=until, waiting=[NEWCOMER]),
+    )
+    answers(monkeypatch, typed)
+
+    # Act
+    cmd_devices(settings, _parser().parse_args(["devices", "add"]))
+
+    # Assert
+    assert "groot-abc" in capsys.readouterr().out.splitlines()
+    assert service.asked == [
+        ("POST", "/devices/invitation", None),
+        ("POST", f"/devices/{NEWCOMER['id']}/{answer}", None),
+    ]
+
+
+def test_the_code_is_out_before_waiting_starts_even_through_a_pipe(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    through = io.BytesIO()
+    seen: list[bytes] = []
+    Together(monkeypatch, listed(LAPTOP, inviting_until="later"), listed(LAPTOP))
+    # A pipe takes nothing until it is flushed, unlike a terminal.
+    monkeypatch.setattr("sys.stdout", io.TextIOWrapper(io.BufferedWriter(through)))
+    monkeypatch.setattr("time.sleep", lambda _: seen.append(through.getvalue()))
+
+    # Act
+    with pytest.raises(GrootError):
+        cmd_devices(settings, _parser().parse_args(["devices", "add"]))
+
+    # Assert
+    assert b"groot-abc" in seen[0]
+
+
+def test_adding_ends_when_the_code_does(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    Together(monkeypatch, listed(LAPTOP))
+
+    # Act & Assert
+    with pytest.raises(GrootError, match="no longer works"):
+        cmd_devices(settings, _parser().parse_args(["devices", "add"]))
+
+
+def test_the_code_is_asked_for_and_never_an_argument(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    service = Together(monkeypatch, listed(LAPTOP))
+    monkeypatch.setattr("sys.stdin", io.StringIO("groot-abc\n"))
+
+    # Act
+    cmd_devices(settings, _parser().parse_args(["devices", "join"]))
+    with pytest.raises(SystemExit):
+        _parser().parse_args(["devices", "join", "groot-abc"])
+
+    # Assert
+    assert service.asked == [("POST", "/devices/join", {"code": "groot-abc", "how": "add"})]
+
+
+@pytest.mark.parametrize(("typed", "how"), [("y", "add"), ("", "replace")])
+def test_what_a_new_device_knows_already_is_asked_about(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, typed: str, how: str
+) -> None:
+    # Arrange
+    service = Together(monkeypatch, listed(LAPTOP, has_data=True))
+    terminal = io.StringIO("groot-abc\n")
+    monkeypatch.setattr(terminal, "isatty", lambda: True)
+    monkeypatch.setattr("sys.stdin", terminal)
+    answers(monkeypatch, typed)
+
+    # Act
+    cmd_devices(settings, _parser().parse_args(["devices", "join"]))
+
+    # Assert
+    assert service.asked == [("POST", "/devices/join", {"code": "groot-abc", "how": how})]
+
+
+def test_devices_are_put_in_order_by_name(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    service = Together(monkeypatch, listed(PI, LAPTOP, OFFICE))
+
+    # Act
+    cmd_devices(settings, _parser().parse_args(["devices", "order", "laptop", "office"]))
+
+    # Assert
+    assert service.asked == [("PUT", "/devices/order", {"order": ["laptop-data", "office-data"]})]
+
+
+def test_a_lost_device_leaves_what_to_sign_in_to_and_to_change(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Arrange
+    service = Together(monkeypatch, listed(LAPTOP, PI))
+
+    # Act
+    cmd_devices(settings, _parser().parse_args(["devices", "remove", "pi", "--lost", "--yes"]))
+
+    # Assert
+    assert service.asked == [("DELETE", f"/devices/{PI['id']}?lost=true", None)]
+    printed = capsys.readouterr().out
+    assert "sign in again here: ChatGPT" in printed
+    assert "Discord bot token" in printed
+
+
+def test_it_is_said_when_none_of_the_devices_is_always_on(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Arrange
+    Together(monkeypatch, listed(LAPTOP, PI | {"needs_update": True}, always_on=False))
+
+    # Act
+    cmd_devices(settings, _parser().parse_args(["devices"]))
+
+    # Assert
+    printed = capsys.readouterr().out
+    assert "None of them is always on" in printed
+    assert "another version of Groot" in printed
+
+
+@pytest.mark.parametrize("which", ["pi", PI["id"], "bbbbbb"])
+def test_a_device_is_removed_by_name_or_id_after_a_yes(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, which: str
+) -> None:
+    # Arrange
+    service = Together(monkeypatch, listed(LAPTOP, PI, OFFICE))
+    answers(monkeypatch, "y")
+
+    # Act
+    cmd_devices(settings, _parser().parse_args(["devices", "remove", which]))
+
+    # Assert
+    assert service.asked == [("DELETE", f"/devices/{PI['id']}", None)]
+
+
+def test_removing_needs_a_yes_and_one_device_that_is_meant(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    service = Together(monkeypatch, listed(LAPTOP, PI, PI | {"id": "ee" * 32}, OFFICE))
+    answers(monkeypatch, "")
+
+    # Act
+    cmd_devices(settings, _parser().parse_args(["devices", "remove", "office"]))
+    with pytest.raises(GrootError, match="more than one"):
+        cmd_devices(settings, _parser().parse_args(["devices", "remove", "pi"]))
+    with pytest.raises(GrootError, match="no other device"):
+        cmd_devices(settings, _parser().parse_args(["devices", "remove", "laptop"]))
+
+    # Assert
+    assert service.asked == []
+
+
+def test_leaving_names_who_could_not_be_told(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Arrange
+    service = Together(monkeypatch, listed(LAPTOP, OFFICE))
+
+    # Act
+    cmd_devices(settings, _parser().parse_args(["devices", "leave", "--yes"]))
+
+    # Assert
+    assert service.asked == [("POST", "/devices/leave", None)]
+    assert "Office" in capsys.readouterr().out

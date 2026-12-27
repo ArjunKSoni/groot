@@ -14,6 +14,8 @@ from groot.storage.journal import Journal
 from groot.storage.trace import NO_TRACE, Trace, TraceLog, trace_extent
 from groot.tools.hub import ToolHub
 from tests.conftest import IST, shipped_spec
+from tests.fake_network import until
+from tests.homes import homes
 
 pytestmark = pytest.mark.anyio
 
@@ -173,6 +175,71 @@ async def test_a_timeline_that_is_off_is_deleted_with_its_file(
 
     # Assert
     assert not settings.trace_db_path.exists()
+
+
+async def test_deleting_is_said_to_be_open_on_a_device_that_is_away(tmp_path: Path) -> None:
+    async with homes(tmp_path, "mac", "pi") as (mac, pi):
+        # Arrange
+        mac.journal.add(NOW, f"where is my {SECRET}", "In the attic.", tainted=False)
+        await until(lambda: pi.journal.extent()[0] == 1)
+        await pi.go_away()
+        hub = ToolHub([])
+        privacy = Privacy(
+            mac.settings,
+            hub,
+            files_in(mac.settings, hub),
+            mac.journal,
+            NO_TRACE,
+            Asked(),
+            mac.sync,
+        )
+
+        # Act
+        await privacy.delete("journal")
+
+        # Assert
+        found = {kept.id: kept for kept in await privacy.listing()}
+        assert found["journal"].still_on == ("pi",)
+        assert found["trace"].still_on == ()
+
+
+async def test_a_timeline_that_is_off_is_emptied_on_every_device(tmp_path: Path) -> None:
+    async with homes(tmp_path, "mac", "pi") as (mac, pi):
+        # Arrange
+        there = TraceLog(pi.settings.trace_db_path)
+        there.begin("one", client="cli", kind="question", text=f"where is my {SECRET}")
+        there.close()
+        await until(lambda: trace_extent(mac.settings.trace_db_path)[0] == 1)
+        mac.settings.trace_enabled = False
+        hub = ToolHub([])
+        privacy = Privacy(
+            mac.settings, hub, files_in(mac.settings, hub), None, NO_TRACE, Asked(), mac.sync
+        )
+
+        # Act
+        await privacy.delete("trace")
+
+        # Assert
+        assert trace_extent(mac.settings.trace_db_path) == (0, None)
+        await until(lambda: trace_extent(pi.settings.trace_db_path) == (0, None))
+
+
+async def test_what_was_there_before_joining_is_listed_and_can_be_deleted(tmp_path: Path) -> None:
+    async with homes(tmp_path, "mac", "pi", joined=False) as (mac, pi):
+        # Arrange
+        await pi.join(mac)
+        hub = ToolHub([])
+        privacy = Privacy(
+            pi.settings, hub, files_in(pi.settings, hub), None, NO_TRACE, Asked(), pi.sync
+        )
+        before = {kept.id: kept for kept in await privacy.listing()}
+
+        # Act
+        await privacy.delete("backups")
+
+        # Assert
+        assert before["backups"].count == 1
+        assert "backups" not in {kept.id for kept in await privacy.listing()}
 
 
 async def test_the_journal_can_be_used_after_it_was_cleared(journal: Journal) -> None:

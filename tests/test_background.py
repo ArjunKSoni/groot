@@ -146,7 +146,7 @@ async def test_the_model_knows_what_goes_on_and_then_how_it_ended(settings: Sett
     assert "Finished in the background" in afterwards
     assert "Nobody wrote." in afterwards
     # Other people's text came with it.
-    kept = rig.handler._conversations.current(datetime.now(IST))
+    kept = rig.handler.conversations.current(datetime.now(IST))
     assert kept is not None
     assert kept.state.read_untrusted
 
@@ -166,7 +166,7 @@ async def test_a_follow_up_goes_on_with_what_was_found_when_nothing_was_said_mea
         await rig.ask("And the euro?")
 
     # Assert
-    kept = rig.handler._conversations.current(datetime.now(IST))
+    kept = rig.handler.conversations.current(datetime.now(IST))
     assert kept is not None
     # Both were asked in it.
     assert kept.questions == 2
@@ -544,8 +544,8 @@ def answer(text: str) -> EventResult:
 async def test_an_answer_is_given_until_it_was_told() -> None:
     # Arrange
     finished = Finished()
-    finished.put(answer("One"), device=MAC, question="q", client="voice")
-    finished.put(answer("Two"), device=MAC, question="q", client="voice")
+    await finished.tell(answer("One"), device=MAC, question="q", client="voice")
+    await finished.tell(answer("Two"), device=MAC, question="q", client="voice")
 
     # Act
     first = await finished.next(MAC, after=None, wait=0)
@@ -567,7 +567,7 @@ async def test_an_answer_goes_to_the_device_that_asked() -> None:
     await asyncio.sleep(0)
 
     # Act
-    finished.put(answer("One"), device=MAC, question="q", client="voice")
+    await finished.tell(answer("One"), device=MAC, question="q", client="voice")
 
     # Assert
     assert await elsewhere is None

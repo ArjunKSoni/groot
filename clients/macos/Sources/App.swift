@@ -796,13 +796,14 @@ enum Main {
             let annotate = AnnotationTests.run()
             let review = ReviewCountdown.selfTest()
             let made = MadeTool.selfTest()
+            let devices = DeviceListing.selfTest()
             let geometry = MainActor.assumeIsolated { GeometryTests.run() }
             let buddy = MainActor.assumeIsolated { BuddyTests.run() }
             let logs = LogParserTests.run()
             let board = MainActor.assumeIsolated { BoardTests.run() }
             Task { @MainActor in
                 let moves = await WindowMove.selfTest()
-                exit(moves && fill && control && confirm && consent && input && held && names && apps && menus && annotate && review && made && geometry && logs && buddy && board ? 0 : 1)
+                exit(moves && fill && control && confirm && consent && input && held && names && apps && menus && annotate && review && made && devices && geometry && logs && buddy && board ? 0 : 1)
             }
             dispatchMain()
         }

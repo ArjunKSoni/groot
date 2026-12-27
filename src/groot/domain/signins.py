@@ -1,0 +1,33 @@
+"""Sign-ins that several of the user's devices share.
+
+Some replace what renews them each time: a second device that renews the same one is refused,
+and may end it for all. So one device renews them, and the others ask it (core/signins.py).
+"""
+
+from collections.abc import Awaitable, Callable
+from typing import Protocol
+
+from groot.errors import AuthError
+
+type Renew = Callable[[], Awaitable[object]]
+
+
+class Renewals(Protocol):
+    def renews(self, kind: str, how: Renew) -> None:
+        """How this device renews a sign-in when it is due, also for the others."""
+        ...
+
+    async def renewed_elsewhere(self, kind: str) -> bool:
+        """True once the device that renews it has done so and it is here; False when that is
+        this device. Raises AuthError when it can't be renewed for now."""
+        ...
+
+
+class LeftToTheService:
+    """For a command run beside Groot's service while other devices share its sign-ins."""
+
+    def renews(self, kind: str, how: Renew) -> None:
+        return None
+
+    async def renewed_elsewhere(self, kind: str) -> bool:
+        raise AuthError("Groot's service renews this sign-in; try again in a moment")

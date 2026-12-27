@@ -127,6 +127,20 @@ gets long results whole and returns only what answers the question. The levels
 you chose hold there too: a tool that asks first still asks. See
 [code-mode.md](code-mode.md).
 
+## On several devices
+
+A server you add is on all [your devices](devices.md), with its levels, its values and its sign-in. Each runs it for itself.
+Where its program isn't installed, or doesn't start, the calls go to a device where it works, and you notice nothing.
+
+For a server that reads one machine's files or apps, choose **Runs on: This Mac only** on its card, or:
+
+```sh
+groot mcp runs-on notes here          # everywhere is the default
+```
+
+The others then ask that device. While it is away, Groot tells you which one it needs. A change still
+shows you its card first, on the device you are on, and runs once.
+
 ## Your file
 
 `~/.groot/servers.toml` (owner-only) is written by Groot, but it's plain TOML:

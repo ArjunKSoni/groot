@@ -20,6 +20,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from groot.servers.process import is_elsewhere
+from groot.storage.database import upgrade
 
 MIGRATIONS: tuple[str, ...] = (
     # 1: tasks and their notes. Times are UTC, so text order is time order.
@@ -53,6 +54,8 @@ MIGRATIONS: tuple[str, ...] = (
         PRIMARY KEY (task_id, position)
     );
     """,
+    # 4: which of the user's devices that process runs on. Before there were several: this one.
+    "ALTER TABLE tasks ADD COLUMN device TEXT;",
 )
 
 
@@ -124,8 +127,9 @@ class Task:
 
 
 class TaskStore:
-    def __init__(self, path: Path | None, *, owner: int | None = None) -> None:
+    def __init__(self, path: Path | None, *, owner: int | None = None, device: str = "") -> None:
         self._owner = os.getpid() if owner is None else owner
+        self._device = device
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
             # Notes and plans hold what a task found: for the user's eyes only.
@@ -134,19 +138,18 @@ class TaskStore:
         self._conn = sqlite3.connect(path or ":memory:", check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
-        (version,) = self._conn.execute("PRAGMA user_version").fetchone()
-        for number, script in enumerate(MIGRATIONS[version:], start=version + 1):
-            with self._conn:
-                self._conn.executescript(script)
-                self._conn.execute(f"PRAGMA user_version = {number}")
+        upgrade(self._conn, MIGRATIONS)
+
+    def close(self) -> None:
+        self._conn.close()
 
     def add(self, title: str, status: Status, now: datetime) -> Task:
         task = Task(f"t{secrets.token_hex(3)}", title, status, now, now)
         with self._conn:
             self._conn.execute(
-                "INSERT INTO tasks (id, title, status, created_at, updated_at, owner) "
-                "VALUES (?,?,?,?,?,?)",
-                (task.id, title, status.value, _utc(now), _utc(now), self._owner),
+                "INSERT INTO tasks (id, title, status, created_at, updated_at, owner, device) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (task.id, title, status.value, _utc(now), _utc(now), self._owner, self._device),
             )
         return task
 
@@ -232,15 +235,17 @@ class TaskStore:
     def close_open(self, now: datetime, *, idle: timedelta = STALE_AFTER) -> list[Task]:
         """Tasks left open by a service that has gone were cut off, and so was
         any untouched for `idle`: returned as they were. The rest belong to the service
-        that is running while a CLI command starts its own copy of this server."""
+        that is running while a CLI command starts its own copy of this server, or to
+        another of the user's devices."""
         marks = ",".join("?" * len(OPEN))
         rows = self._conn.execute(
-            f"SELECT id, owner, updated_at FROM tasks WHERE status IN ({marks})", OPEN
+            f"SELECT id, owner, device, updated_at FROM tasks WHERE status IN ({marks})", OPEN
         ).fetchall()
         left = [
             task
             for row in rows
-            if row["updated_at"] < _utc(now - idle) or not is_elsewhere(row["owner"])
+            if row["updated_at"] < _utc(now - idle)
+            or not is_elsewhere(row["owner"], row["device"], here=self._device)
             if (task := self.get(row["id"])) is not None
         ]
         with self._conn:

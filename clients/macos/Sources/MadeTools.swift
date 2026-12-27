@@ -14,6 +14,8 @@ struct MadeTool: Decodable, Identifiable {
     let id, name, purpose, script: String
     let on: Bool
     let sites, folders, uses: [String]
+    /// The other device its folders are on, by name; empty when they are on this one.
+    let folders_on: String
     let made: String
     let changed, lastRun: String?
     let runs: Int
@@ -22,7 +24,7 @@ struct MadeTool: Decodable, Identifiable {
     let timers: [Timer]
 
     enum CodingKeys: String, CodingKey {
-        case id, name, purpose, script, on, sites, folders, uses, made, changed, runs, timers
+        case id, name, purpose, script, on, sites, folders, folders_on, uses, made, changed, runs, timers
         case lastRun = "last_run"
         case lastError = "last_error"
         case canGoBack = "can_go_back"
@@ -271,6 +273,7 @@ private struct ToolPage: View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 16, verticalSpacing: 8) {
             ForEach(tool.sites, id: \.self) { reach("Website", $0, shown: $0) }
             ForEach(tool.folders, id: \.self) { reach("Folder", $0, shown: MadeTool.short($0)) }
+            if !tool.folders_on.isEmpty { row("Runs on") { Text("\(tool.folders_on), where its folder is") } }
             if !tool.uses.isEmpty { row("Uses") { Text(tool.uses.map(MadeTool.words).joined(separator: ", ")) } }
             ForEach(tool.timers) { timer in
                 row("Timer") {

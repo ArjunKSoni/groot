@@ -13,7 +13,7 @@ from groot.config import Settings
 from groot.errors import NotifyError
 from groot.notify.base import MultiNotifier, Notifier, NullNotifier
 from groot.notify.discord import DiscordNotifier
-from groot.notify.registry import build_notifier, try_channels
+from groot.notify.registry import build_notifiers, try_channels
 
 pytestmark = pytest.mark.anyio
 
@@ -195,10 +195,10 @@ def test_registry_builds_no_notifier_by_default(tmp_path: Path) -> None:
     settings = settings_for(tmp_path)
 
     # Act
-    notifier = build_notifier(settings)
+    notifiers = build_notifiers(settings)
 
     # Assert
-    assert isinstance(notifier, NullNotifier)
+    assert all(isinstance(notifier, NullNotifier) for notifier in notifiers)
 
 
 def test_a_discord_bot_is_told_everything_without_selecting_it(tmp_path: Path) -> None:
@@ -206,10 +206,11 @@ def test_a_discord_bot_is_told_everything_without_selecting_it(tmp_path: Path) -
     settings = settings_for(tmp_path, discord_bot_token=SecretStr(BOT_TOKEN))
 
     # Act
-    notifier = build_notifier(settings)
+    here, chat_app = build_notifiers(settings)
 
     # Assert
-    assert isinstance(notifier, DiscordNotifier)
+    assert isinstance(here, NullNotifier)
+    assert isinstance(chat_app, DiscordNotifier)
 
 
 def test_banners_and_discord_go_together(tmp_path: Path) -> None:
@@ -219,11 +220,10 @@ def test_banners_and_discord_go_together(tmp_path: Path) -> None:
     )
 
     # Act
-    notifier = build_notifier(settings)
+    here, chat_app = build_notifiers(settings)
 
     # Assert
-    assert isinstance(notifier, MultiNotifier)
-    assert notifier.name == "macos, discord"
+    assert (here.name, chat_app.name) == ("macos", "discord")
 
 
 class Down(Recording):

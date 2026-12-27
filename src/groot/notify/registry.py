@@ -11,13 +11,22 @@ from groot.notify.linux import LinuxNotifier
 from groot.notify.macos import MacNotifier
 from groot.notify.speech import Reader
 
+# These reach the user wherever they are, so a message goes to them once.
+CHAT_APPS = frozenset({"discord"})
 # Voices light enough for the service to load beside the voice runtime. On a Mac
 # the ones that take gigabytes leave reminders to the system voice.
 LIGHT_VOICES = frozenset({"kokoro", "piper", "espeak"})
 
 
-def build_notifier(settings: Settings) -> Notifier:
-    channels = [_channel(name, settings) for name in settings.notify_destinations]
+def build_notifiers(settings: Settings) -> tuple[Notifier, Notifier]:
+    """What shows something on this machine, and what sends it to the user's chat app."""
+    names = settings.notify_destinations
+    banners = [name for name in names if name not in CHAT_APPS]
+    return _all(banners, settings), _all([name for name in names if name in CHAT_APPS], settings)
+
+
+def _all(names: list[str], settings: Settings) -> Notifier:
+    channels = [_channel(name, settings) for name in names]
     match channels:
         case []:
             return NullNotifier()

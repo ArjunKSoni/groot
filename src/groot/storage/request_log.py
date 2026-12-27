@@ -9,6 +9,7 @@ from datetime import date, datetime, time, timedelta
 
 from groot.domain.timing import VOICE, Timings
 from groot.llm.base import Usage
+from groot.storage.ids import next_id
 
 
 @dataclass(frozen=True)
@@ -142,12 +143,18 @@ class RequestLog:
         ).fetchone()
         return LastRun(datetime.fromisoformat(row["created_at"]), row["outcome"]) if row else None
 
+    def ran_since(self, event_type: str, since: datetime) -> bool:
+        """Whether something was done since then, on any of the user's devices."""
+        last = self.last_run(event_type)
+        return last is not None and last.outcome != "error" and last.at >= since
+
     def prepared(self, now: datetime, provider: str, model: str, usage: Usage | None) -> None:
         """Count even unused preparations. A missing usage report differs from zero."""
         with self._conn:
             self._conn.execute(
-                "INSERT INTO preparation VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO preparation VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
+                    next_id(),
                     now.isoformat(),
                     provider,
                     model,

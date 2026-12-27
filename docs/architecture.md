@@ -8,6 +8,7 @@ those.
 ```
  helper / CLI / phone ─HTTP + bearer──▶ api/app.py ──▶ core/handler.py  handle(event)
  integrations/discord/ ─▶ core/chat.py ─UserMessage─────▶      │      │
+ integrations/iroh/ ──▶ core/devices.py   (your other devices: data, the conversation, the master, work)
  core/scheduler.py ───────TimerEvent────────────────────▶      │      │
                                                                │      └─▶ core/jobs/  briefing, alerts, heads-ups, reminders, made tools, learning, purge
                                                                ▼                  │         │
@@ -35,19 +36,19 @@ those.
 | Package | Owns | Imports from groot |
 | --- | --- | --- |
 | `config.py`, `errors.py` | Settings and the error hierarchy | nothing |
-| `domain/` | Shared concepts: `CalendarEvent`, `MailMessage`, verdicts, permission levels and the policy, text hygiene, request timings, what a card on the board is made of and written in (`board/`) | config, errors |
+| `domain/` | Shared concepts: `CalendarEvent`, `MailMessage`, verdicts, permission levels and the policy, text hygiene, request timings, what a card on the board is made of and written in (`board/`), what your devices tell each other (`devices.py`, `sync.py`, `signins.py`, `talk.py`) | config, errors |
 | `llm/` | The neutral model interface, the Anthropic, ChatGPT-plan, OpenAI and OpenAI-compatible (OCP) adapters, the ChatGPT sign-in, Claude Code and Codex run from their command lines (`agent_cli.py`), the registry | config, errors, domain |
-| `tools/` | The server registry (Groot's own `config/servers.toml` and yours in `~/.groot/servers.toml`), managing it (`manage.py`, for `groot mcp` and Settings), the one MCP connection (`connect.py`), what keeps a server you added from taking the others down (`link.py`), browser sign-in to servers you add (`oauth.py`), the hub, and the sandbox for code the model writes (`sandbox.py`) | config, domain, llm |
-| `storage/` | SQLite schema and repositories: request log with stage timings, pending actions, the write log, alerts, briefings, what heads-ups told, the journal of what was asked and answered (its own `journal.db`), the conversation trace (its own `trace.db`, written on a background thread) | domain, llm |
-| `memory/` | Reading `profile.md`, what you wrote apart from what was learned | config |
+| `tools/` | The server registry (Groot's own `config/servers.toml` and yours in `~/.groot/servers.toml`), managing it (`manage.py`, for `groot mcp` and Settings), the one MCP connection (`connect.py`), what keeps a server you added from taking the others down (`link.py`), browser sign-in to servers you add (`oauth.py`), the hub, tools of a server that runs on another device (`known.py`, `elsewhere.py`), the servers you added as your devices share them (`shared.py`), and the sandbox for code the model writes (`sandbox.py`) | config, domain, llm |
+| `storage/` | SQLite schema and repositories: request log with stage timings, pending actions, the write log, alerts, briefings, what heads-ups told, the journal of what was asked and answered (its own `journal.db`), the conversation trace (its own `trace.db`, written on a background thread), which rows and files your devices share (`synced.py`, `shared.py`) and how two copies become the same (`sync.py`), your devices and who is the master (`devices.py`, `master.py`) | domain, llm |
+| `memory/` | Reading `profile.md`, what you wrote apart from what was learned, and the same as your devices share it (`shared.py`) | config |
 | `agent/` | The loop, what may go on in the background (`background.py`), prompts, instant commands, code mode (`code.py`, `code_run.py`, `signatures.py`), the tools Groot makes for itself (`made.py`) and who writes them (`writer.py`), long tasks (`plan.py`), what follows a private write (`follow.py`), mail triage | domain, llm, tools, storage |
-| `core/` | Events, `handle(event)`, answers of work in the background until a client has told them (`finished.py`), the whiteboard and its live cards (`board.py`), jobs, the scheduler, action confirmation, evals, the `groot perf` report, what is due (`deadlines.py`), what quiet hours hold back (`quiet.py`), what is kept about you and deleting it (`privacy.py`), the workspaces and adding files to them (`workspaces.py`), listing and cancelling reminders (`reminders.py`), what a new conversation is told of earlier ones (`recap.py`), the chat in an app such as Discord (`chat.py`), the conversation timeline's wording (`timeline.py`) | agent and everything below it |
-| `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP, the sign-in for Drive, Docs and Sheets (`google/files.py`); the connection to Discord (`discord/bot.py`) | config, domain, errors, tools.connect, tools.registry |
+| `core/` | Events, `handle(event)`, answers of work in the background until a client has told them (`finished.py`), the whiteboard and its live cards (`board.py`), jobs, the scheduler, action confirmation, evals, the `groot perf` report, your devices (`group.py` holds its parts together, see [below](#your-devices-end-to-end)), what is due (`deadlines.py`), what quiet hours hold back (`quiet.py`), what is kept about you and deleting it (`privacy.py`), the workspaces and adding files to them (`workspaces.py`), listing and cancelling reminders (`reminders.py`), what a new conversation is told of earlier ones (`recap.py`), the chat in an app such as Discord (`chat.py`), the conversation timeline's wording (`timeline.py`) | agent and everything below it |
+| `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP, the sign-in for Drive, Docs and Sheets (`google/files.py`); the connection to Discord (`discord/bot.py`) and between your devices (`iroh/line.py`) | config, domain, errors, tools.connect, tools.registry |
 | `servers/` | First-party MCP servers (`rules`, `memory`, `recall`, `reminders`, `todos`, `tasks`, `workspace`, `whiteboard`, `computer`, `desk`), each runnable as `python -m` | domain, integrations, llm.agent_cli, memory, storage.journal, tools.registry |
-| `voice/` | Shared microphone, wake detection, endpointing, transcription, speech engines, steering a running task, client commands | client, config, domain, errors |
+| `voice/` | Shared microphone, wake detection, endpointing, transcription, speech engines, steering a running task, client commands, starting again when a setting changed on another device (`follow.py`) | client, config, domain, errors |
 | `client.py` | Authenticated service requests for CLI and voice | api.auth, config, domain, errors |
 | `notify/` | Jobs deliver to each selected banner and to a connected Discord, each with one fixed destination | config, errors, domain, integrations.discord.account (whose bot it is), voice (the engines that read a reminder aloud) |
-| `settings_catalog.py`, `envfile.py` | Settings schema and validated atomic edits for CLI and Mac | config, registries, errors |
+| `settings_catalog.py`, `envfile.py`, `shared_settings.py` | Settings schema and validated atomic edits for CLI and Mac, and which settings your devices share | config, registries, errors, storage.files |
 | `bootstrap.py` | Wiring everything together: the only composition root | everything above |
 | `api/` | HTTP routes and bearer auth | core, bootstrap |
 | `cli.py` | The `groot` command | anything |
@@ -114,6 +115,62 @@ reminder, and a job that is still running isn't started twice.
 
 Notifications take a way of their own (`notify/discord.py`, one request each), so they arrive
 while the connection is down.
+
+## Your devices, end to end
+
+Every device runs the whole service on its own full copy, and none of this is on the path of an
+answer. `core/group.py` holds the parts together. With one device they exist and do nothing: no connection, no
+triggers, no notes.
+
+**Who they are** (`core/devices.py`)
+
+1. It holds the rules and knows no network; `integrations/iroh/line.py`, the only
+   code that imports `iroh`, holds the connection. `bootstrap.py` joins them, and loads iroh only
+   when a line is opened.
+2. A device's key (`device-key`) is its address. iroh proves which key is on the other side
+   before a connection stands. `Answers.admit` then says whether it is heard, before
+   anything is read and again for each question.
+3. Adding: `invite` makes a secret that lives for ten minutes, in memory only. The newcomer knocks
+   with it every two seconds until the user has said yes or no on the first device (`decide`).
+4. Every ten seconds each device says hello to all the others at once: whom it knows and whom
+   it knows to be removed (`storage/devices.py`), what it can do, who the master is and which conversation it has.
+   A device that answered in the last 25 seconds counts as there. The other parts listen as `Follower`s and add
+   their questions to `devices.answers`.
+5. A removed key never counts again. A device left alone stays reachable until the ones it removed
+   have heard so, for 30 days at most, and then closes the line.
+
+**One set of data** (`core/sync.py`)
+
+1. The stores know nothing of it. Triggers in SQLite (`storage/sync.py`) note which part of which row changed, in the
+   transaction that changes it, with a time and the device. `storage/synced.py` says which tables.
+2. Files (`profile.md`, `servers.toml`, `settings.env`, sign-ins…) are read into rows and written back
+   (`storage/shared.py`, `core/shared_files.py`), so they travel the same way.
+3. A device tells the others that there is something new; each asks for what came after the point it has read up to.
+   Of two versions the later stays, everywhere, whatever arrives first. No device orders changes for the others.
+4. What the service read at its start and has changed since makes it start again once it has nothing to do (`core/restarts.py`).
+
+**What must happen once** (`core/master.py`)
+
+1. The master is one of the devices, for the time being. The highest term is right. The scheduler, the Discord connection and
+   renewing sign-ins (`core/signins.py`) ask `leads()` or `may_renew()`.
+2. After a sleep a device does none of it until it has asked the others.
+
+**The same assistant**
+
+1. `core/talks.py` hands the conversation to the others after each answer: the transcript, and the `RunState` with its
+   taint. It is in memory only, there too.
+2. `core/telling.py` sends what is due to the device used last (`core/presence.py`); `core/nearest.py` settles which one answers "Hey Groot".
+3. A proposal belongs to the device that made it, which runs it once, wherever the yes was given (`core/actions.py`).
+
+**Work for another device** (`core/work.py`)
+
+1. Only the hub knows where a tool runs. A server that doesn't work here lists its tools as another device described them
+   (`tools/known.py`), and `ToolHub.call` passes the call to `Elsewhere`. The loop sees no difference, so every check in `_execute` holds.
+2. The device that does it checks again: a server the user added, the same level in its own registry and, for a change, the
+   proposal the user confirmed, claimed once for good.
+3. Agent runs that no device can do now wait in the notebook, and the device they were proposed on gives each out once.
+
+The store of devices belongs to the event loop: read `Devices.others()` and the like there, never in a thread.
 
 ## The whiteboard, end to end
 
@@ -319,6 +376,11 @@ Never edit one that has shipped.
 | Control | Where |
 | --- | --- |
 | Loopback only, bearer token | `config.py` (`_loopback_only`), `api/auth.py` |
+| Between devices, only keys the user said yes to, checked before anything is read and for each question | `core/devices.py` (`admit`), `integrations/iroh/line.py` |
+| No device can ask as the user, say yes for them or reach another's Mac: what they may ask of each other is a short list of questions | `devices.answers`, `core/work.py` (`_answer_call`) |
+| A change handed to another device runs only as the proposal the user confirmed, and once | `core/work.py` (`_confirmed`), `storage/actions.py` (`claim`) |
+| A sign-in is renewed by one device only, which knows it has the newest | `core/master.py` (`may_renew`), `core/signins.py` |
+| A removed device erases what was shared; a lost one's sign-ins are ended | `core/sync.py` (`removed`), `core/lost.py` |
 | Permission levels enforced before every call | `domain/permissions.py`, `agent/loop.py` |
 | Writes become proposals; confirmed actions run exactly as stored | `storage/actions.py`, `core/actions.py` |
 | A change to an event runs only on the event the proposal showed | `servers/rules/shown.py` |
@@ -349,7 +411,7 @@ Never edit one that has shipped.
 | A live card only reads, checked each time; what it showed is never kept | `agent/loop.py` (`read_live`), `core/board.py` |
 | A card can't run, load or open anything by itself | `domain/board/blocks.py`, `clients/macos/Sources/BoardBlocks.swift` (`inline`), `BoardView.swift` |
 | That code has no files, network, environment or processes: an interpreter without them, in a fresh process, jailed by macOS; if it can't start, there is no code mode | `tools/sandbox.py`, `bootstrap.py` (`open_sandbox`) |
-| The ChatGPT plan's tokens are read by the model adapter alone, never from the environment | `llm/chatgpt_auth.py` (`ChatGPTTokens`), owner-only `chatgpt-auth.json` |
+| The ChatGPT plan's tokens are read by the model adapter alone, never from the environment, and copied only to the user's own devices | `llm/chatgpt_auth.py` (`ChatGPTTokens`), owner-only `chatgpt-auth.json` |
 | Nothing first-party goes out unasked (`send_email` is `irreversible_write`); tools from servers you add run unasked only if you marked them read; briefings written without tools | `core/jobs/briefing.py`, `notify/`, `tools/registry.py` |
 | No questions, answers or bodies in logs; mail-derived rows purged | `storage/database.py`, `core/jobs/purge.py` |
 | History keeps kinds and ids, never text, so forgetting really forgets | `storage/writes.py` (`ref_of`), `core/history.py` |

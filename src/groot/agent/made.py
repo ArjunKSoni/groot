@@ -114,6 +114,8 @@ class Kept:
     id: str
     on: bool
     plan: ToolPlan
+    # The other device whose folders it reads, where it runs. Empty: here.
+    runs_on: str = ""
 
 
 @dataclass(frozen=True)
@@ -165,7 +167,8 @@ class MadeTools:
     async def find(self, *, name: str = "", tool_id: str = "") -> Kept:
         """Raises ToolError when there is no such tool."""
         found = await self._ask("made_tool", name=name, tool_id=tool_id)
-        return Kept(found["id"], found["on"], ToolPlan.model_validate(found["plan"]))
+        plan = ToolPlan.model_validate(found["plan"])
+        return Kept(found["id"], found["on"], plan, found["runs_on"])
 
     async def job(self, asked: Mapping[str, Any], now: datetime) -> Job:
         """What the model asked to have made. Raises ToolError."""
@@ -213,14 +216,28 @@ class MadeTools:
         return await self._run(plan, None, plan.first_run, call_id, call)
 
     async def run(
-        self, tool: Kept, arguments: Mapping[str, object], call_id: str, call: Call
+        self,
+        tool: Kept,
+        arguments: Mapping[str, object],
+        call_id: str,
+        call: Call,
+        *,
+        tainted: bool = False,
     ) -> Ran:
-        """Run a kept tool. Raises ToolError when it can't be started."""
+        """Run a kept tool. Raises ToolError when it can't be started. `tainted`: whether
+        whoever wants it has read other people's text."""
         if not tool.on:
             raise ToolError(
                 f"{tool.plan.name} is turned off: only the user can turn it on, in "
                 "Tools on the board"
             )
+        if tool.runs_on:
+            if self._hub.elsewhere is None:
+                raise ToolError("its folder is on another of the user's devices")
+            there = await self._hub.elsewhere.run_made(
+                tool.runs_on, tool.id, tool.plan.arguments(arguments), tainted=tainted
+            )
+            return Ran(ToolOutcome(call_id, there.content, is_error=there.is_error), there.value)
         ran = await self._run(tool.plan, tool.id, arguments, call_id, call)
         failed = _kind(ran.outcome.content) if ran.outcome.is_error else ""
         await self._ask("record_run", tool_id=tool.id, error=failed)

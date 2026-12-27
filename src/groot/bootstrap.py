@@ -2,22 +2,28 @@
 
 import asyncio
 import logging
+import sqlite3
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
+from pathlib import Path
+from typing import ClassVar
 
 from groot.agent.code import CodeMode, kept_for_code
 from groot.agent.loop import AgentLoop
 from groot.agent.made import SAVE_TOOL, MadeTools
 from groot.agent.plan import START_OVER_TOKENS
-from groot.config import Settings
+from groot.config import Settings, is_service
+from groot.core import shared_files
 from groot.core.actions import ActionExecutor
 from groot.core.board import Board
 from groot.core.chat import Chat
+from groot.core.devices import Devices, has_battery, this_machine
 from groot.core.events import JobName
 from groot.core.finished import Finished
+from groot.core.group import Group
 from groot.core.handler import EventHandler
 from groot.core.history import History
 from groot.core.jobs.base import Job
@@ -28,28 +34,56 @@ from groot.core.jobs.made_tools import MadeToolsJob
 from groot.core.jobs.mail_alerts import MailAlertJob
 from groot.core.jobs.purge import PurgeJob
 from groot.core.jobs.reminders import ReminderJob
+from groot.core.lost import Lost, SignInHeld, end_sign_ins
+from groot.core.master import Master
 from groot.core.memories import Memories
+from groot.core.nearest import Nearest
+from groot.core.presence import Presence
 from groot.core.privacy import Privacy
 from groot.core.reminders import ReminderList
+from groot.core.restarts import Restarts
+from groot.core.signins import SignIns
+from groot.core.sync import Sync
+from groot.core.talks import Talks
 from groot.core.tasks import TaskBoard
+from groot.core.telling import Telling
 from groot.core.todos import TodoList
 from groot.core.toolbox import Toolbox, after_confirming
+from groot.core.work import Work
 from groot.core.workspaces import Workspaces
+from groot.domain.devices import Answers, Line
+from groot.domain.signins import LeftToTheService, Renewals
 from groot.errors import ChatError, ConfigError
+from groot.integrations.google import oauth as google_oauth
 from groot.integrations.google.files import GoogleFiles
-from groot.llm.base import StructuredModel
+from groot.llm import chatgpt_auth
+from groot.llm.base import BaseLLMProvider, StructuredModel
 from groot.llm.openai_compatible import local_text_provider
 from groot.llm.registry import build_provider, build_writer
-from groot.notify.registry import build_notifier
+from groot.notify.registry import build_notifiers
+from groot.servers.reminders.store import ReminderStore
+from groot.servers.tasks.store import TaskStore
+from groot.servers.todos.store import TodoStore
+from groot.servers.toolbox.store import ToolboxStore
+from groot.servers.whiteboard.store import BoardStore
+from groot.servers.workspace.store import Notebook
+from groot.shared_settings import checked, only_here
 from groot.storage.actions import ActionStore
 from groot.storage.database import connect
+from groot.storage.devices import DeviceStore
 from groot.storage.journal import Journal
+from groot.storage.master import MasterStore
 from groot.storage.proactive import ProactiveLog
 from groot.storage.request_log import RequestLog
+from groot.storage.shared import SharedStore, open_shared
+from groot.storage.synced import synced_databases
+from groot.storage.this_device import this_device
 from groot.storage.trace import NO_TRACE, Trace, TraceLog, TraceLogHandler
 from groot.storage.writes import WriteLog
+from groot.tools import oauth
 from groot.tools.hub import ToolHub
-from groot.tools.registry import load_registry
+from groot.tools.known import KnownTools
+from groot.tools.registry import ServerSpec, load_registry
 from groot.tools.sandbox import Sandbox
 
 log = logging.getLogger(__name__)
@@ -69,20 +103,31 @@ class Services:
     privacy: Privacy
     workspaces: Workspaces
     finished: Finished
+    nearest: Nearest
     board: Board
+    group: Group
+    work: Work
 
 
 @asynccontextmanager
-async def open_hub(settings: Settings) -> AsyncIterator[ToolHub]:
+async def open_hub(
+    settings: Settings, renewals: Renewals | None = None, known: KnownTools | None = None
+) -> AsyncIterator[ToolHub]:
+    """`known`: the tools of servers that don't work here, if other devices run them."""
     registry = load_registry(settings.servers_file, settings.added_servers_path)
     async with ToolHub.from_specs(
         registry.active(),
         auth_dir=settings.mcp_auth_dir,
         google=GoogleFiles.from_settings(settings).signer,
+        renewals=renewals or beside_the_service(settings),
+        here=this_device(settings.data_dir),
+        known=known,
     ) as hub:
         for name, reason in hub.problems.items():
             # Names and reasons only: never a server's env or headers.
             log.warning("skipped MCP server or tool %s: %s", name, reason)
+        for name, reason in hub.away.items():
+            log.info("%s runs on another device: %s", name, reason)
         servers = sorted({tool.server.name for tool in hub.registered()})
         log.info("connected %d tools from %s", len(hub.registered()), ", ".join(servers) or "none")
         yield hub
@@ -149,11 +194,17 @@ def open_trace(settings: Settings) -> Iterator[Trace]:
 
 
 @contextmanager
-def open_journal(settings: Settings) -> Iterator[Journal | None]:
+def open_journal(settings: Settings, env: Path) -> Iterator[Journal | None]:
     """The journal, or None (and nothing left on disk) when `journal_days` is 0."""
     if settings.journal_days == 0:
-        for file in settings.data_dir.glob(f"{settings.journal_path.name}*"):
-            file.unlink()
+        if not settings.shared_settings_path.exists():
+            for file in settings.data_dir.glob(f"{settings.journal_path.name}*"):
+                file.unlink()
+        elif not only_here(env, "journal_days"):
+            # Emptied, so that the other devices empty theirs.
+            journal = Journal(settings.journal_path)
+            journal.clear()
+            journal.close()
         yield None
         return
     journal = Journal(settings.journal_path)
@@ -164,24 +215,46 @@ def open_journal(settings: Settings) -> Iterator[Journal | None]:
 
 
 @asynccontextmanager
-async def open_services(settings: Settings) -> AsyncIterator[Services]:
+async def open_services(settings: Settings, env: Path | None = None) -> AsyncIterator[Services]:
+    """`env` is the file the settings were read from, which more devices take apart."""
+    env = env or settings.data_dir / ".env"
     conn = connect(settings.db_path)
     try:
+        group = build_group(settings, conn, env)
+        known = KnownTools(settings.known_tools_path)
         async with (
-            open_hub(settings) as hub,
+            open_hub(settings, group.sign_ins, known if group.devices.others() else None) as hub,
             open_sandbox(settings, hub) as sandbox,
             AsyncExitStack() as stack,
         ):
             local = local_text_provider(settings)
             if local is not None:
                 stack.push_async_callback(local.client().close)
-            with open_trace(settings) as trace, open_journal(settings) as journal:
+            with open_trace(settings) as trace, open_journal(settings, env) as journal:
+                # Renewed here for the others also when this device uses another model.
+                chatgpt = chatgpt_auth.ChatGPTTokens(
+                    settings.chatgpt_auth_path, renewals=group.sign_ins
+                )
+                group.sign_ins.renews(chatgpt_auth.SIGN_IN, chatgpt.access_token)
                 provider = build_provider(settings)
+                provider.share_sign_in(group.sign_ins)
                 log.info("model: %s %s", provider.name, provider.model)
-                action_store = ActionStore(conn)
+                action_store = ActionStore(conn, device=group.devices.here)
                 proactive = ProactiveLog(conn)
                 writes = WriteLog(conn)
-                notifier = build_notifier(settings)
+                here, chat_app = build_notifiers(settings)
+                presence = Presence(group.devices, clock=lambda: datetime.now(settings.tz))
+                finished = Finished()
+                notifier = Telling(
+                    group.devices,
+                    presence,
+                    finished,
+                    here=here,
+                    once=chat_app,
+                    where=settings.notify_where,
+                    chosen=settings.notify_device_names,
+                )
+                stack.push_async_callback(notifier.close)
                 memories = Memories(hub)
                 request_log = RequestLog(conn)
                 jobs: dict[JobName, Job] = {
@@ -214,6 +287,7 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                         journal=journal,
                         journal_retention=timedelta(days=settings.journal_days),
                         hub=hub,
+                        sync=group.sync,
                     ),
                 }
                 if journal is not None:
@@ -224,7 +298,13 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                         writes=writes,
                         profile_path=settings.profile_path,
                     )
-                writer = partial(build_writer, settings, provider)
+
+                def writer() -> StructuredModel:
+                    writes = build_writer(settings, provider)
+                    if isinstance(writes, BaseLLMProvider):
+                        writes.share_sign_in(group.sign_ins)
+                    return writes
+
                 made = await made_tools(settings, hub, sandbox, writer)
                 agent = AgentLoop(
                     provider,
@@ -240,6 +320,16 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                     code=code_mode(settings, hub, sandbox),
                     made=made,
                 )
+                work = Work(
+                    group.devices,
+                    hub,
+                    action_store,
+                    known,
+                    fetch=group.sync.fetch,
+                    restart=group.restarts.soon,
+                    run_made=agent.run_made,
+                )
+                stack.push_async_callback(work.close)
                 if made is not None:
                     jobs["made_tools"] = MadeToolsJob(
                         hub=hub,
@@ -253,7 +343,6 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                 hub.on_change, agent.follow = board.changed, board.follow
                 stack.push_async_callback(board.close)
                 workspaces = Workspaces(hub, settings.workspace_files)
-                finished = Finished()
                 handler = EventHandler(
                     settings,
                     agent,
@@ -267,6 +356,17 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                 )
                 await handler.tell_cut_off()
                 stack.push_async_callback(handler.close)
+                handler.talks = Talks(
+                    group.devices,
+                    handler.conversations,
+                    profile_path=settings.profile_path,
+                    clock=lambda: datetime.now(settings.tz),
+                )
+                stack.push_async_callback(handler.talks.close)
+                handler.presence = presence
+                group.restarts.idle = lambda: handler.idle and not group.master.busy()
+                group.restarts.at_work = work.at_work
+                group.sync.changed = Synced(settings, env, hub, board, agent, work, group.restarts)
                 yield Services(
                     handler=handler,
                     request_log=request_log,
@@ -275,7 +375,8 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                         action_store,
                         ttl=timedelta(minutes=settings.action_ttl_minutes),
                         trace=trace,
-                        then=after_confirming(agent),
+                        then=after_confirming(agent) | work.after_confirming(),
+                        devices=group.devices,
                     ),
                     todos=TodoList(hub),
                     reminders=ReminderList(hub),
@@ -287,6 +388,7 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                         agent.made_changed,
                         works=made is not None,
                         why_not=_why_none_run(settings, sandbox),
+                        name_of=group.devices.name_of,
                     ),
                     privacy=Privacy(
                         settings,
@@ -295,13 +397,169 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                         journal,
                         trace,
                         handler.forget_conversation,
+                        group.sync,
                     ),
                     workspaces=workspaces,
                     finished=finished,
+                    nearest=Nearest(
+                        group.devices, listens=lambda: finished.listening(group.devices.here)
+                    ),
                     board=board,
+                    group=group,
+                    work=work,
                 )
     finally:
         conn.close()
+
+
+class Synced:
+    """What to do once something of another device has come, by its kind."""
+
+    # The servers of what is kept, where they aren't called the same.
+    SERVERS: ClassVar[dict[str, str]] = {"notebook": "workspace", "board": "whiteboard"}
+
+    def __init__(
+        self,
+        settings: Settings,
+        env: Path,
+        hub: ToolHub,
+        board: Board,
+        agent: AgentLoop,
+        work: Work,
+        restarts: Restarts,
+    ) -> None:
+        self._settings = settings
+        self._env = env
+        self._hub = hub
+        self._board = board
+        self._agent = agent
+        self._work = work
+        self._restarts = restarts
+        self._doing: set[asyncio.Task[None]] = set()
+
+    def __call__(self, kind: str) -> None:
+        match kind:
+            case shared_files.SETTING:
+                if service_settings(checked(self._env)) != service_settings(self._settings):
+                    self._restarts.soon()
+            case shared_files.SERVER | shared_files.GOOGLE | shared_files.GOOGLE_FILES:
+                self._restarts.soon()
+            case shared_files.SERVER_SIGN_IN:
+                # One that couldn't be reached without it can be now.
+                if any(server.auth == "oauth" for server in self._skipped()):
+                    self._restarts.soon()
+            case "toolbox":
+                self._board.synced(kind)
+                task = asyncio.create_task(self._agent.made_changed())
+                self._doing.add(task)
+                task.add_done_callback(self._doing.discard)
+            case _:
+                if kind == "notebook":
+                    self._work.notebook_changed()
+                self._board.synced(self.SERVERS.get(kind, kind))
+
+    def _skipped(self) -> list[ServerSpec]:
+        skipped = {*self._hub.problems, *self._hub.away}
+        return [server for server in self._hub.servers if server.name in skipped]
+
+
+def service_settings(settings: Settings) -> dict[str, object]:
+    """Those the service reads. The voice and the clients read theirs themselves."""
+    return {name: getattr(settings, name) for name in Settings.model_fields if is_service(name)}
+
+
+def beside_the_service(settings: Settings) -> Renewals | None:
+    """For a command: with other devices, only the service renews what they share."""
+    return LeftToTheService() if settings.shared_settings_path.exists() else None
+
+
+def build_group(settings: Settings, conn: sqlite3.Connection, env: Path) -> Group:
+    """What there is between this device and the user's others."""
+    devices = build_devices(settings, conn)
+    restarts = Restarts()
+
+    def clock() -> datetime:
+        return datetime.now(settings.tz)
+
+    sync = Sync(
+        settings,
+        devices,
+        synced_databases(settings),
+        SharedStore(open_shared(settings.sync_path), shared_files.shared_files(settings, env)),
+        env=env,
+        make=partial(make_databases, settings),
+        restart=restarts.soon,
+        clock=clock,
+    )
+    master = Master(
+        devices,
+        MasterStore(conn),
+        can_lead=settings.can_be_master,
+        catch_up=sync.catch_up,
+        clock=clock,
+    )
+    sign_ins = SignIns(devices, master, share=sync.take_in, fetch=sync.fetch)
+    return Group(devices, sync, master, sign_ins, restarts, partial(end_shared_sign_ins, settings))
+
+
+async def end_shared_sign_ins(settings: Settings) -> Lost:
+    """Ends what a lost device could still get into. The other devices hear of it as of any
+    change, and the user signs in again on one of them."""
+    servers = load_registry(settings.servers_file, settings.added_servers_path).added
+    held = []
+    if chatgpt_auth.is_signed_in(settings.chatgpt_auth_path):
+        end = partial(chatgpt_auth.end_everywhere, settings.chatgpt_auth_path)
+        held.append(SignInHeld("ChatGPT", end))
+    for name, path in (
+        ("Google", settings.google_token_path),
+        ("Google Drive", settings.google_files_token_path),
+    ):
+        if path.exists():
+            held.append(SignInHeld(name, partial(google_oauth.end_everywhere, path)))
+    for server in servers:
+        if server.auth == "oauth" and oauth.signed_in(settings.mcp_auth_dir, server):
+            end = partial(oauth.end_everywhere, settings.mcp_auth_dir, server)
+            held.append(SignInHeld(server.name, end))
+    return await end_sign_ins(settings, held, servers)
+
+
+def make_databases(settings: Settings) -> None:
+    """Every database there is, made or brought up to date as its own server would."""
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    for store in (
+        TodoStore(settings.todos_path),
+        ReminderStore(settings.reminders_path),
+        TaskStore(settings.tasks_path, device=this_device(settings.data_dir)),
+        Notebook(settings.workspace_path, settings.tz, settings.workspace_files),
+        BoardStore(settings.board_path),
+        ToolboxStore(settings.toolbox_path, device=this_device(settings.data_dir)),
+        Journal(settings.journal_path),
+        TraceLog(settings.trace_db_path),
+    ):
+        store.close()
+
+
+def build_devices(settings: Settings, conn: sqlite3.Connection) -> Devices:
+    async def open_line(key: bytes, answers: Answers) -> Line:
+        # Loaded only by those with more than one device.
+        from groot.integrations.iroh.line import IrohLine, Relay
+
+        return await IrohLine.open(key, answers, Relay.from_settings(settings))
+
+    name, system = this_machine()
+    return Devices(
+        DeviceStore(conn),
+        key_path=settings.device_key_path,
+        name=settings.device_name or name,
+        system=system,
+        here=this_device(settings.data_dir),
+        battery=has_battery,
+        leads=settings.can_be_master,
+        takes_work=settings.takes_work,
+        shows=settings.notify_channel != "none",
+        open_line=open_line,
+        clock=lambda: datetime.now(settings.tz),
+    )
 
 
 async def talk_on_discord(settings: Settings, services: Services) -> None:

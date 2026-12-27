@@ -14,7 +14,6 @@ import asyncio
 import base64
 import hashlib
 import json
-import os
 import secrets
 import time
 import uuid
@@ -28,7 +27,9 @@ from urllib.parse import parse_qs, quote, urlencode, urlparse
 import httpx2
 import jwt
 
+from groot.domain.signins import Renewals
 from groot.errors import AuthError
+from groot.storage.files import exclusively, write_private
 
 ISSUER = "https://auth.openai.com"
 AUTHORIZE_URL = f"{ISSUER}/api/accounts/authorize"
@@ -60,6 +61,8 @@ SIGNED_OUT_ERRORS = frozenset(
     }
 )
 LOGIN_HINT = "run `groot chatgpt-login`"
+# What the user's devices call this sign-in among them.
+SIGN_IN = "chatgpt"
 
 
 @dataclass(frozen=True)
@@ -166,18 +169,36 @@ def logout(path: Path) -> bool:
     data = _read(path)
     if "refresh_token" not in data:
         return False
-    endpoint = _discovery().get("revocation_endpoint")
-    if endpoint:
-        httpx2.post(
-            str(endpoint),
-            data={
-                "token": data["refresh_token"],
-                "token_type_hint": "refresh_token",
-                "client_id": data["client_id"],
-            },
-        )
+    _revoke(data)
     _write(path, _without_tokens(data))
     return True
+
+
+def end_everywhere(path: Path) -> None:
+    """The same, but only once OpenAI has ended it: for a sign-in that a lost device has too."""
+    data = _read(path)
+    if not _revoke(data):
+        raise AuthError("OpenAI didn't end the sign-in")
+    _write(path, _without_tokens(data))
+
+
+def _revoke(data: dict[str, Any]) -> bool:
+    endpoint = _discovery().get("revocation_endpoint")
+    if not endpoint:
+        return False
+    response = httpx2.post(
+        str(endpoint),
+        data={
+            "token": data["refresh_token"],
+            "token_type_hint": "refresh_token",
+            "client_id": data["client_id"],
+        },
+    )
+    return response.is_success
+
+
+def is_signed_in(path: Path) -> bool:
+    return "refresh_token" in _read(path)
 
 
 def verify_id_token(token: str, *, client_id: str, nonce: str) -> dict[str, Any]:
@@ -200,9 +221,17 @@ def verify_id_token(token: str, *, client_id: str, nonce: str) -> dict[str, Any]
 class ChatGPTTokens:
     """Hands out a valid access token, refreshing it from the stored refresh token."""
 
-    def __init__(self, path: Path, *, transport: httpx2.AsyncBaseTransport | None = None) -> None:
+    def __init__(
+        self,
+        path: Path,
+        *,
+        transport: httpx2.AsyncBaseTransport | None = None,
+        renewals: Renewals | None = None,
+    ) -> None:
         self._path = path
         self._transport = transport
+        # Who renews it when several of the user's devices share it.
+        self.renewals = renewals
         # The renewal under way, shared by everyone who needs the token meanwhile.
         self._renewal: asyncio.Task[str] | None = None
 
@@ -213,13 +242,19 @@ class ChatGPTTokens:
                 raise AuthError(f"not signed in with ChatGPT; {LOGIN_HINT}")
             if data.get("expires_at", 0) - EXPIRY_MARGIN_SECONDS > time.time():
                 return str(data["access_token"])
-            self._renewal = asyncio.create_task(self._renew(data))
+            self._renewal = asyncio.create_task(self._renew())
             self._renewal.add_done_callback(self._renewed)
         # A renewal spends the refresh token and brings the next one: it is always
         # seen through, also when the question that needed it was stopped.
         return await asyncio.shield(self._renewal)
 
-    async def _renew(self, data: dict[str, Any]) -> str:
+    async def _renew(self) -> str:
+        if self.renewals is not None and await self.renewals.renewed_elsewhere(SIGN_IN):
+            data = _read(self._path)
+            if "access_token" not in data:
+                raise AuthError(f"the ChatGPT sign-in has ended; {LOGIN_HINT}")
+            return str(data["access_token"])
+        data = _read(self._path)
         try:
             async with httpx2.AsyncClient(transport=self._transport) as http:
                 response = await http.post(
@@ -325,10 +360,5 @@ def _read(path: Path) -> dict[str, Any]:
 
 
 def _write(path: Path, data: dict[str, Any]) -> None:
-    """Atomically, owner-only from the first byte."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as file:
-        json.dump(data, file)
-    os.replace(tmp, path)
+    with exclusively(path):
+        write_private(path, json.dumps(data))

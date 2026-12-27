@@ -8,7 +8,7 @@ from fastapi.routing import APIRoute
 from groot.api.app import create_app
 from groot.cli import COMMANDS
 from groot.config import REPO_ROOT, Settings
-from groot.settings_catalog import env_name
+from groot.shared_settings import env_name
 
 
 def table(heading: str) -> str:

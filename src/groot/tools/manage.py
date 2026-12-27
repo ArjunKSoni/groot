@@ -6,14 +6,16 @@ are never read back: a listing shows only their names.
 """
 
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from groot.config import REPO_ROOT
 from groot.domain.permissions import PermissionLevel
+from groot.domain.signins import Renewals
 from groot.errors import ConfigError
 from groot.tools import oauth
 from groot.tools.connect import client_target
@@ -75,11 +77,13 @@ def listing(
     google_signed_in: bool = False,
     auth_dir: Path | None = None,
     google_files: Callable[[ServerSpec], bool] | None = None,
+    names: Mapping[str, str] = MappingProxyType({}),
 ) -> list[dict[str, Any]]:
     """Every server, Groot's own first, with secret names but never their values.
 
     `signed_in` is set only for a server whose token comes from a sign-in;
-    `google_files` tells it for the Google servers you added.
+    `google_files` tells it for the Google servers you added. `names`: what your devices are
+    called, by the names their data goes by.
     """
 
     def signed_in(spec: ServerSpec) -> bool | None:
@@ -110,14 +114,16 @@ def listing(
             "permission": spec.permission.value,
             "tool_permissions": {k: v.value for k, v in sorted(spec.tool_permissions.items())},
             "briefing": [entry.model_dump() for entry in spec.briefing],
+            # The name of the one device it runs on, if the user chose that.
+            "only_on": names.get(spec.only_on, "a device you removed") if spec.only_on else "",
         }
         for spec in (*registry.builtin, *registry.added)
     ]
 
 
 def save(registry: Registry, draft: Draft) -> Registry:
-    """Adds your server, or edits it keeping its tool levels, briefing entries and
-    unchanged secrets."""
+    """Adds your server, or edits it keeping its tool levels, briefing entries, where it
+    runs and unchanged secrets."""
     old = registry.find(draft.name)
     if old is not None and not old.added:
         raise ConfigError(f"{draft.name!r} is one of Groot's own servers; pick another name")
@@ -133,6 +139,7 @@ def save(registry: Registry, draft: Draft) -> Registry:
             permission=old.permission if old else ADDED_DEFAULT,
             tool_permissions=dict(old.tool_permissions) if old else {},
             briefing=old.briefing if old else (),
+            only_on=old.only_on if old else "",
             untrusted_content=True,
             added=True,
         )
@@ -188,6 +195,13 @@ def set_level(registry: Registry, name: str, tool: str, level: str) -> Registry:
     return registry.with_added(spec.model_copy(update={"tool_permissions": levels}))
 
 
+def run_on(registry: Registry, name: str, device: str) -> Registry:
+    """Has your server run only on that device, by the name its data goes by: it reads
+    that machine's files or apps, say. Empty: on every device."""
+    spec = _yours(registry, name, "those run on every device")
+    return registry.with_added(spec.model_copy(update={"only_on": device}))
+
+
 def brief(registry: Registry, name: str, entry: BriefingEntry) -> Registry:
     """Has the morning briefing ask your server something, replacing the entry
     with the same title. The tool must be one you marked `read`: a briefing is
@@ -222,7 +236,11 @@ def _yours(registry: Registry, name: str, otherwise: str) -> ServerSpec:
 
 
 async def inspect(
-    spec: ServerSpec, *, auth_dir: Path | None = None, google: GoogleSigner | None = None
+    spec: ServerSpec,
+    *,
+    auth_dir: Path | None = None,
+    google: GoogleSigner | None = None,
+    renewals: Renewals | None = None,
 ) -> dict[str, Any]:
     """Connects to one server, as the service would, and lists its tools and levels."""
     if spec.behind is not None:
@@ -230,7 +248,7 @@ async def inspect(
             f"{spec.name!r} is reached only by {spec.behind!r}: its tools are never offered"
         )
     servers = [(spec.model_copy(update={"added": True}), client_target(spec))]
-    async with ToolHub(servers, auth_dir=auth_dir, google=google) as hub:
+    async with ToolHub(servers, auth_dir=auth_dir, google=google, renewals=renewals) as hub:
         problem = hub.problems.get(spec.name)
         tools = [
             {
