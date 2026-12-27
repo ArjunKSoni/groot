@@ -214,7 +214,7 @@ groot voice-ctl status
 
 | Setting | Choices |
 | --- | --- |
-| `voice_stt` | `apple` on Mac, `whisper`, `vosk`, plus `mlx_whisper`, `vaani` and `qwen3_asr` on Apple Silicon |
+| `voice_stt` | `apple` and `apple_dictation` on Mac, `whisper`, `vosk`, plus `mlx_whisper`, `vaani` and `qwen3_asr` on Apple Silicon |
 | `voice_whisper_model` | CPU Whisper model, including `small`, `large-v3-turbo` and `large-v3` |
 | `voice_tts` | `say` on Mac, `kokoro` (the most natural), `piper`, `espeak` with eSpeak NG installed |
 | `voice_kokoro_model` | Kokoro's precision: `fp32` on Mac (326 MB, best), `fp16`, `int8` on a Pi (114 MB) |
@@ -304,6 +304,20 @@ answer from an older model that marks nothing, or on an account OpenAI doesn't
 let stream.
 
 ## Indian English recognition
+
+A Mac has two recognizers of Apple's, both on the device and both hearing words
+as you say them. `apple` (**Apple Speech**) uses the newest one. `apple_dictation`
+(**Apple Dictation**) uses the one behind the Mac's own dictation, which may hear
+some names and accents better, so try both with your own voice. The Dictation
+switch in System Settings can stay off. To compare them on a recording:
+
+```sh
+clients/macos/build/Groot.app/Contents/MacOS/Groot --transcribe question.wav en-IN
+clients/macos/build/Groot.app/Contents/MacOS/Groot --transcribe question.wav en-IN --dictation
+```
+
+With **Wake** on **Phrase** or **Apple Speech**, “Hey Groot” is heard as
+described [above](#conversation-mode) with either.
 
 In **Settings → Voice → Listening**, choose **Whisper Large V3 Turbo (MLX)**
 and set **Wake** to **Apple Speech (Mac)**. Apple listens for the wake name

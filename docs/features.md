@@ -561,7 +561,7 @@ All in `.env` (see `.env.example`).
 | `GROOT_VOICE_TTS` | `say` on Mac, `piper` elsewhere | Engine that speaks answers and reminders. |
 | `GROOT_VOICE_TTS_VOICE` | empty | Voice for answers and reminders, e.g. `Rishi`, `Lekha`, or Kokoro's `af_heart`. |
 | `GROOT_VOICE_KOKORO_MODEL` | `fp32` on Mac, `int8` elsewhere | Kokoro's precision. |
-| `GROOT_VOICE_STT` | `apple` on Mac, `whisper` elsewhere | Engine that recognizes what you say. |
+| `GROOT_VOICE_STT` | `apple` on Mac, `whisper` elsewhere | Engine that recognizes what you say. `apple_dictation` is the Mac's other recognizer ([Voice](voice.md#indian-english-recognition)). |
 | `GROOT_VOICE_WHISPER_MODEL` | `base` | Model for `whisper`. |
 | `GROOT_VOICE_VOSK_MODEL` | empty | Vosk model folder; empty: the small one for your language. |
 | `GROOT_VOICE_WAKE` | `phrase` on Mac, `vosk` elsewhere | What listens for the wake phrase. |
