@@ -469,7 +469,14 @@ def cmd_memory(settings: Settings, args: argparse.Namespace) -> None:
 
 def cmd_privacy(settings: Settings, args: argparse.Namespace) -> None:
     """What Groot keeps about you; `delete` empties one of them for good."""
-    listing: list[dict[str, Any]] = client.request(settings, "GET", "/privacy")
+    local = args.action == "delete" and args.kind == "voice_id"
+    listing: list[dict[str, Any]] = []
+    if not local:
+        listing = client.request(settings, "GET", "/privacy")
+    if local or settings.voice_id_path.exists() or settings.voice_id_path.is_symlink():
+        from groot.voice.speaker.setup import privacy
+
+        listing.insert(0, privacy(settings))
     if args.action == "delete":
         kept = next(entry for entry in listing if entry["id"] == args.kind)
         if not kept["deleting"]:
@@ -479,7 +486,12 @@ def cmd_privacy(settings: Settings, args: argparse.Namespace) -> None:
         if not args.yes and input("Delete? [y/N] ").strip().lower() not in {"y", "yes"}:
             print("Not deleted.")
             return
-        client.request(settings, "DELETE", f"/privacy/{args.kind}")
+        if local:
+            from groot.voice.speaker.setup import change
+
+            change(settings, "forget")
+        else:
+            client.request(settings, "DELETE", f"/privacy/{args.kind}")
         print(f"Deleted: {kept['title'].lower()}.")
         return
     if args.json:
@@ -752,12 +764,20 @@ def cmd_voice(settings: Settings, args: argparse.Namespace) -> None:
         synthesizer.close()
 
 
+def cmd_voice_id(settings: Settings, args: argparse.Namespace) -> None:
+    from groot.voice.speaker.setup import command
+
+    command(settings, args)
+
+
 def cmd_voice_ctl(settings: Settings, args: argparse.Namespace) -> None:
     from groot.voice.link import send
 
     reply = send(settings.voice_socket_path, {"command": args.action})
     armed = "armed: listening for the wake phrase" if reply["armed"] else "not armed"
     print(f"Groot is {reply['state']} ({armed}).")
+    if reply.get("voice_id"):
+        print(reply.get("voice_id_error") or "Voice ID on.")
 
 
 def cmd_voice_setup(settings: Settings, _: argparse.Namespace) -> None:
@@ -824,11 +844,26 @@ def cmd_settings(settings: Settings, args: argparse.Namespace) -> None:
             if not line:
                 raise GrootError("expected a setting value on stdin")
             value = line.rstrip("\n")
+        if args.name == "voice_id":
+            from pydantic import TypeAdapter
+
+            from groot.voice.speaker.setup import change as change_voice
+
+            try:
+                enabled = TypeAdapter(bool).validate_python(value)
+            except ValidationError:
+                raise GrootError("Use true or false for voice_id.") from None
+            print(change_voice(settings, "on" if enabled else "off"))
+            return
         change(path, args.name, value)
         print(f"Set {args.name} in {path}. Restart Groot for it to take effect.")
         _fetch_voice_models(args.name)
         return
     if args.action == "unset":
+        if args.name == "voice_id":
+            from groot.voice.speaker.setup import change as change_voice
+
+            change_voice(settings, "off")
         change(path, args.name, None)
         print(f"{args.name} is back to its default.")
         _fetch_voice_models(args.name)
@@ -1360,7 +1395,7 @@ def _parser() -> argparse.ArgumentParser:
     privacy.add_argument("--json", action="store_true", help="for the helper")
     privacy_sub = privacy.add_subparsers(dest="action")
     privacy_delete = privacy_sub.add_parser("delete", help="delete all of one kind, for good")
-    privacy_delete.add_argument("kind", choices=["journal", "trace"])
+    privacy_delete.add_argument("kind", choices=["journal", "trace", "voice_id"])
     privacy_delete.add_argument("--yes", action="store_true", help="don't ask")
     workspace = sub.add_parser("workspace", help="your workspaces, and adding files to them")
     workspace.add_argument("--json", action="store_true", help="for the helper")
@@ -1388,6 +1423,13 @@ def _parser() -> argparse.ArgumentParser:
     voice.add_argument("--client", default="voice", help="who is asking, for the request log")
     voice.add_argument("--fill", action="store_true", help="the client can type into a field")
     voice.add_argument("--control", action="store_true", help="the client can do steps on a Mac")
+    voice_id = sub.add_parser("voice-id", help="learn or manage your voice on this device")
+    voice_id.add_argument(
+        "action", choices=["learn", "status", "test", "forget", "remove", "on", "off"]
+    )
+    voice_id.add_argument("ref", nargs="?", default="", help="microphone id for remove")
+    voice_id.add_argument("--yes", action="store_true")
+    voice_id.add_argument("--json", action="store_true", help="status for Settings")
     voice_ctl = sub.add_parser(
         "voice-ctl", help="ask, arm, disarm or stop the running voice runtime"
     )
@@ -1508,6 +1550,7 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "run-job": cmd_run_job,
     "voice": cmd_voice,
     "voice-ctl": cmd_voice_ctl,
+    "voice-id": cmd_voice_id,
     "voice-setup": cmd_voice_setup,
     "voice-devices": cmd_voice_devices,
     "settings": cmd_settings,

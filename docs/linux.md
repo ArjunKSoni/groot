@@ -84,7 +84,8 @@ to the command:
 | **Esc** does (stop the answer) | `/path/to/groot/.venv/bin/groot voice-ctl stop` |
 
 A shortcut can't tell when you let go of its keys, so `talk` ends at a pause
-instead. While Groot is armed, say its name: `talk` is refused.
+instead. While armed, `talk` borrows the microphone for one question,
+then returns to the same conversation. It bypasses [Voice ID](voice.md#voice-id).
 
 ### Type to it, and confirm writes
 

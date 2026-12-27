@@ -488,6 +488,13 @@ class Settings(BaseSettings):
         "whole question at once (Whisper, MLX).",
         scope="client",
     )
+    voice_id: bool = setting(
+        False,
+        group="Voice",
+        section="Voice ID",
+        scope="client",
+        help="Only answer your voice in conversation mode. Set up with groot voice-id learn.",
+    )
     voice_arm_at_start: bool = setting(
         False,
         group="Voice",
@@ -797,6 +804,10 @@ class Settings(BaseSettings):
     def helper_link_path(self) -> Path:
         """Where the macOS helper writes the port and token for doing steps on the Mac."""
         return self.data_dir / "helper.json"
+
+    @property
+    def voice_id_path(self) -> Path:
+        return self.data_dir / "voice-id.json"
 
     @property
     def voice_models_dir(self) -> Path:

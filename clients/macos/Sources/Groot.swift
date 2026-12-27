@@ -24,7 +24,7 @@ enum Groot {
     /// Runs `groot <args>` off the main thread. `started` gets the process so it
     /// can be interrupted by Esc. Sensitive input stays out of process arguments.
     static func run(
-        _ args: [String], input: String? = nil, started: ((Process) -> Void)? = nil
+        _ args: [String], input: String? = nil, progress: ((String) -> Void)? = nil, started: ((Process) -> Void)? = nil
     ) async -> Output {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -50,7 +50,16 @@ enum Groot {
                     try? pipe.fileHandleForWriting.close()
                 }
                 if let started { DispatchQueue.main.async { started(process) } }
-                let stdout = out.fileHandleForReading.readDataToEndOfFile()
+                var stdout = Data()
+                while true {
+                    let chunk = out.fileHandleForReading.availableData
+                    if chunk.isEmpty { break }
+                    stdout.append(chunk)
+                    if let progress {
+                        let text = String(decoding: chunk, as: UTF8.self)
+                        DispatchQueue.main.async { progress(text) }
+                    }
+                }
                 let stderr = err.fileHandleForReading.readDataToEndOfFile()
                 process.waitUntilExit()
                 if process.terminationStatus != 0, process.terminationReason == .exit {

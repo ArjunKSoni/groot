@@ -111,8 +111,8 @@ struct PanelView: View {
                     Text(text).font(Typeface.response).textSelection(.enabled)
                 }
             }
-        case .confirm(let what):
-            Gutter { ConfirmBody(what: what, answer: model.confirm) }
+        case .confirm(let what, let clickOnly):
+            Gutter { ConfirmBody(what: what, clickOnly: clickOnly, answer: model.confirm) }
         case .countdown(let what, let deadline):
             Gutter { CountdownBody(what: what, deadline: deadline, answer: model.confirm) }
         case .todos:
@@ -318,13 +318,14 @@ private struct ReviewBody: View {
 
 private struct ConfirmBody: View {
     let what: String
+    let clickOnly: Bool
     let answer: (Bool) -> Void
 
     var body: some View {
         Text(what.prefix(1).uppercased() + what.dropFirst())
             .font(Typeface.lead)
             .fixedSize(horizontal: false, vertical: true)
-        Text("Say yes or no, say what to change, or click.").font(Typeface.detail).foregroundStyle(.secondary)
+        Text(clickOnly ? "Click Do it to go ahead, or say no." : "Say yes or no, say what to change, or click.").font(Typeface.detail).foregroundStyle(.secondary)
         Buttons {
             Button("Stop") { answer(false) }.buttonStyle(.secondary)
             // No keyboard shortcut: a stray Return must never say yes.

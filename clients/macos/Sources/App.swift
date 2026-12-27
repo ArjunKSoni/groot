@@ -179,7 +179,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch key {
         // While a confirmation is on screen Groot is already listening for its
         // answer: holding the talk keys must not stop the task instead.
-        case .talk, .talkScreen: if !armed, !control.isAsking { startListening(key) }
+        case .talk, .talkScreen: if !control.isAsking { startListening(key) }
         case .session:
             guard !sessionKeyDown else { return }
             sessionKeyDown = true
@@ -286,7 +286,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 voice.send("stop")
                 return
             }
-            if armed { focus = FocusTarget.current() }
+            if armed, event.held != true { focus = FocusTarget.current() }
             voiceQuestion = event.text ?? ""
             voiceGoesOn = false
             Task {
@@ -294,7 +294,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 // pass for one of this one's.
                 await makingWay?.value
                 guard voiceAnswering else { return }
-                control.begin(saying: event.text ?? "", deliberate: event.overhearing == false)
+                control.begin(saying: event.text ?? "", deliberate: event.overhearing == false, openMic: event.held != true)
                 voice.send("proceed", ["turn": turn, "can_fill": focus != nil])
             }
         case "steer":
@@ -322,6 +322,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Task { await refreshProposals() }
         case "finished":
             if let reply = event.reply { finished(reply, question: event.text ?? "") }
+        case "unrecognized":
+            guard event.notify == true, !typedBusy else { return }
+            let key = hotkeys?.label(.talk) ?? "unavailable"
+            let hint = key == "unavailable" ? "Type to ask anyway." : "Hold \(key) to ask anyway."
+            tell("That didn’t sound like you, so I left it. " + hint)
         case "notice":
             // Words that would have been said, with spoken responses off.
             if !typedBusy, let message = event.message { tell(message) }

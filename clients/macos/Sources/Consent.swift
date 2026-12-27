@@ -46,11 +46,11 @@ struct Consent {
     /// it was typed, held to talk or said to Groot by name, not just heard by an
     /// open microphone. `field` reads what the field with the cursor holds now.
     mutating func begin(
-        saying words: String, deliberate: Bool, in place: Place?, field: () -> String?,
+        saying words: String, deliberate: Bool, in place: Place?, field: () -> String?, protectedMic: Bool = false,
         at now: ContinuousClock.Instant = .now
     ) {
         given = nil
-        guard let place, SpokenAnswer.ordersSending(words) else { return }
+        guard !protectedMic, let place, SpokenAnswer.ordersSending(words) else { return }
         if deliberate || isDraft(in: place, field: field, at: now) { given = (.send, place) }
     }
 
@@ -116,6 +116,11 @@ struct Consent {
             }
         }
         let checks = [
+            ("open microphone cannot authorize a send with Voice ID", !covered {
+                $0.after("type", changed: true, typed: typed, at: now)
+                $0.begin(saying: "submit it", deliberate: true, in: chat,
+                         field: { "See you Friday" }, protectedMic: true)
+            }),
             ("told to submit it", covered { say(&$0) }),
             ("told to submit it, for another app", !covered(in: mail) { say(&$0) }),
             ("told to submit it, for another window", !covered(in: other) { say(&$0) }),

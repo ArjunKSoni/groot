@@ -50,9 +50,11 @@ from groot.voice.audio import FRAME_SECONDS, FrameSource, loudness
 from groot.voice.barge import after_interrupt, listen_over
 from groot.voice.base import (
     Microphone,
+    Speaker,
     Synthesizer,
     Transcriber,
     TranscriptStream,
+    VoiceCheck,
     WakeDetector,
     WakeStream,
 )
@@ -266,10 +268,80 @@ class VoiceRuntime:
         self._can_fill = False
         self.armed = False
         self.state = "idle"
+        self._speaker: Speaker | None = None
+        self._voice_error = ""
+        self._check_voice: VoiceCheck | None = None
+        self._validate_at = 0.0
+        self._last_notice = float("-inf")
+        self._seen_mics: set[str] = set()
+        self._learning = False
+        self._deliberate = False
+        self._load_voice_id(settings.voice_id)
+
+    def _load_voice_id(self, enabled: bool) -> None:
+        if self._speaker:
+            self._speaker.close()
+        self._speaker = None
+        self._voice_error = ""
+        self._settings.voice_id = enabled
+        if enabled:
+            try:
+                from groot.voice.registry import build_speaker
+
+                self._speaker = build_speaker(self._settings)
+            except (ImportError, OSError, GrootError) as exc:
+                self._voice_error = (
+                    str(exc)
+                    if isinstance(exc, GrootError)
+                    else "Install the voice-id extra and run groot voice-id learn."
+                )
+
+    def _identity(self) -> dict[str, object]:
+        return {"voice_id": self._settings.voice_id, "voice_id_error": self._voice_error}
+
+    def _valid(self) -> bool:
+        if self._speaker:
+            try:
+                self._speaker.validate()
+            except VoiceError as exc:
+                self._voice_error = str(exc)
+        return not self._voice_error
+
+    def _reject(self, named: bool) -> None:
+        now = time.monotonic()
+        notify = named and now - self._last_notice >= 60
+        if notify:
+            self._last_notice = now
+            if not self._abilities.can_control:
+                self._engines.chimes.play(Cue.ERROR)
+        self._emit({"event": "unrecognized", "notify": notify})
+
+    def _recognize(self, check: VoiceCheck | None) -> bool:
+        if not self._valid():
+            return False
+        if check is None:
+            return not self._settings.voice_id
+        try:
+            return check.finish()
+        except VoiceError as exc:
+            self._voice_error = str(exc)
+            return False
+
+    def _new_input(self, source: FrameSource) -> None:
+        name = source.device_name
+        if self._speaker and name and name not in self._seen_mics:
+            self._seen_mics.add(name)
+            if not self._speaker.known(name):
+                self._emit(
+                    {
+                        "event": "notice",
+                        "message": f"Voice ID can learn {name} in Voice settings.",
+                    }
+                )
 
     def ready(self) -> None:
         """Only start listening once we own the control socket."""
-        self._emit({"event": "ready", "armed": False})
+        self._emit({"event": "ready", "armed": False, **self._identity()})
         self._background(self._hear_of_finished)
         if self._settings.voice_arm_at_start:
             self.handle({"command": "arm"})
@@ -278,13 +350,50 @@ class VoiceRuntime:
         """The socket and stdin can issue commands concurrently."""
         with self._lock:
             self._command(command)
-            return {"state": self.state, "armed": self.armed}
+            status: dict[str, Any] = {"state": self.state, "armed": self.armed}
+            if self._settings.voice_id:
+                status.update(self._identity())
+            return status
 
     def _command(self, command: dict[str, Any]) -> None:
+        if self._learning and command.get("command") in (
+            "hold_start",
+            "talk",
+            "arm",
+            "toggle",
+            "pause",
+            "resume",
+            "voice_id_begin",
+        ):
+            raise VoiceError("Wait for Voice ID setup to finish.")
         match command.get("command"):
+            case "voice_id_begin":
+                if (
+                    self._paused
+                    or self._deliberate
+                    or self._yield_mic.is_set()
+                    or self.state in ("working", "thinking", "speaking")
+                ):
+                    raise VoiceError("Finish the current request before setting up Voice ID.")
+                self._command({"command": "pause"})
+                self._learning = True
+            case "voice_id_end":
+                if not self._learning:
+                    raise VoiceError("Voice ID setup state changed.")
+                from groot.settings_catalog import env_file
+
+                self._learning = False
+                try:
+                    enabled = Settings(_env_file=env_file()).voice_id
+                except ValueError:
+                    enabled = True
+                self._load_voice_id(enabled)
+                self._emit({"event": "voice_id", **self._identity()})
+                if self._voice_error:
+                    self.armed = False
+                self._command({"command": "resume"})
             case "hold_start":
-                if not self.armed:
-                    self._start(self._hold, armed=False)
+                self._one(self._hold)
             case "hold_end":
                 screen = command.get("screen")
                 if screen:
@@ -298,7 +407,7 @@ class VoiceRuntime:
                         self._hold_end.set()
                         raise VoiceError("invalid helper capture path")
                     self._hold_screen = str(path)
-                    if self.armed or not self._activity or not self._activity.is_alive():
+                    if not self._deliberate or not self._activity or not self._activity.is_alive():
                         _discard(self._hold_screen)
                 self._hold_end.set()
             case "hold_cancel":
@@ -307,13 +416,17 @@ class VoiceRuntime:
             case "talk":
                 if self._paused:
                     raise VoiceError("wait for the typed request to finish before talking")
-                if self.armed:
-                    raise VoiceError("Groot is armed: say its name, or disarm it first")
-                self._start(self._talk, armed=False)
+                self._one(self._talk)
             case "arm" | "disarm" | "toggle" as action:
                 arm = not self.armed if action == "toggle" else action == "arm"
                 if arm and self._paused:
                     raise VoiceError("wait for the typed request to finish before arming")
+                if arm and not self.armed and not self._valid():
+                    self._load_voice_id(True)
+                    self._emit({"event": "voice_id", **self._identity()})
+                    if self._voice_error:
+                        self._emit({"event": "error", "message": self._voice_error})
+                        return
                 if arm and not self.armed:
                     self._start(self._armed, armed=True)
                 elif not arm and self.armed:
@@ -361,7 +474,9 @@ class VoiceRuntime:
                 self._hear_stop.set()
                 self._yield_mic.clear()
             case "status":
-                pass
+                if not self._valid() and self.armed and not self._deliberate and not self._paused:
+                    self._end_activity()
+                    self._block()
             case _:
                 raise VoiceError("unknown voice command")
 
@@ -373,8 +488,25 @@ class VoiceRuntime:
             contextlib.closing(self._engines.transcriber),
         ):
             self._end_activity()
+            if self._speaker:
+                self._speaker.close()
 
-    def _start(self, activity: Callable[[], None], *, armed: bool) -> None:
+    def _one(self, ask: Callable[[], None]) -> None:
+        """Borrow an armed microphone without resetting the conversation."""
+
+        def run() -> None:
+            try:
+                ask()
+            finally:
+                self._deliberate = False
+            if self.armed and not self._cancel.is_set():
+                self._listen_armed()
+
+        self._start(run, armed=self.armed, deliberate=True)
+
+    def _start(
+        self, activity: Callable[[], None], *, armed: bool, deliberate: bool = False
+    ) -> None:
         self._end_activity(replaced=True)
         self._cancel.clear()
         self._stop_answer.clear()
@@ -382,6 +514,7 @@ class VoiceRuntime:
         self._hold_cancelled = False
         self._hold_screen = None
         self.armed = armed
+        self._deliberate = deliberate
         self._activity = threading.Thread(target=self._run, args=(activity,), daemon=True)
         self.state = "armed" if armed else "listening"
         self._activity.start()
@@ -399,6 +532,7 @@ class VoiceRuntime:
             if self._activity.is_alive():
                 raise VoiceError("the previous voice request is still stopping")
         self._activity = None
+        self._check_voice = None
         self._replaced = False
         _discard(self._hold_screen)
         self._hold_screen = None
@@ -487,7 +621,7 @@ class VoiceRuntime:
     # Hold to talk
 
     def _hold(self) -> None:
-        self._question_coming(in_session=False)
+        self._question_coming(in_session=self.armed)
         self._engines.chimes.play(Cue.LISTEN)
         self._set("listening")
         with self._microphone() as source:
@@ -514,7 +648,7 @@ class VoiceRuntime:
         self._engines.chimes.play(Cue.LISTEN)
         self._set("listening")
         with self._microphone() as source:
-            question = self._hear(source, [], in_session=False)
+            question = self._hear(source, [], in_session=self.armed)
         if question is None:
             self._engines.chimes.play(Cue.ASLEEP)
             self._set("idle")
@@ -530,7 +664,7 @@ class VoiceRuntime:
                 self._emit({"event": "notice", "message": unheard})
             self._speak(unheard)
         else:
-            spoken = self._answer(question, screen=screen, in_session=False)
+            spoken = self._answer(question, screen=screen, in_session=self.armed)
             if spoken is not None:
                 self._speaking()
                 self._speak_reply(spoken)
@@ -545,6 +679,13 @@ class VoiceRuntime:
         failures = 0
         while True:
             self._check()
+            if not self._valid():
+                self._block()
+                return
+            self._check_voice = None
+            self._switch_to = None
+            self._ended = False
+            self._aside = 0
             self._set("armed")
             started = time.monotonic()
             try:
@@ -581,11 +722,19 @@ class VoiceRuntime:
                 self._awake(question)
             self._engines.chimes.play(Cue.ASLEEP)
 
+    def _block(self) -> None:
+        self.armed = False
+        self._emit({"event": "voice_id", **self._identity()})
+        self._emit({"event": "error", "message": self._voice_error})
+        self._set("idle")
+
     def _wait_for_wake(self, source: FrameSource) -> str | None:
         recent: deque[bytes] = deque(
             maxlen=round(self._engines.wake.preroll_seconds / FRAME_SECONDS)
         )
         wake = self._engines.wake.open()
+        if self._speaker:
+            self._check_voice = self._speaker.begin(source)
         missed = 0
         try:
             while True:
@@ -601,6 +750,10 @@ class VoiceRuntime:
                     continue
                 missed = 0
                 recent.append(frame)
+                if self._speaker and self._check_voice:
+                    self._new_input(source)
+                    self._check_voice.feed(frame, loudness(frame), waiting=True)
+                generation = wake.generation
                 if wake.feed(frame):
                     self._engines.chimes.play(Cue.LISTEN)
                     self._set("listening")
@@ -608,7 +761,10 @@ class VoiceRuntime:
                         return self._replay_wake(source, list(recent), wake)
                     if wake.utterance is not None:
                         return wake.utterance
-                    return self._hear(source, list(recent), wake.take_stream())
+                    return self._hear(source, list(recent), wake.take_stream(), waking=True)
+                if self._speaker and generation != wake.generation:
+                    self._check_voice = self._speaker.begin(source)
+                    recent.clear()
         finally:
             wake.close()
 
@@ -631,7 +787,7 @@ class VoiceRuntime:
 
         fallback = wake.take_stream()
         try:
-            heard = self._hear(source, recent, fallback=fallback)
+            heard = self._hear(source, recent, fallback=fallback, waking=True)
             if (
                 fallback is not None
                 and heard is not None
@@ -649,9 +805,13 @@ class VoiceRuntime:
         asked: Spoken | None = None
         # The first thing asked follows Groot's name; later ones may not.
         named = True
+        over: list[bytes] = []
+        switched = False
         while said is not None:
             self._check()
-            if is_only(said, self._sleep_phrases):
+            if is_only(said, self._sleep_phrases) or (
+                self._speaker and classify(said) is Intent.END
+            ):
                 return
             if only_wake(said, self._wake_phrases):
                 # Called by name, with the request still to come.
@@ -664,6 +824,24 @@ class VoiceRuntime:
             ):
                 # "Okay", "thanks", "um": nothing to answer, keep listening.
                 said = ""
+            check, self._check_voice = self._check_voice, None
+            if said and self._settings.voice_id and not self._valid():
+                self._block()
+                raise _Stopped
+            if said and self._speaker and not switched:
+                start = time.monotonic()
+                if classify(said) in (Intent.STOP, Intent.PAUSE):
+                    said = classify(said).value
+                elif not self._recognize(check):
+                    if not self._valid():
+                        self._block()
+                        raise _Stopped
+                    self._reject(not over and (named or contains(said, self._wake_phrases)))
+                    if self._aside >= ASIDE_SECONDS:
+                        return
+                    said, named = "", False
+                self._timings["speaker"] = round((time.monotonic() - start) * 1000)
+            switched = False
             spoken = None
             if said:
                 self._thinking(quietly=True)
@@ -682,6 +860,7 @@ class VoiceRuntime:
             self._check()
             if self._switch_to is not None:
                 # Said while the last task ran: that task is stopped, do this now.
+                switched = True
                 said, self._switch_to = self._switch_to, None
                 continue
             if self._ended:
@@ -723,6 +902,11 @@ class VoiceRuntime:
 
     def _read(self, source: FrameSource) -> bytes | None:
         self._check()
+        if self._speaker and not self._deliberate and time.monotonic() >= self._validate_at:
+            self._validate_at = time.monotonic() + 1
+            if not self._valid():
+                self._block()
+                raise _Stopped
         return source.read(READ_TIMEOUT)
 
     def _check(self) -> None:
@@ -736,9 +920,13 @@ class VoiceRuntime:
         live: TranscriptStream | None = None,
         *,
         fallback: TranscriptStream | None = None,
+        waking: bool = False,
         in_session: bool = True,
     ) -> str | None:
         """One thing said, ended by a pause; None after the configured time without words."""
+        if self._speaker and not self._deliberate and not waking:
+            self._check_voice = self._speaker.begin(source)
+        check = self._check_voice if not self._deliberate else None
         stream = live or self._engines.transcriber.open()
         endpointer = Endpointer(self._settings.voice_pause_seconds)
         at = 0.0
@@ -747,6 +935,8 @@ class VoiceRuntime:
             for frame in preroll:
                 at += FRAME_SECONDS
                 endpointer.sounded(at, loudness(frame))
+                if check and not waking:
+                    check.feed(frame, loudness(frame), replay=True)
                 if live is None and stream.feed(frame):
                     endpointer.heard(at)
             if live is not None or fallback is not None:
@@ -754,7 +944,7 @@ class VoiceRuntime:
                 # transcript and time the pause from the detected wake word.
                 endpointer.heard(at)
             while True:
-                if self._news and in_session and not endpointer.started:
+                if self._news and in_session and not self._deliberate and not endpointer.started:
                     raise _News
                 if endpointer.started and not coming:
                     coming = True
@@ -766,6 +956,9 @@ class VoiceRuntime:
                     fallback.feed(fresh)
                 at += FRAME_SECONDS
                 level = loudness(fresh)
+                if check:
+                    self._new_input(source)
+                    check.feed(fresh, level)
                 self._emit({"event": "level", "level": level})
                 endpointer.sounded(at, level)
                 if stream.feed(fresh):
@@ -805,6 +998,7 @@ class VoiceRuntime:
             with contextlib.closing(self._engines.microphone.open()) as source:
                 stream = self._engines.transcriber.open()
                 endpointer = Endpointer(self._settings.voice_pause_seconds)
+                check = self._speaker.begin(source) if self._speaker else None
                 at = 0.0
                 try:
                     while not stop.is_set():
@@ -813,14 +1007,20 @@ class VoiceRuntime:
                             continue
                         at += FRAME_SECONDS
                         endpointer.sounded(at, loudness(frame))
+                        if check:
+                            check.feed(frame, loudness(frame))
                         if stream.feed(frame):
                             endpointer.heard(at)
                         if endpointer.finished(at):
                             text = stream.finish()
+                            identity = {}
+                            if self._settings.voice_id or check:
+                                identity = {"voice_id": True, "recognized": self._recognize(check)}
                             if not stop.is_set():
                                 self._emit(
                                     {
                                         "event": "heard_one",
+                                        **identity,
                                         "text": text,
                                         "id": identifier,
                                         # More than a yes or no counts only when it is
@@ -865,6 +1065,7 @@ class VoiceRuntime:
         self._emit(
             {
                 "event": "heard",
+                "held": self._deliberate,
                 "text": question,
                 "turn": self._turn,
                 "overhearing": overhearing,
@@ -1001,6 +1202,8 @@ class VoiceRuntime:
             emit=self._emit,
             switch=switch if self.armed else None,
             asked=asked,
+            speaker=self._speaker,
+            reject=self._reject,
         )
 
     def _until_ready(

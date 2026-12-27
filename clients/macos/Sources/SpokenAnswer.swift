@@ -18,6 +18,17 @@ enum SpokenAnswer: Equatable {
     /// Anything else: a change, a condition, a question, or someone in the room.
     case words
 
+    /// The helper makes the final decision even for an owner match. `stopping`: it
+    /// objects to a step that goes ahead by itself, which anybody may stop in any words.
+    func allowed(voiceID: Bool, recognized: Bool, stopping: Bool) -> SpokenAnswer? {
+        guard voiceID else { return self }
+        switch self {
+        case .yes: return nil
+        case .words: return recognized ? self : stopping ? .no : nil
+        case .wait, .no: return self
+        }
+    }
+
     /// Longer than this is someone talking, however agreeable.
     private static let longestYes = 12
 
@@ -198,6 +209,28 @@ enum SpokenAnswer: Equatable {
 
     /// Part of `Groot --self-test`.
     static func selfTest() -> Bool {
+        var passed = true
+        // With Voice ID on: what was said, whether by the user, whether a countdown runs.
+        let guarded: [(String, Bool, Bool, SpokenAnswer?)] = [
+            ("Yes, send it", true, false, nil),
+            ("Yes, send it", true, true, nil),
+            ("No", false, false, .no),
+            ("Wait", false, true, .wait),
+            ("Change Friday to Monday", true, false, .words),
+            ("Change Friday to Monday", false, true, nil),
+            ("No, send it to Sam instead", true, true, .words),
+            // Anybody can stop a countdown, in any words. A waiting card needs no stopping.
+            ("No, send it to Sam instead", false, true, .no),
+            ("Don't ask Ariel", false, true, .no),
+            ("No, send it to Sam instead", false, false, nil),
+        ]
+        for (said, recognized, counting, expected) in guarded {
+            let got = parse(said, to: "Send the notes to Ariel", for: .send)?
+                .allowed(voiceID: true, recognized: recognized, stopping: counting && objects(said))
+            let ok = got == expected
+            passed = passed && ok
+            print("\(ok ? "ok  " : "FAIL") voice id: “\(said)” recognized \(recognized), countdown \(counting): \(String(describing: got))")
+        }
         let card = "Share the notes from Friday, not Monday, with Ariel"
         let cases: [(String, Commit?, SpokenAnswer?)] = [
             ("Share it", nil, .yes),
@@ -308,7 +341,6 @@ enum SpokenAnswer: Equatable {
             ("Yes, place the order", "Place the order on Amazon", .pay, .yes),
             ("Yes, buy now", "Click “Buy now” in Safari", .pay, .yes),
         ]
-        var passed = true
         for (said, card, commit, expected) in cases.map({ ($0.0, card, $0.1, $0.2) }) + others {
             let got = parse(said, to: card, for: commit)
             let ok = got == expected

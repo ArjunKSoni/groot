@@ -303,7 +303,9 @@ box: the steps go to the helper over loopback only.
   sends, buys, books, deletes or shares, which covers web apps the rule can't
   recognise.
 - **Answer in your own words.** Once Groot has finished asking, it listens. You
-  don't need to hold ⌥/.
+  don't need to hold ⌥/. With [Voice ID](voice.md#voice-id) on, click **Do it**
+  to approve. Spoken approvals below apply only with Voice ID off. Anyone can
+  refuse or pause, and only your voice can change the request.
   - A plain yes goes ahead: "yes", "yeah, do it", "press enter, send it", "can
     you send it?". "Send it" is a yes to sending, never to deleting or paying.
   - Saying the card back is a yes too ("yes, send it to Ariel"), but only what

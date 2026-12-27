@@ -23,7 +23,7 @@ permissions and any extra voice engines. It uses your uv, or fetches one into
 ```sh
 xcode-select --install          # once, if `swiftc` is missing
 clients/macos/make-cert.sh      # once: the "Groot Local" signing certificate
-uv sync --locked --extra voice
+uv sync --locked --extra voice --extra voice-id
 clients/macos/build.sh          # builds clients/macos/build/Groot.app
 open clients/macos/build/Groot.app
 ```
@@ -187,9 +187,50 @@ English you speak, since a recognizer for another accent mishears names and
 short words ("tabs" as "times").
 
 An armed session supports the same Mac fills and guarded steps as a hold.
-For screen questions, disarm and hold **⌥⇧S**. A spoken answer (a yes, a no, or
+For screen questions, hold **⌥⇧S**. With Voice ID off, a spoken answer (a yes, a no, or
 [what to change](control.md)) applies only to a visible Mac step confirmation. Pending writes always require
 separate review on the Mac or phone.
+
+## Voice ID
+
+In **Settings → Voice → Voice ID**, click **Set up** and read five sentences
+at your usual pace. Pause after each one. Use **Try it** to check a sentence.
+Add a headset by switching inputs, then choosing **Learn**. Apple voice
+processing and PortAudio count separately. Each learned input contributes
+equally to one voiceprint. An unlearned microphone uses that same voiceprint.
+
+Voice ID starts off. When enabled, anyone can wake Groot, stop or pause it,
+end the conversation or say no to a card. Questions and corrections require a
+match, including speech over an answer. Click **Do it** to approve a step.
+A spoken yes cannot approve a card, even after a held question. A timed
+review can still finish automatically. Anyone can stop the countdown.
+
+Hold **⌥/** or run `groot voice-ctl talk` for one question in the same session
+without verification. Groot returns to listening for its name. Typing also
+bypasses the check. An explicit typed or held order to submit still works.
+If the model or voiceprint fails validation, conversation mode closes.
+Check `groot voice-ctl status` and use the commands below.
+
+```sh
+groot voice-id learn
+groot voice-id status
+groot voice-id test
+groot voice-id off
+groot voice-id on
+groot voice-id remove INPUT_ID
+groot voice-id forget
+```
+
+The local client keeps one owner-only file, `~/.groot/voice-id.json`, with
+the microphone identities, dates and numerical averages. Setup never saves
+audio. **Settings → Privacy → How your voice sounds** deletes the file and
+turns protection off on this device, including when the service is remote.
+A recording or cloned voice can pass. Nearby voices and TV audio can cause
+errors. If someone speaks right before or after you, without a pause of half a
+second, their words can pass as part of your request. Review important steps before clicking.
+
+The [personal trial and release instructions](voice-id.md) explain how to
+check accuracy with a guest and how to install the model before publication.
 
 ## Music and other sound
 
@@ -230,6 +271,7 @@ groot voice-ctl status
 | `voice_tts` | `say` on Mac, `kokoro` (the most natural), `piper`, `espeak` with eSpeak NG installed |
 | `voice_kokoro_model` | Kokoro's precision: `fp32` on Mac (326 MB, best), `fp16`, `int8` on a Pi (114 MB) |
 | `voice_wake` | `apple` uses Apple Speech on Mac (the default there), `phrase` uses the selected transcriber, `vosk` uses a limited vocabulary |
+| `voice_id` | Optional client-side speaker verification. Off until you learn a voice. |
 | `voice_mic` | `portaudio` (the default) records as is, `apple` on Mac takes out what the Mac plays |
 | `voice_chimes` | `system` on Mac, `tones`, `off` |
 | `voice_wake_phrases`, `voice_sleep_phrases`, `voice_interrupt_phrases` | Comma-separated phrases |
@@ -247,7 +289,7 @@ Keep the same extras on later syncs. The default Mac engines use Apple's
 speech assets and system voice.
 
 ```sh
-uv sync --locked --extra voice --extra whisper --extra vosk --extra piper --extra kokoro
+uv sync --locked --extra voice --extra voice-id --extra whisper --extra vosk --extra piper --extra kokoro
 .venv/bin/groot settings set voice_stt whisper
 ```
 
