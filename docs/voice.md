@@ -226,7 +226,8 @@ the microphone identities, dates and numerical averages. Setup never saves
 audio. **Settings → Privacy → How your voice sounds** deletes the file and
 turns protection off on this device, including when the service is remote.
 A recording or cloned voice can pass. Nearby voices and TV audio can cause
-errors. Review important steps before clicking.
+errors. If someone speaks right before or after you, without a pause of half a
+second, their words can pass as part of your request. Review important steps before clicking.
 
 The [personal trial and release instructions](voice-id.md) explain how to
 check accuracy with a guest and how to install the model before publication.

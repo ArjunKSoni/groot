@@ -752,7 +752,7 @@ class VoiceRuntime:
                 recent.append(frame)
                 if self._speaker and self._check_voice:
                     self._new_input(source)
-                    self._check_voice.feed(frame, loudness(frame))
+                    self._check_voice.feed(frame, loudness(frame), waiting=True)
                 generation = wake.generation
                 if wake.feed(frame):
                     self._engines.chimes.play(Cue.LISTEN)

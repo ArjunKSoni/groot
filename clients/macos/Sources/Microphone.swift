@@ -74,8 +74,9 @@ func recordMicrophone(device name: String?) throws {
         guard let unit = input.audioUnit else { return }
         var id = AudioDeviceID(0)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        // With voice processing on, element 0 is the speaker and element 1 the microphone.
         guard AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice,
-                                   kAudioUnitScope_Global, 0, &id, &size) == noErr,
+                                   kAudioUnitScope_Global, 1, &id, &size) == noErr,
               let actual = deviceName(id), let json = try? JSONEncoder().encode(actual) else { return }
         FileHandle.standardError.write(Data("mic:".utf8) + json + Data([10]))
     }

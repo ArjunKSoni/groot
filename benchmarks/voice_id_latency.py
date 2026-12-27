@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from groot.config import Settings
-from groot.voice.audio import FRAME_BYTES, FRAME_SAMPLES, FrameSource, loudness
+from groot.voice.audio import FRAME_SAMPLES, FrameSource, loudness
 from groot.voice.models import speaker_path
 from groot.voice.speaker.engine import Verifier
 from groot.voice.speaker.profile import Mic, Profile, save
@@ -44,7 +44,15 @@ def main() -> None:
         save(settings, profile)
         verifier = Verifier(settings)
         try:
-            for frames, replay in ((10, 0), (20, 0), (40, 0), (50, 20)):
+            for frames, replay, noise in (
+                (10, 0, 0),
+                (20, 0, 0),
+                (40, 0, 0),
+                (50, 20, 0),
+                (20, 0, 130),
+                (40, 0, 130),
+            ):
+                room = rng.normal(0, noise, FRAME_SAMPLES).astype("<i2").tobytes()
                 waits = []
                 for _ in range(args.count):
                     check = verifier.begin(Input())
@@ -52,15 +60,17 @@ def main() -> None:
                         frame = rng.normal(0, 2100, FRAME_SAMPLES).astype("<i2").tobytes()
                         check.feed(frame, loudness(frame), replay=i < replay)
                     # 100 ms have already elapsed when the first quiet frame arrives.
-                    check.feed(bytes(FRAME_BYTES), 0)
+                    check.feed(room, loudness(room))
                     for _ in range(3):
                         time.sleep(0.1)
-                        check.feed(bytes(FRAME_BYTES), 0)
+                        check.feed(room, loudness(room))
                     start = time.perf_counter()
                     check.finish()
                     waits.append((time.perf_counter() - start) * 1000)
                 p50, p95 = np.percentile(waits, [50, 95])
                 label = "interruption" if replay else f"{frames / 10:g} s"
+                if noise:
+                    label += " in a noisy room"
                 print(f"{label} · median {p50:.1f} ms · p95 {p95:.1f} ms", flush=True)
         finally:
             verifier.close()

@@ -106,7 +106,7 @@ once the owner publishes the bundle. For an offline machine, place the verified
 
 For a timing check on a Mac or Raspberry Pi, use the command below. It uses
 synthetic audio and a temporary profile. It measures only the remaining wait
-after a 400 ms pause. Use `groot perf` to see waits in actual requests.
+after a 400 ms pause, in a silent room and in one with a steady noise. Use `groot perf` to see waits in actual requests.
 
 ```sh
 .venv/bin/python -m benchmarks.voice_id_latency ~/.groot/models/redimnet2-b3-mix.onnx

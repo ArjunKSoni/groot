@@ -151,7 +151,11 @@ class VoiceCheck(ABC):
     """A single utterance. Speculative results count only at finish."""
 
     @abstractmethod
-    def feed(self, frame: bytes, level: float, *, replay: bool = False) -> None: ...
+    def feed(
+        self, frame: bytes, level: float, *, replay: bool = False, waiting: bool = False
+    ) -> None:
+        """`replay`: Groot's own voice may be in it. `waiting`: nobody has said
+        the name yet, so talk that ended a pause ago is no part of the utterance."""
 
     @abstractmethod
     def finish(self) -> bool: ...

@@ -1904,12 +1904,16 @@ def test_arming_before_the_service_is_up_is_not_an_error(
 class Judge(SpeakerJudge, VoiceCheck):
     def __init__(self, *answers: bool) -> None:
         self.answers = list(answers)
+        # Whether each frame came before the name.
+        self.waited: list[bool] = []
 
     def begin(self, source: FrameSource) -> "Judge":
         return self
 
-    def feed(self, frame: bytes, level: float, *, replay: bool = False) -> None:
-        pass
+    def feed(
+        self, frame: bytes, level: float, *, replay: bool = False, waiting: bool = False
+    ) -> None:
+        self.waited.append(waiting)
 
     def finish(self) -> bool:
         return self.answers.pop(0)
@@ -1922,6 +1926,23 @@ class Judge(SpeakerJudge, VoiceCheck):
 
     def known(self, name: str) -> bool:
         return True
+
+
+def test_only_talk_before_the_name_may_be_forgotten(device: Device) -> None:
+    # Arrange
+    judge = Judge(True, False)
+    device.runtime._speaker = judge
+    device.mic.say("Groot, open notes")
+    device.mic.after_answer("that's all")
+
+    # Act
+    device.command("arm")
+    device.wait("armed")
+    device.wait("armed")
+
+    # Assert
+    assert judge.waited[0]
+    assert False in judge.waited
 
 
 @pytest.mark.parametrize("streaming", [True, False])

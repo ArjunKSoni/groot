@@ -80,7 +80,9 @@ final class Confirmation {
     /// answer to the card; other talk leaves the card waiting.
     private func heard(_ text: String, addressed: Bool, recognized: Bool) {
         let protected = clickOnly || voice?.voiceID == true
-        switch SpokenAnswer.parse(text, to: what, for: commit)?.allowed(voiceID: protected, recognized: recognized) {
+        let stopping = deadline != nil && SpokenAnswer.objects(text)
+        switch SpokenAnswer.parse(text, to: what, for: commit)?
+            .allowed(voiceID: protected, recognized: recognized, stopping: stopping) {
         case .yes: resolve(.yes)
         case .no: resolve(.no)
         case .wait:
@@ -88,7 +90,7 @@ final class Confirmation {
             deadline = nil
             panel.confirm(what, clickOnly: clickOnly, answer: clicked)
         case .words where addressed: resolve(.said(text))
-        case .words: if deadline != nil, SpokenAnswer.objects(text) { resolve(.no) }
+        case .words: if stopping { resolve(.no) }
         case nil: break
         }
     }

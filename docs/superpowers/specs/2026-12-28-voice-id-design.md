@@ -137,6 +137,9 @@ In a conversation:
 
 - What is judged is the speech in one thing said: pauses left out, the last 4 seconds of speech at most (more adds
   memory and little else). For a question in the same breath as the wake phrase, the phrase is part of it.
+- A pause of half a second splits it into stretches, and each stretch of 1.5 seconds or more has to pass at 0.40 by
+  itself too. The model takes two people in one clip for either of them: a guest followed by the user passed about 9
+  times in 10 without this. Before the name is heard, a stretch that ended is no part of what was said.
 - The model turns it into 192 numbers. The *score* is their cosine similarity to the voiceprint.
 - **1.5 seconds of speech or more**: the user's from **0.40** up.
 - **Less than that**: the user's from 0.40 up, too. From **0.30** up it counts if the user was recognized at 0.40 or
@@ -288,6 +291,8 @@ The multi-device design (27 Dec) is being built in parallel. This is what it nee
 - A recording or cloned voice of the user passes.
 - With a loud TV or two people talking at once, the user has to repeat themselves or hold the key. The `apple` microphone
   takes out what the Mac itself plays.
+- Somebody who speaks just before or after the user, without half a second between them, can pass as part of what the user
+  said: more often than not in our test. So can a stretch under 1.5 seconds.
 - A cold, a whisper or shouting may not be recognized.
 - More clicks: each spoken yes becomes one.
 
