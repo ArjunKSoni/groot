@@ -98,9 +98,9 @@ listening sounds (`voice_chimes`) and reminders (`reminders_aloud`).
    choose Apple Speech for wake detection to hear stop phrases too. With
    phrase or Vosk wake detection, use the wake phrase to interrupt a batch
    recognizer. **Esc** always stops the answer.
-   On a Mac, Groot's own voice is taken out of what the microphone hears
-   (see [Music and other sound](#music-and-other-sound)); elsewhere, without
-   headphones, the recognizer can miss a short stop word said under it: say
+   On a Mac with `voice_mic` `apple`, Groot's own voice is taken out of what the
+   microphone hears (see [Music and other sound](#music-and-other-sound)). Otherwise,
+   without headphones, the recognizer can miss a short stop word said under it: say
    it clearly, or use Esc.
    Once Groot is awake, what you say needs no name, so it can also hear you
    talking to someone else, a call or a video. Without its name it answers only a
@@ -182,8 +182,9 @@ separate review on the Mac or phone.
 
 ## Music and other sound
 
-On a Mac the helper records the microphone with Apple's voice processing
-(`voice_mic` `apple`, the default). Whatever the Mac itself plays, music from
+Groot records the microphone as is (`voice_mic` `portaudio`, the default), so
+music and Groot's own answer are heard like any voice. On a Mac, `voice_mic`
+`apple` records with Apple's voice processing instead. Whatever the Mac itself plays, music from
 any app, a video, or Groot's own answer, is taken out before anything
 listens, so it neither drowns your voice nor reaches Groot as words: lyrics
 are not heard as a follow-up question or a stop phrase. Background noise is
@@ -192,9 +193,8 @@ up when you stop. It needs a second to adjust when a sound starts, so the
 first words of a new song can still get through.
 
 Sound from another device, such as a TV or a speaker in the room, is not
-removed: it is heard like any voice. `voice_mic` `portaudio` records the
-microphone as is, as on Linux. With the apple microphone,
-choose `voice_input_device` by name (`groot voice-devices`).
+removed: it is heard like any voice. With the apple microphone, choose
+`voice_input_device` by name (`groot voice-devices`).
 
 ## Settings and engines
 
@@ -214,12 +214,12 @@ groot voice-ctl status
 
 | Setting | Choices |
 | --- | --- |
-| `voice_stt` | `apple` and `apple_dictation` on Mac, `whisper`, `vosk`, plus `mlx_whisper`, `vaani` and `qwen3_asr` on Apple Silicon |
+| `voice_stt` | `apple_dictation` (the default) and `apple` on Mac, `whisper`, `vosk`, plus `mlx_whisper`, `vaani` and `qwen3_asr` on Apple Silicon |
 | `voice_whisper_model` | CPU Whisper model, including `small`, `large-v3-turbo` and `large-v3` |
 | `voice_tts` | `say` on Mac, `kokoro` (the most natural), `piper`, `espeak` with eSpeak NG installed |
 | `voice_kokoro_model` | Kokoro's precision: `fp32` on Mac (326 MB, best), `fp16`, `int8` on a Pi (114 MB) |
-| `voice_wake` | `phrase` uses the selected transcriber, `apple` uses Apple Speech on Mac, `vosk` uses a limited vocabulary |
-| `voice_mic` | `apple` on Mac takes out what the Mac plays, `portaudio` records as is |
+| `voice_wake` | `apple` uses Apple Speech on Mac (the default there), `phrase` uses the selected transcriber, `vosk` uses a limited vocabulary |
+| `voice_mic` | `portaudio` (the default) records as is, `apple` on Mac takes out what the Mac plays |
 | `voice_chimes` | `system` on Mac, `tones`, `off` |
 | `voice_wake_phrases`, `voice_sleep_phrases`, `voice_interrupt_phrases` | Comma-separated phrases |
 | `voice_pause_seconds`, `voice_awake_seconds` | End-of-turn pause and silent time before sleep |
@@ -307,7 +307,7 @@ let stream.
 
 A Mac has two recognizers of Apple's, both on the device and both hearing words
 as you say them. `apple` (**Apple Speech**) uses the newest one. `apple_dictation`
-(**Apple Dictation**) uses the one behind the Mac's own dictation, which may hear
+(**Apple Dictation**), the default, uses the one behind the Mac's own dictation, which may hear
 some names and accents better, so try both with your own voice. The Dictation
 switch in System Settings can stay off. To compare them on a recording:
 
