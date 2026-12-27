@@ -338,6 +338,7 @@ def test_rejects_non_loopback_host(tmp_path: Path) -> None:
 
 ## Pre-Completion Checklist
 
+- [ ] Your changes should not slow down the existing groot performance. 
 - [ ] Tests added or updated in Arrange / Act / Assert form; `pytest`, `ruff` and `mypy` pass
 - [ ] Business logic in the right layer (see `docs/architecture.md`)
 - [ ] New tools registered with an explicit permission level
