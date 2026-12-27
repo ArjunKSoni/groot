@@ -48,8 +48,8 @@ The [feature reference](docs/features.md) covers everything, including
 ## Quick start
 
 You need [uv](https://docs.astral.sh/uv/getting-started/installation/), which
-fetches Python 3.13, and an [Anthropic API key](https://console.anthropic.com/)
-or [another model](docs/setup.md#choose-a-model).
+fetches Python 3.13, and a ChatGPT Plus or Pro plan
+or [another model](docs/setup.md#choose-a-model), such as an Anthropic API key.
 
 ### 1. Try it on sample data
 
@@ -61,7 +61,7 @@ git clone https://github.com/rajtoshranjan/groot.git && cd groot
 uv sync
 cp .env.example .env               # set GROOT_TIMEZONE
 uv run groot init                  # creates ~/.groot: API token, profile, mail rules
-export ANTHROPIC_API_KEY=...
+uv run groot chatgpt-login         # opens the browser, once
 uv run groot serve
 ```
 
@@ -86,8 +86,8 @@ open clients/macos/build/Groot.app
 Hold **⌥/** to talk, or press **⌥⇧Space** to type. See
 [all shortcuts](docs/voice.md#shortcuts).
 
-To start Groot when you log in, turn on **Open at Login** in its menu. It won't see a
-key you exported in a terminal, so [sign in with `ant auth login`](docs/setup.md#choose-a-model) instead.
+To start Groot when you log in, turn on **Open at Login** in its menu. It won't see an
+API key you exported in a terminal: with Anthropic, [sign in with `ant auth login`](docs/setup.md#choose-a-model) instead.
 
 ### 3. Make it yours
 
