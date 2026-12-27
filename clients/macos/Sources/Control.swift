@@ -89,26 +89,27 @@ final class Controller {
     /// A question was sent: steps may run until it is answered or stopped.
     /// `words` are what the user asked, and `deliberate` whether they surely
     /// said it to Groot (typed, held to talk, or by name).
-    func begin(saying words: String, deliberate: Bool) {
+    func begin(saying words: String, deliberate: Bool, openMic: Bool = false) {
         state = .active
         didControl = false
         if ContinuousClock.now - geometryTaken > Self.geometryLifetime { geometry = nil }
         confirmation?.resolve(.no)
         targetApp = Self.appInUse()
-        heard(words, deliberate: deliberate)
+        heard(words, deliberate: deliberate, openMic: openMic)
         overlay.change { $0.endQuestion() }
     }
 
     /// Something else was said to the running task ("no, make it Monday",
     /// "submit it"): a yes from before no longer stands, unless this is one.
     func steered(saying words: String, deliberate: Bool) {
-        if state == .active { heard(words, deliberate: deliberate) }
+        if state == .active { heard(words, deliberate: deliberate, openMic: true) }
     }
 
-    private func heard(_ words: String, deliberate: Bool) {
+    private func heard(_ words: String, deliberate: Bool, openMic: Bool) {
         consent.begin(
             saying: words, deliberate: deliberate, in: place(in: targetApp),
-            field: { [targetApp] in targetApp.flatMap(Self.message) })
+            field: { [targetApp] in targetApp.flatMap(Self.message) },
+            protectedMic: openMic && voice?.voiceID == true)
     }
 
     /// The question was answered: nothing stays held, annotations not asked

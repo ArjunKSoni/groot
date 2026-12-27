@@ -42,6 +42,7 @@ Contents:
 | **Voice questions** | Hold ⌥/ in the macOS helper, speak, let go. The answer is spoken back. |
 | **Typed questions** | ⌥⇧Space opens the Groot panel; the answer appears under your question, and you can type a follow-up. Or run `groot ask "..."` in a terminal. |
 | **One question on Linux** | `groot voice-ctl talk`, on a keyboard shortcut or a button: Groot listens at once and a pause ends the question. See [Linux](linux.md#talk-to-it). |
+| **Voice ID** | Optional [on-device speaker check](voice.md#voice-id) for questions and corrections in conversation mode. Anyone can stop Groot. A confirmation card requires a click to approve. |
 | **Conversation mode** | Arm with ⌥⇧/ and say “Groot” or “Hey Groot”. Follow-ups need no wake phrase until 20 seconds of silence, 30 seconds of talk that isn't meant for Groot, or a sleep phrase. Press again to disarm. See [Voice](voice.md#conversation-mode). |
 | **Talking over music** | On a Mac with `GROOT_VOICE_MIC=apple`, whatever the Mac plays (music, videos, Groot's own voice) is taken out of what the microphone hears, so Groot hears you over it and never takes lyrics for a question. Sound from other devices in the room is still heard. See [Voice](voice.md#music-and-other-sound). |
 | **Questions about your screen** | Hold ⌥⇧S instead of ⌥/, or tick "Include the … window" in the panel: the front window's text and a screenshot go with the question. Only when you ask. |
@@ -348,6 +349,7 @@ only that one. See [delivery and retries](always-on.md#1-choose-where-notificati
 | `settings` | Lists settings and engine choices. Use `--json`, `set NAME VALUE` or `unset NAME`. |
 | `mcp` | MCP servers, Groot's own and yours: `list`, `add NAME -- CMD…` or `--url URL` (with `--env`/`--header KEY`, asked without echo), `--oauth` for one that signs in through the browser, `login NAME` / `logout NAME` to sign in to it or forget that, `tools NAME` to start it and list its tools, `level NAME TOOL read`, `brief NAME TOOL TITLE KEY=VALUE…` and `unbrief NAME TITLE` for the morning briefing, `on`/`off`, `remove`, `presets`. |
 | `voice` | Runs voice on this machine. |
+| `voice-id <action>` | Learn, test, list (`status`), remove or forget microphone profiles locally. Use `on` and `off` to switch protection. |
 | `voice-ctl <action>` | Drives it: `talk` (one question, ended by a pause), `arm`, `disarm`, `toggle`, `stop` or `status`. |
 | `voice-setup` | Downloads the selected speech models; voice also does this itself when it starts. |
 | `voice-devices` | Lists microphones and speakers. |
@@ -459,6 +461,7 @@ the repo, set it to the full path of `.groot/` here, which git ignores.
 | `discord-seen` | The id of the last Discord message Groot heard, so those written while it was away are found. |
 | `device-id` | A random id, so that what finished in the background is told where you asked. |
 | `mail-labels.jsonl`, `bakeoff-*.md` | Eval labels and bakeoff reports. |
+| `voice-id.json` | Owner-only microphone averages on the client. Delete in Settings → Privacy. |
 | `logs/serve.log`, `logs/voice.log`, `logs/helper.log` | The service's, voice runtime's and helper's logs, shown in **Logs…**. |
 | `journal.db` | What you asked and what Groot answered, two short redacted lines each, for `GROOT_JOURNAL_DAYS`. |
 | `trace.db` | The conversation timeline: questions, replies and steps, redacted, for `GROOT_TRACE_RETENTION_DAYS`. |
@@ -571,6 +574,7 @@ All in `.env` (see `.env.example`).
 | `GROOT_VOICE_INTERRUPT_PHRASES` | `stop, wait, hold on, …` | What stops it mid-answer to listen. |
 | `GROOT_VOICE_AWAKE_SECONDS` | `20` | Silence before an awake Groot sleeps. |
 | `GROOT_VOICE_PAUSE_SECONDS` | `1.2` | The pause that ends what you are saying. |
+| `GROOT_VOICE_ID` | `false` | Check the speaker locally during conversation mode. Set up with `groot voice-id learn`. |
 | `GROOT_VOICE_ARM_AT_START` | `false` (the installer sets `true` on a Pi) | Listen for the wake phrase as soon as voice starts. |
 | `GROOT_VOICE_CHIMES` | `system` on Mac, `tones` elsewhere | Listening sounds, or `off`. |
 | `GROOT_VOICE_INPUT_DEVICE` | empty | Microphone (`groot voice-devices`). |

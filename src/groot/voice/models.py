@@ -968,3 +968,58 @@ def _size(http: httpx2.Client, url: str, *, headers: dict[str, str] | None = Non
     if reply.is_error:
         raise VoiceError(f"cannot download {url}: HTTP {reply.status_code}")
     return int(reply.headers.get("x-linked-size") or reply.headers.get("content-length") or 0)
+
+
+SPEAKER_MODEL = "redimnet2-b3-mix"
+SPEAKER_SHA = "ca85cd592e06d92d5910bece4f02e92bb5be23f20cc73d6b6b6c29c146c7bf30"
+SPEAKER_RELEASE = "https://github.com/rajtoshranjan/groot/releases/download/voice-id-v1/"
+
+
+def speaker_path(settings: Settings) -> Path:
+    return settings.voice_models_dir / f"{SPEAKER_MODEL}.onnx"
+
+
+def speaker_bytes(path: Path) -> bytes:
+    import hashlib
+
+    try:
+        if path.is_symlink() or not path.is_file():
+            raise VoiceError("Voice ID needs a local model file. Run groot voice-id learn.")
+        data = path.read_bytes()
+    except OSError:
+        raise VoiceError("Voice ID model missing. Run groot voice-id learn.") from None
+    if hashlib.sha256(data).hexdigest() != SPEAKER_SHA:
+        raise VoiceError("Voice ID model checksum mismatch. Run groot voice-id learn.")
+    return data
+
+
+def setup_speaker(settings: Settings, report: Report, *, http: httpx2.Client | None = None) -> None:
+    """Only an explicit enrollment may install or repair the model."""
+    target = speaker_path(settings)
+    try:
+        with _setup_lock(target.parent):
+            if target.exists():
+                with suppress(VoiceError):
+                    speaker_bytes(target)
+                    return
+            with _staging(target.parent) as folder:
+                candidate = folder / target.name
+                # A local release bundle also works before publication and offline.
+                from groot.config import REPO_ROOT
+
+                local = REPO_ROOT / ".spike" / "voice-id-release" / target.name
+                if local.is_file():
+                    candidate.write_bytes(speaker_bytes(local))
+                else:
+                    with _client(http) as client:
+                        _download(
+                            client,
+                            [_File(SPEAKER_RELEASE + target.name, target.name, 19365639)],
+                            folder,
+                            "Voice ID",
+                            report,
+                        )
+                    speaker_bytes(candidate)
+                candidate.replace(target)
+    except (OSError, httpx2.HTTPError):
+        raise VoiceError("Could not install Voice ID. Retry groot voice-id learn.") from None

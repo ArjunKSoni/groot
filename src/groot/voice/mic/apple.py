@@ -12,6 +12,7 @@ stdin closes, with the runtime.
 """
 
 import contextlib
+import json
 import queue
 import subprocess
 import sys
@@ -87,6 +88,10 @@ class _Helper(FrameSource):
     def _read_errors(self) -> None:
         assert self._process.stderr is not None
         for line in self._process.stderr:
+            if line.startswith(b"mic:"):
+                with contextlib.suppress(ValueError):
+                    self.device_name = json.loads(line[4:])
+                continue
             self._error = line.decode(errors="replace").strip() or self._error
 
     def running(self) -> bool:

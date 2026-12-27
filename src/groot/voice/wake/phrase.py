@@ -75,6 +75,7 @@ class _PhraseStream(WakeStream):
         return False
 
     def _restart(self) -> None:
+        self.generation += 1
         self._stream = self._detector.transcriber.open_wake()
         self._endpointer = Endpointer(self._pause, LONGEST_SECONDS)
         self._at = 0.0

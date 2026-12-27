@@ -25,7 +25,7 @@ PAUSED = "paused"
 # What the Mac helper reports for each step, in milliseconds.
 HELPER_STAGES = ("act", "settle", "capture")
 # What the voice client measured before asking, sent with the question.
-type VoiceStage = Literal["pause", "transcribe", "helper"]
+type VoiceStage = Literal["pause", "transcribe", "speaker", "helper"]
 
 
 @dataclass

@@ -8,7 +8,7 @@ from abc import ABC, abstractmethod
 from typing import ClassVar
 
 from groot.config import Settings
-from groot.voice.audio import AudioInput
+from groot.voice.audio import AudioInput, FrameSource
 
 
 class TranscriptStream(ABC):
@@ -117,6 +117,7 @@ class WakeStream(ABC):
 
     # Batch detectors may have already transcribed the whole wake utterance.
     utterance: str | None = None
+    generation: int = 0
 
     @abstractmethod
     def close(self) -> None: ...
@@ -144,3 +145,29 @@ class WakeDetector(ABC):
 def language(locale: str) -> str:
     """The language part of a locale: "hi-IN" is "hi"."""
     return locale.replace("_", "-").split("-")[0].lower()
+
+
+class VoiceCheck(ABC):
+    """A single utterance. Speculative results count only at finish."""
+
+    @abstractmethod
+    def feed(self, frame: bytes, level: float, *, replay: bool = False) -> None: ...
+
+    @abstractmethod
+    def finish(self) -> bool: ...
+
+
+class Speaker(ABC):
+    """A local speaker verifier shared by open microphone listeners."""
+
+    @abstractmethod
+    def begin(self, source: FrameSource) -> VoiceCheck: ...
+
+    @abstractmethod
+    def validate(self) -> None: ...
+
+    def known(self, name: str) -> bool:
+        return True
+
+    @abstractmethod
+    def close(self) -> None: ...

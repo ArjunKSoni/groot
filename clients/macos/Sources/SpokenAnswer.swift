@@ -18,6 +18,16 @@ enum SpokenAnswer: Equatable {
     /// Anything else: a change, a condition, a question, or someone in the room.
     case words
 
+    /// The helper makes the final decision even for an owner match.
+    func allowed(voiceID: Bool, recognized: Bool) -> SpokenAnswer? {
+        guard voiceID else { return self }
+        switch self {
+        case .yes: return nil
+        case .words: return recognized ? self : nil
+        case .wait, .no: return self
+        }
+    }
+
     /// Longer than this is someone talking, however agreeable.
     private static let longestYes = 12
 
@@ -198,6 +208,13 @@ enum SpokenAnswer: Equatable {
 
     /// Part of `Groot --self-test`.
     static func selfTest() -> Bool {
+        guard SpokenAnswer.yes.allowed(voiceID: true, recognized: true) == nil,
+              SpokenAnswer.no.allowed(voiceID: true, recognized: false) == .no,
+              SpokenAnswer.wait.allowed(voiceID: true, recognized: false) == .wait,
+              SpokenAnswer.words.allowed(voiceID: true, recognized: false) == nil,
+              SpokenAnswer.words.allowed(voiceID: true, recognized: true) == .words,
+              SpokenAnswer.yes.allowed(voiceID: false, recognized: false) == .yes
+        else { return false }
         let card = "Share the notes from Friday, not Monday, with Ariel"
         let cases: [(String, Commit?, SpokenAnswer?)] = [
             ("Share it", nil, .yes),

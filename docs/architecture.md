@@ -44,7 +44,7 @@ those.
 | `core/` | Events, `handle(event)`, answers of work in the background until a client has told them (`finished.py`), the whiteboard and its live cards (`board.py`), jobs, the scheduler, action confirmation, evals, the `groot perf` report, what is due (`deadlines.py`), what quiet hours hold back (`quiet.py`), what is kept about you and deleting it (`privacy.py`), the workspaces and adding files to them (`workspaces.py`), listing and cancelling reminders (`reminders.py`), what a new conversation is told of earlier ones (`recap.py`), the chat in an app such as Discord (`chat.py`), the conversation timeline's wording (`timeline.py`) | agent and everything below it |
 | `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP, the sign-in for Drive, Docs and Sheets (`google/files.py`); the connection to Discord (`discord/bot.py`) | config, domain, errors, tools.connect, tools.registry |
 | `servers/` | First-party MCP servers (`rules`, `memory`, `recall`, `reminders`, `todos`, `tasks`, `workspace`, `whiteboard`, `computer`, `desk`), each runnable as `python -m` | domain, integrations, llm.agent_cli, memory, storage.journal, tools.registry |
-| `voice/` | Shared microphone, wake detection, endpointing, transcription, speech engines, steering a running task, client commands | client, config, domain, errors |
+| `voice/` | Shared microphone, local Voice ID, wake detection, endpointing, transcription, speech engines, steering a running task, client commands | client, config, domain, errors |
 | `client.py` | Authenticated service requests for CLI and voice | api.auth, config, domain, errors |
 | `notify/` | Jobs deliver to each selected banner and to a connected Discord, each with one fixed destination | config, errors, domain, integrations.discord.account (whose bot it is), voice (the engines that read a reminder aloud) |
 | `settings_catalog.py`, `envfile.py` | Settings schema and validated atomic edits for CLI and Mac | config, registries, errors |
@@ -359,3 +359,21 @@ Never edit one that has shipped.
 - **Mail drafts, and mail from your own address.** They need access to your real account, which stays undecided (default: no). Email is sent from the assistant account.
 - **Device control.** Later, as a separate server marked `physical`.
 - **Reconnecting a crashed MCP server.** Restart the service.
+
+
+## Local speaker verification
+
+`voice/speaker/` loads only on a client that enables Voice ID or manages its
+voiceprint. The runtime starts one speculative check per pause on one worker.
+Only a completed utterance can update the 30-second match window. The service
+can prepare early without words. Only accepted requests reach the usual event
+path. A task stop or pause uses a fixed command, and a card reply goes only to
+the Mac guard, which may take a refusal from anyone. The helper requires a click
+to approve cards while Voice ID is on.
+
+A local CLI connection borrows the microphone during enrollment. Closing the
+connection reloads the switch and profile before listening resumes. The model
+is pinned by digest. An unavailable or changed file blocks open-mic requests.
+The model file and switch stay local. The portable profile identifies inputs by
+device ID, input name and mode. A future device sync must merge these entries
+per input and reject incompatible model versions.

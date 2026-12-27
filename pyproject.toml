@@ -24,6 +24,7 @@ dependencies = [
 [project.optional-dependencies]
 # The voice runtime (`groot voice`): the microphone and speakers.
 voice = ["numpy>=2.2", "sounddevice>=0.5.2"]
+voice-id = ["onnxruntime>=1.20", "groot[voice]"]
 # Speech engines, each optional: install the ones your settings name.
 # 0.3.45 has no macOS wheel; 0.3.44 is the newest that runs on a Mac.
 vosk = ["vosk==0.3.44; sys_platform == 'darwin'", "vosk>=0.3.45; sys_platform != 'darwin'"]

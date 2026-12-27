@@ -198,3 +198,26 @@ def test_looking_for_a_new_microphone_never_cuts_off_what_is_playing(
     # Assert
     assert len(refused) == 1
     assert system.restarts == 0
+
+
+def test_a_device_lookup_failure_leaves_hold_to_talk_available(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    from groot.voice.mic import portaudio
+
+    class Unnamed(PortAudio):
+        def query_devices(self, *args: object) -> None:
+            raise self.PortAudioError("input changed")
+
+    system = Unnamed()
+    monkeypatch.setattr(PortAudio.Stream, "device", 1, raising=False)
+    monkeypatch.setattr(audio, "portaudio", lambda: system)
+    monkeypatch.setattr(portaudio, "portaudio", lambda: system)
+
+    # Act
+    source = PortAudioMicrophone(settings).open()
+    source.close()
+
+    # Assert
+    assert not source.device_name

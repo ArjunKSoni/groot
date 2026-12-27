@@ -40,7 +40,7 @@ if ! command -v uv >/dev/null; then
     export UV_PYTHON_INSTALL_DIR="$root/.tools/python" UV_CACHE_DIR="$root/.tools/cache"
 fi
 # Inexact: extras added since, such as another voice, are kept.
-uv sync --locked --inexact --no-dev --extra voice
+uv sync --locked --inexact --no-dev --extra voice --extra voice-id
 
 first=false
 if [[ ! -e .env ]]; then

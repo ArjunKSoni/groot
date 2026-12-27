@@ -70,9 +70,22 @@ func recordMicrophone(device name: String?) throws {
             pending.removeFirst(frameBytes)
         }
     }
+    func reportInput() {
+        guard let unit = input.audioUnit else { return }
+        var id = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice,
+                                   kAudioUnitScope_Global, 0, &id, &size) == noErr,
+              let actual = deviceName(id), let json = try? JSONEncoder().encode(actual) else { return }
+        FileHandle.standardError.write(Data("mic:".utf8) + json + Data([10]))
+    }
+    let changes = NotificationCenter.default.addObserver(
+        forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+    ) { _ in reportInput() }
+    defer { NotificationCenter.default.removeObserver(changes) }
     while let line = readLine() {
         switch line {
-        case "start": try engine.start()
+        case "start": try engine.start(); reportInput()
         case "stop":
             engine.stop()
             pending.removeAll()

@@ -31,6 +31,7 @@ final class Confirmation {
     private var answer: CardAnswer?
     private var waiting: CheckedContinuation<CardAnswer, Never>?
     private weak var voice: VoiceLink?
+    private var clickOnly = false
 
     /// A timed review rather than a question: unless someone stops it by then, it goes ahead.
     /// Nil once the user has asked for time, which makes it a question.
@@ -48,6 +49,7 @@ final class Confirmation {
     /// its deadline; a no (clicked, said or Esc) before then stops it.
     func ask(voice: VoiceLink?) async -> CardAnswer {
         self.voice = voice
+        clickOnly = voice?.voiceID == true
         let prompt: String
         if let deadline {
             panel.countdown(what, until: deadline, answer: clicked)
@@ -57,10 +59,12 @@ final class Confirmation {
                 if self?.deadline != nil { self?.resolve(.yes) }
             }
         } else {
-            panel.confirm(what, answer: clicked)
-            prompt = "Should I \(what)?"
+            panel.confirm(what, clickOnly: clickOnly, answer: clicked)
+            prompt = "Should I \(what)?" + (clickOnly ? " Click Do it to go ahead, or say no." : "")
         }
-        voice?.ask(prompt) { [weak self] heard, addressed in self?.heard(heard, addressed: addressed) }
+        voice?.ask(prompt) { [weak self] heard, addressed, recognized in
+            self?.heard(heard, addressed: addressed, recognized: recognized)
+        }
         return await withCheckedContinuation { continuation in
             if let answer {
                 continuation.resume(returning: answer)
@@ -74,14 +78,15 @@ final class Confirmation {
 
     /// Something said while the card is up. `addressed`: it sounds like an
     /// answer to the card; other talk leaves the card waiting.
-    private func heard(_ text: String, addressed: Bool) {
-        switch SpokenAnswer.parse(text, to: what, for: commit) {
+    private func heard(_ text: String, addressed: Bool, recognized: Bool) {
+        let protected = clickOnly || voice?.voiceID == true
+        switch SpokenAnswer.parse(text, to: what, for: commit)?.allowed(voiceID: protected, recognized: recognized) {
         case .yes: resolve(.yes)
         case .no: resolve(.no)
         case .wait:
             guard deadline != nil else { return }
             deadline = nil
-            panel.confirm(what, answer: clicked)
+            panel.confirm(what, clickOnly: clickOnly, answer: clicked)
         case .words where addressed: resolve(.said(text))
         case .words: if deadline != nil, SpokenAnswer.objects(text) { resolve(.no) }
         case nil: break

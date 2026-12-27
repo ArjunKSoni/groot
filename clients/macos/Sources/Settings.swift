@@ -1090,8 +1090,12 @@ private struct SettingsView: View {
         }
         ForEach(entries) { entry in
             if !local.isEmpty || entry.id != entries.first?.id { Divider().padding(.leading, 14) }
-            SettingRow(entry: entry, preferences: preferences)
-                .disabled(!catalog.service_here && entry.scope == "service")
+            if entry.name == "voice_id" {
+                VoiceIDPane()
+            } else {
+                SettingRow(entry: entry, preferences: preferences)
+                    .disabled(!catalog.service_here && entry.scope == "service")
+            }
         }
     }
 

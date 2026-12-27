@@ -20,6 +20,7 @@ _PHASES = {
     "helper:capture",
     "voice:pause",
     "voice:transcribe",
+    "voice:speaker",
     "voice:helper",
     MODEL,
 }
