@@ -8,7 +8,7 @@ GROOT_VOICE_MIC), never a client's choice.
 
 from groot.config import Settings
 from groot.errors import ConfigError
-from groot.voice.base import Microphone, Synthesizer, Transcriber, WakeDetector
+from groot.voice.base import Microphone, Speaker, Synthesizer, Transcriber, WakeDetector
 from groot.voice.mic.apple import AppleMicrophone
 from groot.voice.mic.portaudio import PortAudioMicrophone
 from groot.voice.stt.apple import AppleDictationTranscriber, AppleTranscriber
@@ -79,3 +79,9 @@ def build_wake(settings: Settings, transcriber: Transcriber) -> WakeDetector:
 
 def build_microphone(settings: Settings) -> Microphone:
     return _pick(MICROPHONES, settings.voice_mic, "microphone")(settings)
+
+
+def build_speaker(settings: Settings) -> Speaker:
+    from groot.voice.speaker.engine import Verifier
+
+    return Verifier(settings)

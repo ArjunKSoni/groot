@@ -23,7 +23,7 @@ from typing import Any
 
 from groot.domain.intent import Intent, addressed, classify, continues, pause_scale, steers
 from groot.voice.audio import FRAME_SECONDS, FrameSource, loudness
-from groot.voice.base import Microphone, Transcriber, TranscriptStream
+from groot.voice.base import Microphone, Speaker, Transcriber, TranscriptStream, VoiceCheck
 from groot.voice.endpoint import Endpointer
 from groot.voice.phrases import after_last_wake, after_wake, contains
 
@@ -48,9 +48,14 @@ class SteerListener:
         emit: Callable[[dict[str, Any]], None],
         switch: Callable[[str, bool], None] | None = None,
         asked: str = "",
+        speaker: Speaker | None = None,
+        reject: Callable[[bool], None] | None = None,
     ) -> None:
         """`switch` gets what to do instead, and whether the task may go on beside it."""
         self._microphone = microphone
+        self._speaker = speaker
+        self._check: VoiceCheck | None = None
+        self._reject = reject
         self._transcriber = transcriber
         self._speech = speech
         self._yield = yield_mic
@@ -90,6 +95,8 @@ class SteerListener:
         # The buddy keeps showing it hears you while Groot works.
         self._emit({"event": "level", "level": level})
         self._endpointer.sounded(self._at, level)
+        if self._check:
+            self._check.feed(frame, level)
         if stream.feed(frame):
             self._endpointer.heard(self._at)
         self._endpointer.adjust(pause_scale(stream.so_far()))
@@ -98,6 +105,8 @@ class SteerListener:
             self._stream = self._transcriber.open()
             self._endpointer = Endpointer(self._pause)
             self.heard(said)
+            if self._speaker:
+                self._check = self._speaker.begin(source)
 
     def heard(self, said: str) -> None:
         """One thing said while the task runs: a steer, or background."""
@@ -111,6 +120,13 @@ class SteerListener:
                 text, intent = again, classify(again)
         if not text.strip():
             return
+        if self._speaker:
+            if intent in (Intent.STOP, Intent.PAUSE, Intent.END):
+                text = "that's all" if intent is Intent.END else intent.value
+            elif not self._check or not self._check.finish():
+                if self._reject:
+                    self._reject(woken)
+                return
         if (
             self._switch is not None
             and self._asked
@@ -159,6 +175,8 @@ class SteerListener:
         except BaseException:
             self._speech.release()
             raise
+        if self._speaker:
+            self._check = self._speaker.begin(self._source)
         self._stream = self._transcriber.open()
         self._endpointer = Endpointer(self._pause)
         self._at = 0.0

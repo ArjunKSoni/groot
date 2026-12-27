@@ -118,6 +118,17 @@ speech, on the user's Mac; the question then travels like a typed one. The
 helper's screen capture and fill only move text: what to say and type is
 decided by the service.
 
+### Voice ID Stays On The Client
+
+With Voice ID on, only a recognized voice may ask or change anything in
+conversation mode. An open microphone never gives consent, including on a
+card that followed a held or typed question. Anybody may stop. Fail closed
+when the model or voiceprint is unavailable. Never forward rejected speech
+to the service, the timeline or a log. The Mac alone classifies card refusals.
+Keep only numeric embeddings and input metadata in one owner-only file,
+never recordings. No model sees the voiceprint or scores. Learning, removing
+and forgetting are user actions, never tools.
+
 ### A Chat App Is A Client Without The Mac
 
 On Discord the user's own bot is one more way to type (`docs/discord.md`). `core/chat.py` knows no
@@ -171,7 +182,7 @@ click or a Return that sends a message, unless they have just said yes to that
 step (`Consent`): to the card right before it, or, for sending only, by ordering
 it ("submit it") when nothing has changed since. It holds in one window, and
 anything else the user says ends it. Only a plain yes is a yes
-(`SpokenAnswer`): any other reply means the step isn't done, and goes to the model
+(`SpokenAnswer`), and with Voice ID on only a click approves a card: any other reply means the step isn't done, and goes to the model
 as the user's own words (`HelperReply.said`), never as a tool's result. Anything that reaches another system or
 other people is at least `reversible_write`. Such a tool becomes a `PendingAction`, shown in full, and
 runs only through `core/actions.py` after the user confirms it, exactly as

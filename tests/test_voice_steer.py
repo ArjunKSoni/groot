@@ -293,3 +293,28 @@ def test_a_late_continuation_is_not_joined_to_the_question(
 
     # Assert
     assert switched == []
+
+
+@pytest.mark.parametrize(
+    ("said", "expected"),
+    [
+        ("Groot, submit it", []),
+        ("No, the other one", []),
+        ("continue", []),
+        ("Groot, stop please", [("stop", Intent.STOP)]),
+        ("Wait a second", [("pause", Intent.PAUSE)]),
+    ],
+)
+def test_guest_can_only_reduce_a_task(said: str, expected: list[tuple[str, Intent]]) -> None:
+    # Arrange
+    from tests.test_voice_runtime import Judge
+
+    steered: list[tuple[str, Intent]] = []
+    hearing = listener(steered)
+    hearing._speaker = hearing._check = Judge(False)
+
+    # Act
+    hearing.heard(said)
+
+    # Assert
+    assert steered == expected

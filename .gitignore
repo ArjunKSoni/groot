@@ -26,3 +26,6 @@ clients/macos/build/
 
 # uv and its Python, when the Mac installer had to fetch them (deploy/macos/install.sh)
 .tools/
+
+# Local research models and disposable Voice ID trial recordings
+.spike/

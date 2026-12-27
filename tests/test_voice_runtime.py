@@ -20,7 +20,16 @@ from groot.storage.files import write_private
 from groot.voice import runtime
 from groot.voice.audio import FRAME_SECONDS, FrameSource
 from groot.voice.barge import after_interrupt, talks_over
-from groot.voice.base import Microphone, Synthesizer, Transcriber, TranscriptStream
+from groot.voice.base import (
+    Microphone,
+    Synthesizer,
+    Transcriber,
+    TranscriptStream,
+    VoiceCheck,
+)
+from groot.voice.base import (
+    Speaker as SpeakerJudge,
+)
 from groot.voice.chimes import Chimes, Cue
 from groot.voice.endpoint import Endpointer
 from groot.voice.follow import follow
@@ -892,17 +901,29 @@ def test_talk_closes_the_microphone_when_nothing_is_said(device: Device) -> None
     assert not device.mic.opened
 
 
-def test_talk_never_interrupts_an_armed_conversation(device: Device) -> None:
+@pytest.mark.parametrize("action", ["talk", "hold_start"])
+def test_one_deliberate_request_returns_to_the_same_armed_session(
+    device: Device, action: str
+) -> None:
     # Arrange
     device.command("arm")
     device.wait("armed")
 
     # Act
-    with pytest.raises(VoiceError, match="armed"):
-        device.command("talk")
+    device.command(action)
+    device.wait("listening")
+    device.mic.say("what is next?")
+    device.wait("level")
+    if action == "hold_start":
+        device.command("hold_end")
+    device.wait("armed")
 
     # Assert
     assert device.runtime.armed
+    assert device.resets == 1
+    assert len(device.requests) == 1
+    assert device.requests[0]["in_session"] is True
+    assert device.requests[0]["text"] == "what is next?"
 
 
 def test_screen_hold_waits_for_the_helper_and_drops_the_capture(settings: Settings) -> None:
@@ -2057,3 +2078,169 @@ def test_a_service_that_is_away_does_not_keep_groot_from_answering(device: Devic
 
     # Assert
     assert heard
+
+
+class Judge(SpeakerJudge, VoiceCheck):
+    def __init__(self, *answers: bool) -> None:
+        self.answers = list(answers)
+        # Whether each frame came before the name.
+        self.waited: list[bool] = []
+
+    def begin(self, source: FrameSource) -> "Judge":
+        return self
+
+    def feed(
+        self, frame: bytes, level: float, *, replay: bool = False, waiting: bool = False
+    ) -> None:
+        self.waited.append(waiting)
+
+    def finish(self) -> bool:
+        return self.answers.pop(0)
+
+    def validate(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+    def known(self, name: str) -> bool:
+        return True
+
+
+def test_only_talk_before_the_name_may_be_forgotten(device: Device) -> None:
+    # Arrange
+    judge = Judge(True, False)
+    device.runtime._speaker = judge
+    device.mic.say("Groot, open notes")
+    device.mic.after_answer("that's all")
+
+    # Act
+    device.command("arm")
+    device.wait("armed")
+    device.wait("armed")
+
+    # Assert
+    assert judge.waited[0]
+    assert False in judge.waited
+
+
+@pytest.mark.parametrize("streaming", [True, False])
+def test_unrecognized_words_never_leave_the_listener(device: Device, streaming: bool) -> None:
+    # Arrange
+    device.runtime._speaker = Judge(False, True, False)
+    device.listener.streams_words = streaming
+    device.mic.say("Groot, open private calendar")
+    device.mic.say("Groot, open notes")
+    device.mic.after_answer("read private mail", "that's all")
+
+    # Act
+    device.command("arm")
+    device.wait("armed")
+    device.wait("armed")
+
+    # Assert
+    assert [request["text"] for request in device.requests] == ["Groot, open notes"]
+    assert "speaker" in str(device.requests[0]["timings"])
+
+
+def test_a_rejected_wake_gets_one_wordless_notice_and_no_speech(device: Device) -> None:
+    # Arrange
+    device.runtime._speaker = Judge(False, False)
+    events: list[dict[str, Any]] = []
+
+    def capture(event: dict[str, Any]) -> None:
+        events.append(event)
+        device.emit(event)
+
+    device.runtime._emit = capture
+    device.mic.say("Groot, my private words")
+    device.mic.say("Groot, my private words")
+    device.mic.say("that's all")
+
+    # Act
+    device.command("arm")
+    device.wait("armed")
+    device.wait("armed")
+    device.command("disarm")
+
+    # Assert
+    assert not device.requests
+    assert not device.speaker.speech
+    assert "private" not in str(events)
+    assert sum(event.get("notify", False) for event in events) == 1
+
+
+def test_card_reply_marks_a_guest_for_the_helper(device: Device) -> None:
+    # Arrange
+    device.runtime._speaker = Judge(False)
+    device.mic.say("no")
+
+    # Act
+    device.command("hear_one", id="card")
+    event = device.wait("heard_one")
+
+    # Assert
+    assert event["recognized"] is False
+    assert event["text"] == "no"
+
+
+def test_a_guest_interrupts_playback_without_asking_a_new_question(device: Device) -> None:
+    # Arrange
+    device.runtime._speaker = Judge(True, False)
+    device.reply = {"answer": "You have three meetings tomorrow.", "proposals": []}
+    device.speaker.lasting = 3
+    device.mic.say("Groot, what's next?")
+    device.mic.say("wait", silence=0)
+    device.mic.say("read private mail")
+    device.mic.after_answer("that's all")
+
+    # Act
+    device.command("arm")
+    device.wait("armed")
+    device.wait("armed")
+
+    # Assert
+    assert device.speaker.cut == ["You have three meetings tomorrow."]
+    assert [item["text"] for item in device.requests] == ["what's next?"]
+
+
+def test_held_speech_bypasses_the_judge_but_the_next_wake_does_not(device: Device) -> None:
+    # Arrange
+    device.runtime._speaker = Judge(False)
+    device.command("arm")
+    device.wait("armed")
+
+    # Act
+    device.command("hold_start")
+    device.wait("listening")
+    device.mic.say("submit it")
+    device.wait("level")
+    device.command("hold_end")
+    held = device.wait("heard")
+    device.wait("armed")
+    device.mic.say("Groot, send it")
+    device.mic.say("that's all")
+    device.wait("armed")
+
+    # Assert
+    assert held["held"]
+    assert [item["text"] for item in device.requests] == ["submit it"]
+
+
+def test_an_armed_talk_is_not_cancelled_by_finished_background_work(device: Device) -> None:
+    # Arrange
+    device.runtime.ready()
+    device.command("arm")
+    device.wait("armed")
+    device.command("talk")
+    device.wait("listening")
+
+    # Act
+    device.finish("Background done")
+    device.wait("finished")
+    device.mic.say(silence=2)
+    device.mic.say("what is next?")
+    device.sent.wait(1)
+
+    # Assert
+    assert [item["text"] for item in device.requests] == ["what is next?"]

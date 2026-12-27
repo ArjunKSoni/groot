@@ -14,6 +14,7 @@ import json
 import socket
 import sys
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +47,8 @@ def log_emitter() -> Emit:
         kind = event.get("event")
         if kind == "state":
             line = f"voice: {event['state']}"
+        elif kind == "unrecognized":
+            line = "voice: unrecognized speaker"
         elif kind == "error":
             line = "voice error"
         elif kind == "setup":
@@ -82,9 +85,25 @@ async def serve(runtime: VoiceRuntime, socket_path: Path, *, stdio: bool) -> Non
             line = await reader.readline()
             if not line:
                 return
-            writer.write(
-                (json.dumps(await _dispatch(runtime, line, controls_only=True)) + "\n").encode()
-            )
+            # A CLI enrollment holds the connection for its lifetime. Even a
+            # crash or a cancelled setup returns the microphone on EOF.
+            if line == b'{"command":"voice_id_begin"}\n':
+                try:
+                    await asyncio.to_thread(runtime.handle, {"command": "voice_id_begin"})
+                except GrootError as exc:
+                    writer.write((json.dumps({"error": str(exc)}) + "\n").encode())
+                else:
+                    try:
+                        writer.write(b"{}\n")
+                        await writer.drain()
+                        await reader.read(1)
+                    finally:
+                        await asyncio.to_thread(runtime.handle, {"command": "voice_id_end"})
+                    writer.write(b"{}\n")
+            else:
+                writer.write(
+                    (json.dumps(await _dispatch(runtime, line, controls_only=True)) + "\n").encode()
+                )
             await writer.drain()
 
     try:
@@ -164,3 +183,35 @@ def send(socket_path: Path, command: dict[str, Any]) -> dict[str, Any]:
     if "error" in answer:
         raise VoiceError(answer["error"])
     return answer
+
+
+@contextlib.contextmanager
+def voice_id_session(path: Path) -> Iterator[None]:
+    """Lease the microphone while the local CLI owns enrollment."""
+    if not path.exists():
+        yield
+        return
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as control:
+        control.settimeout(10)
+        try:
+            control.connect(str(path))
+        except (FileNotFoundError, ConnectionRefusedError):
+            yield
+            return
+        except OSError:
+            raise VoiceError("Cannot reach the voice runtime.") from None
+        with control.makefile("rb") as reply:
+            try:
+                control.sendall(b'{"command":"voice_id_begin"}\n')
+                result = json.loads(reply.readline())
+                if "error" in result:
+                    raise VoiceError(result["error"])
+            except (ValueError, OSError):
+                raise VoiceError("Could not pause voice. Try again.") from None
+            yield
+            try:
+                control.sendall(b"\n")
+                if not reply.readline():
+                    raise VoiceError("Voice stopped during setup. Restart voice.")
+            except OSError:
+                raise VoiceError("Could not resume voice. Restart voice.") from None

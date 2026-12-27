@@ -39,6 +39,12 @@ class _MicStream(FrameSource):
             )
         except VoiceError as exc:
             raise VoiceError(f"cannot open the microphone: {exc}") from exc
+        try:
+            self.device_name = str(portaudio().query_devices(self._stream.device, "input")["name"])
+        except Exception:
+            # The device list can change after open. An unnamed stream still
+            # works for push-to-talk, but cannot pass a speaker check.
+            self.device_name = ""
 
     def read(self, timeout: float) -> bytes | None:
         try:

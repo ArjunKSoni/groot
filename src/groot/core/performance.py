@@ -9,6 +9,7 @@ _NAMES = {
     OTHER: "Groot itself",
     VOICE + "pause": "voice: silence that ends a question",
     VOICE + "transcribe": "voice: speech to text",
+    VOICE + "speaker": "voice: checking it is you",
     VOICE + "helper": "voice: Mac helper taking the question",
     HELPER + "act": "Mac helper: doing the step",
     HELPER + "settle": "Mac helper: waiting for the screen",

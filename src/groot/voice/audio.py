@@ -104,6 +104,8 @@ def device(setting: str) -> int | str | None:
 class FrameSource(ABC):
     """An open microphone."""
 
+    device_name: str = ""
+
     @abstractmethod
     def read(self, timeout: float) -> bytes | None:
         """The next frame, or None if none came within `timeout` seconds."""

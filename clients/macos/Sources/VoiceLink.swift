@@ -18,6 +18,11 @@ struct VoiceEvent: Decodable {
     let intent: String?
     // Of a reply to a card: it sounds like an answer to it, not other talk.
     let addressed: Bool?
+    let held: Bool?
+    let voice_id: Bool?
+    let voice_id_error: String?
+    let recognized: Bool?
+    let notify: Bool?
     // A model download: how far along it is, and whether it is in place.
     let percent: Int?
     let ready: Bool?
@@ -51,8 +56,9 @@ final class VoiceLink {
     private var input: FileHandle?
     private var failures = 0
     private var retry: Task<Void, Never>?
-    private var question: (id: String, answer: (String, Bool) -> Void)?
+    private var question: (id: String, answer: (String, Bool, Bool) -> Void)?
     private(set) var ready = false
+    private(set) var voiceID = false
     private(set) var issue: String?
     /// What the runtime was last told about saying responses aloud.
     private var outputOn = true
@@ -209,7 +215,7 @@ final class VoiceLink {
     // A spoken reply belongs to exactly one visible Mac step. Proposed writes
     // are reviewed separately and never use this path.
     // `answer` gets what was said and whether it sounds meant for the card.
-    func ask(_ prompt: String, answer: @escaping (String, Bool) -> Void) {
+    func ask(_ prompt: String, answer: @escaping (String, Bool, Bool) -> Void) {
         let id = UUID().uuidString
         question = (id, answer)
         send("say", ["id": id, "text": prompt])
@@ -245,9 +251,13 @@ final class VoiceLink {
                 setupChanged?(VoiceSetup(message: "Voice is ready.", percent: 100, ready: true, finished: true))
             }
         }
+        if let enabled = event.voice_id {
+            voiceID = enabled
+            if let problem = event.voice_id_error { issue = problem.isEmpty ? nil : problem }
+        }
         if event.event == "said" || event.event == "heard_one" {
             guard let current = question, current.id == event.id else { return }
-            if let text = event.text { current.answer(text, event.addressed == true) }
+            if let text = event.text { current.answer(text, event.addressed == true, event.recognized == true) }
             if question?.id == current.id { send("hear_one", ["id": current.id]) }
             return
         }
