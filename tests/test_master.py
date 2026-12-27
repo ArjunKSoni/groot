@@ -35,12 +35,14 @@ class Box:
         self.devices: Devices = device(network, folder, name, battery=battery, can_lead=can_lead)
         self.master = self.new_master(can_lead)
 
-    def new_master(self, can_lead: bool = True) -> Master:
+    def new_master(
+        self, can_lead: bool = True, catch_up: Callable[[], Coroutine[Any, Any, None]] | None = None
+    ) -> Master:
         master = Master(
             self.devices,
             MasterStore(connect(self.folder / self.name / "groot.db")),
             can_lead=can_lead,
-            catch_up=self._catch_up,
+            catch_up=catch_up or self._catch_up,
             clock=lambda: self.network.now,
             sleep=self._sleep,
         )
@@ -49,8 +51,8 @@ class Box:
 
     async def _sleep(self, seconds: float) -> None:
         """By the network's clock, and for as long as the device itself sleeps."""
-        until = self.network.now + timedelta(seconds=seconds)
-        while self.network.now < until or not self.up:
+        until = self.network.passed + seconds
+        while self.network.passed < until or not self.up:
             await self.network.moved.wait()
 
     async def _catch_up(self) -> None:
@@ -125,7 +127,7 @@ async def test_alone_a_device_looks_after_everything(tmp_path: Path) -> None:
 
     # Assert
     assert box.master.leads()
-    assert box.master.may_renew()
+    assert box.master.may_renew("chatgpt")
     assert box.network.lines == {}
 
 
@@ -330,7 +332,7 @@ async def test_alone_again_it_leads_at_once(tmp_path: Path) -> None:
 async def test_only_the_master_renews(tmp_path: Path) -> None:
     async with group(tmp_path, "mac", "pi") as boxes:
         # Assert
-        assert [box.master.may_renew() for box in boxes] == [True, False]
+        assert [box.master.may_renew("chatgpt") for box in boxes] == [True, False]
 
 
 async def test_one_that_watched_the_master_go_renews_in_its_place(tmp_path: Path) -> None:
@@ -340,7 +342,7 @@ async def test_one_that_watched_the_master_go_renews_in_its_place(tmp_path: Path
         await go(boxes, 100)
 
         # Assert
-        assert boxes[1].master.may_renew()
+        assert boxes[1].master.may_renew("chatgpt")
 
 
 async def test_one_that_comes_back_alone_leads_but_does_not_renew(tmp_path: Path) -> None:
@@ -357,7 +359,7 @@ async def test_one_that_comes_back_alone_leads_but_does_not_renew(tmp_path: Path
 
         # Assert
         assert pi.master.leads()
-        assert not pi.master.may_renew()
+        assert not pi.master.may_renew("chatgpt")
         assert pi.master.waits_for() == ["mac"]
 
 
@@ -375,7 +377,7 @@ async def test_the_last_master_renews_when_nobody_saw_it_go(tmp_path: Path) -> N
         await go(boxes, 60)
 
         # Assert
-        assert mac.master.may_renew()
+        assert mac.master.may_renew("chatgpt")
 
 
 async def test_the_last_master_waits_for_those_who_saw_it_go(tmp_path: Path) -> None:
@@ -389,13 +391,113 @@ async def test_the_last_master_waits_for_those_who_saw_it_go(tmp_path: Path) -> 
         # Act
         await wakes(mac)
         await go(boxes, 120)
-        alone = mac.master.may_renew()
+        alone = mac.master.may_renew("chatgpt")
         await wakes(pi)
         await go(boxes, 60)
 
         # Assert
         assert not alone
-        assert sum(box.master.may_renew() for box in boxes) == 1
+        assert sum(box.master.may_renew("chatgpt") for box in boxes) == 1
+
+
+async def missed_by_two(boxes: list[Box]) -> None:
+    """Only the office saw how things went on; then it sleeps and the others wake."""
+    mac, pi, office = boxes
+    await sleeps(mac)
+    await sleeps(pi)
+    await go(boxes, 200)
+    await sleeps(office)
+    await wakes(pi)
+    await go(boxes, 120)
+    await wakes(mac)
+
+
+async def test_one_that_missed_it_all_learns_nothing_from_another_that_did(tmp_path: Path) -> None:
+    async with group(tmp_path, "mac", "pi", "office") as boxes:
+        # Arrange
+        _, pi, office = boxes
+        await missed_by_two(boxes)
+
+        # Act
+        await go(boxes, 30)
+        pi.master.caught_up(await boxes[0].devices.id())
+        led, renewed = leading(boxes), pi.master.may_renew("chatgpt")
+        waited_for = pi.master.waits_for()
+        await wakes(office)
+        await go(boxes, 20)
+        pi.master.caught_up(await office.devices.id())
+
+        # Assert
+        assert (led, renewed) == (["pi"], False)
+        assert waited_for == ["office"]
+        assert pi.master.may_renew("chatgpt")
+
+
+async def test_that_it_missed_something_is_known_after_a_restart(tmp_path: Path) -> None:
+    async with group(tmp_path, "mac", "pi", "office") as boxes:
+        # Arrange
+        _, pi, _ = boxes
+        await missed_by_two(boxes)
+        await pi.master.close()
+        pi.devices.followers.remove(pi.master)
+
+        # Act
+        pi.master = pi.new_master()
+        await pi.master.start()
+        await go(boxes, 60)
+
+        # Assert
+        assert leading(boxes) == ["pi"]
+        assert not pi.master.may_renew("chatgpt")
+
+
+async def test_a_master_that_was_replaced_needs_the_data_of_the_one_that_did(
+    tmp_path: Path,
+) -> None:
+    async with group(tmp_path, "mac", "pi") as boxes:
+        # Arrange: they meet only for a moment, too short to fetch anything.
+        async def fetches_nothing() -> None:
+            return None
+
+        mac, pi = boxes
+        await mac.master.close()
+        mac.devices.followers.remove(mac.master)
+        mac.master = mac.new_master(catch_up=fetches_nothing)
+        await mac.master.start()
+        await go(boxes, 20)
+        await sleeps(mac)
+        await go(boxes, 100)
+        await wakes(mac)
+        await go(boxes, 10)
+        await sleeps(pi)
+        await go(boxes, 100)
+        led = leading(boxes)
+
+        # Act
+        await wakes(pi)
+        await mac.devices.ask_around()
+        after_a_hello = mac.master.may_renew("chatgpt")
+        mac.master.caught_up(await pi.devices.id())
+
+        # Assert
+        assert led == ["mac"]
+        assert not after_a_hello
+        assert mac.master.may_renew("chatgpt")
+
+
+async def test_those_that_are_left_have_the_newest_there_is(tmp_path: Path) -> None:
+    async with group(tmp_path, "mac", "pi", "office") as boxes:
+        # Arrange: the one that saw it is no longer one of them.
+        mac, pi, office = boxes
+        await missed_by_two(boxes)
+        await go(boxes, 20)
+
+        # Act
+        await pi.devices.remove(await office.devices.id())
+        pi.master.caught_up(await mac.devices.id())
+
+        # Assert
+        assert pi.master.may_renew("chatgpt")
 
 
 async def test_a_new_sign_in_here_can_be_renewed_here(tmp_path: Path) -> None:
@@ -409,10 +511,114 @@ async def test_a_new_sign_in_here_can_be_renewed_here(tmp_path: Path) -> None:
         await go(boxes, 120)
 
         # Act
-        pi.master.signed_in()
+        pi.master.signed_in("chatgpt")
 
         # Assert
-        assert pi.master.may_renew()
+        assert pi.master.may_renew("chatgpt")
+        assert not pi.master.may_renew("mcp jira")
+
+
+async def test_a_new_sign_in_is_known_to_be_the_newest_where_it_goes(tmp_path: Path) -> None:
+    async with group(tmp_path, "mac", "pi", "office") as boxes:
+        # Arrange: both have been away, and only the office saw how things went on.
+        mac, pi, office = boxes
+        await sleeps(mac)
+        await sleeps(pi)
+        await go(boxes, 200)
+        await sleeps(office)
+        await wakes(mac)
+        await wakes(pi)
+        await go(boxes, 120)
+
+        # Act
+        pi.master.signed_in("chatgpt")
+        await go(boxes, 20)
+        mac.master.caught_up(await pi.devices.id())
+
+        # Assert
+        assert leading(boxes) == ["mac"]
+        assert mac.master.may_renew("chatgpt")
+        assert not mac.master.may_renew("mcp jira")
+
+
+@pytest.mark.parametrize("seen", [False, True])
+async def test_after_a_sleep_a_new_sign_in_is_the_newest_unless_another_device_got_it(
+    tmp_path: Path, seen: bool
+) -> None:
+    async with group(tmp_path, "mac", "pi", "office") as boxes:
+        # Arrange: only the office, which stays away, saw how things went on.
+        mac, pi, office = boxes
+        await sleeps(mac)
+        await sleeps(pi)
+        await go(boxes, 200)
+        await sleeps(office)
+        await wakes(pi)
+        await go(boxes, 120)
+        pi.master.signed_in("chatgpt")
+        if seen:
+            await wakes(mac)
+            await go(boxes, 30)
+            await sleeps(mac)
+        await sleeps(pi)
+        await go(boxes, 60)
+
+        # Act
+        await wakes(pi)
+        await go(boxes, 120)
+
+        # Assert
+        assert leading(boxes) == ["pi"]
+        assert pi.master.may_renew("chatgpt") is not seen
+
+
+# What goes wrong on the way
+
+
+async def test_a_copy_that_fails_does_not_keep_a_device_from_leading(tmp_path: Path) -> None:
+    async with group(tmp_path, "mac", "pi") as boxes:
+        # Arrange
+        mac, _ = boxes
+
+        async def fails() -> None:
+            raise ValueError("something nobody thought of")
+
+        await mac.master.close()
+        mac.master = mac.new_master(catch_up=fails)
+
+        # Act
+        await mac.master.start()
+        await go(boxes, 20)
+
+        # Assert
+        assert leading(boxes) == ["mac"]
+
+
+@pytest.mark.parametrize("hours", [1, -1])
+async def test_a_clock_that_is_set_anew_leaves_one_master(tmp_path: Path, hours: int) -> None:
+    async with group(tmp_path, "mac", "pi") as boxes:
+        # Act
+        boxes[0].network.set_clock(hours=hours)
+        seen = []
+        for _ in range(20):
+            await go(boxes, 5)
+            seen.append(leading(boxes))
+
+        # Assert
+        assert all(len(names) <= 1 for names in seen)
+        assert seen[-1] == ["mac"]
+
+
+async def test_a_master_that_goes_after_the_clock_was_set_back_is_replaced(tmp_path: Path) -> None:
+    async with group(tmp_path, "mac", "pi") as boxes:
+        # Arrange
+        await sleeps(boxes[0])
+        boxes[0].network.set_clock(hours=-1)
+
+        # Act
+        await go(boxes, 100)
+
+        # Assert
+        assert leading(boxes) == ["pi"]
 
 
 async def test_what_only_one_may_do_stops_when_another_takes_the_role(tmp_path: Path) -> None:

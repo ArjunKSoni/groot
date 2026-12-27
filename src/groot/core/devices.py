@@ -38,7 +38,13 @@ from groot.domain.devices import (
     WaitingRun,
     clean_name,
 )
-from groot.errors import DeviceError, DeviceRemoved, DeviceUnknown, DeviceUnreachable
+from groot.errors import (
+    DeviceCopied,
+    DeviceError,
+    DeviceRemoved,
+    DeviceUnknown,
+    DeviceUnreachable,
+)
 from groot.llm.agent_cli import NAMES
 from groot.storage.devices import DeviceStore
 
@@ -341,7 +347,12 @@ class Devices:
         if self._store.find(device) is None:
             raise DeviceError("no device by that id")
         self._drop(device)
-        await self.ask_around()
+        self._line_down(device)
+        try:
+            await self.ask_around()
+        except DeviceError as exc:
+            # It is off the list here: the others hear of that when there is a connection.
+            log.warning("no connection to your other devices: %s", exc)
         await self._if_alone()
 
     async def leave(self) -> list[str]:
@@ -350,16 +361,20 @@ class Devices:
         if not others:
             raise DeviceError("this device is the only one")
         line = await self._line_up()
-        told = await asyncio.gather(
-            *(line.ask(d.id, d.contact, {"ask": LEAVE}, wait=HELLO_SECONDS) for d in others),
-            return_exceptions=True,
-        )
-        missed = [d.name for d, how in zip(others, told, strict=True) if _failed(how)]
-        await self._start_afresh()
-        for follower in self.followers:
-            await follower.left()
-        await self._if_alone()
-        return missed
+        # On its own before anybody is told: one that knows it has left would answer a hello
+        # as if the user had removed it, and then what is here is erased.
+        await self._forget_group()
+        try:
+            for follower in self.followers:
+                await follower.left()
+            await self._if_alone()
+            told = await asyncio.gather(
+                *(line.ask(d.id, d.contact, {"ask": LEAVE}, wait=HELLO_SECONDS) for d in others),
+                return_exceptions=True,
+            )
+        finally:
+            await line.close()
+        return [d.name for d, how in zip(others, told, strict=True) if _failed(how)]
 
     # What the rest of Groot does with the others
 
@@ -396,8 +411,10 @@ class Devices:
         return [device for device in self._store.listed() if self._is_live(device.id, now)]
 
     def last_seen(self, device: str) -> datetime | None:
-        """When it was last in touch, since this one started."""
-        return self._seen.get(device)
+        """When it was last in touch, since this one started. None, too, when the clock has
+        been set back since."""
+        seen = self._seen.get(device)
+        return seen if seen is not None and seen <= self._clock() else None
 
     def in_order(self) -> list[str]:
         """All the user's devices, in the order in which they become master: as the user put
@@ -448,6 +465,7 @@ class Devices:
                 self._heard(device, _read_hello(message))
                 return await self._hello()
             case "leave":
+                # It closes the connection itself, once it has the answer.
                 self._drop(device)
                 self._store.told(device, self._clock())
                 await self._if_alone()
@@ -472,6 +490,8 @@ class Devices:
                 about = About.model_validate(message.get("me"))
             except ValidationError:
                 raise DeviceError("this device couldn't be read; it may need an update") from None
+            if about.here in self.in_order():
+                return {"state": "copy", "of": self.name_of(about.here)}
             knock = invitation.knock = _Knock(device, about, now)
         if knock.device != device:
             raise DeviceError(CODE_IS_SPENT)
@@ -489,7 +509,8 @@ class Devices:
         hello = await self._hello()
         heard = await asyncio.gather(*(self._say_hello(line, device, hello) for device in others))
         await self._if_alone()
-        if not all(heard):
+        # On another line by now, it has left them meanwhile, or belongs with others.
+        if not all(heard) and line is self._line:
             # The user did that on another device: this one is on its own again.
             log.info("this device was removed from the others")
             await self._start_afresh()
@@ -579,6 +600,7 @@ class Devices:
         for removed in hello.removed:
             if removed != this and not self._store.is_removed(removed):
                 self._drop(removed)
+                self._line_down(removed)
         for device in hello.devices:
             if device.id != this and self._store.find(device.id) is None:
                 self._store.put(device.model_copy(update={"seen_at": None}))
@@ -595,12 +617,14 @@ class Devices:
     def _drop(self, device: str) -> None:
         self._store.remove(device, self._clock())
         self._seen.pop(device, None)
-        if self._line is not None:
-            self._line.hang_up(device)
         log.info("device %s was removed", device[:8])
         self._news.set()
         for follower in self.followers:
             follower.dropped(device)
+
+    def _line_down(self, device: str) -> None:
+        if self._line is not None:
+            self._line.hang_up(device)
 
     async def _if_alone(self) -> None:
         if not self._store.listed():
@@ -614,7 +638,7 @@ class Devices:
 
     def _is_live(self, device: str, now: datetime) -> bool:
         seen = self._seen.get(device)
-        return seen is not None and now - seen < LIVE_FOR
+        return seen is not None and timedelta() <= now - seen < LIVE_FOR
 
     def _keep_seen(self) -> None:
         for device in self._store.listed():
@@ -642,6 +666,11 @@ class Devices:
                 return _read_hello(reply)
             case "no":
                 raise DeviceError("the user said no on the other device")
+            case "copy":
+                raise DeviceCopied(
+                    f"this device goes by the same id as “{clean_name(str(reply.get('of', '')))}”,"
+                    " as when its data was copied from there"
+                )
             case _:
                 return None
 
@@ -682,14 +711,24 @@ class Devices:
 
     async def _start_afresh(self) -> None:
         """On its own, and under a new key when it next needs one."""
-        await self._hang_up_all()
-        self._store.forget_all()
-        self._seen.clear()
-        self._invitation = None
-        self._key_path.unlink(missing_ok=True)
+        line = await self._forget_group()
+        if line is not None:
+            await line.close()
+
+    async def _forget_group(self) -> Line | None:
+        """The same, with the line there was still open under the old key. All at once: a new
+        one opened meanwhile is under the new key."""
+        async with self._opening:
+            line, self._line = self._line, None
+            self._store.forget_all()
+            self._seen.clear()
+            self._invitation = None
+            self._key_path.unlink(missing_ok=True)
+        return line
 
     async def _hang_up_all(self) -> None:
-        line, self._line = self._line, None
+        async with self._opening:
+            line, self._line = self._line, None
         if line is not None:
             await line.close()
 
@@ -709,6 +748,7 @@ def _in_words(can: Iterable[str], everywhere: set[str]) -> list[str]:
 
 
 def _failed(outcome: object) -> bool:
+    """Whether it couldn't be told. One that calls it removed has heard it from another."""
     if isinstance(outcome, BaseException) and not isinstance(outcome, DeviceError):
         raise outcome
-    return isinstance(outcome, DeviceError)
+    return isinstance(outcome, DeviceError) and not isinstance(outcome, DeviceRemoved)

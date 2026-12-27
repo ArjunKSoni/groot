@@ -82,6 +82,18 @@ def test_reminders_say_when_they_are_also_read_aloud(tmp_path: Path) -> None:
     assert ["aloud" in detail for detail in details] == [True, False, False]
 
 
+def test_with_other_devices_any_of_them_may_show_it(tmp_path: Path) -> None:
+    # Arrange
+    settings = make(tmp_path, notify_channel="none", quiet_hours="22:00-08:00")
+    settings.shared_settings_path.write_text("")
+
+    # Act
+    found = preview(settings)
+
+    # Assert
+    assert found.notices
+
+
 @pytest.mark.parametrize(
     ("values", "reason"),
     [

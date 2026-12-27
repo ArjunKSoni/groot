@@ -205,6 +205,22 @@ async def test_when_the_one_in_use_fails_the_others_tell(tmp_path: Path) -> None
     assert mac.sent == [RING]
 
 
+async def test_a_device_without_banners_knows_whether_another_has_them(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    pi, mac = Spot(network, tmp_path, "pi", shows=False), Spot(network, tmp_path, "mac")
+    alone = pi.telling.enabled
+
+    # Act
+    async with spots(network, pi, mac):
+        together = pi.telling.enabled
+        network.later(seconds=60)
+        asleep = pi.telling.enabled
+
+    # Assert
+    assert (alone, together, asleep) == (False, True, False)
+
+
 async def test_nobody_told_is_an_error_so_it_is_tried_again(tmp_path: Path) -> None:
     # Arrange
     network = Network()

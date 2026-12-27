@@ -241,10 +241,16 @@ def build_server(
         return {"settled": run_id}
 
     @server.tool()
-    async def take_run(run_id: WorkspaceRef, given_by: str, prompt: str) -> dict[str, str]:
-        """Internal: do a run that waited on the device `given_by`."""
+    async def take_run(
+        run_id: WorkspaceRef,
+        given_by: str,
+        prompt: str,
+        confirmed: list[dict[str, Any]] | None = None,
+    ) -> dict[str, str]:
+        """Internal: do a run that waited on the device `given_by`, where the user said yes
+        to those in `confirmed`."""
         with saying_why():
-            workers.take(run_id, given_by, prompt)
+            workers.take(run_id, given_by, prompt, confirmed)
             return {"taken": run_id}
 
     @server.tool()

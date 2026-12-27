@@ -33,12 +33,18 @@ ROW = ""
 ALL = "*"
 # What a newcomer brings is older than anything the others have.
 BEFORE_ALL = 1
-# About how much one page holds, in characters.
-PAGE_CHARS = 1_000_000
+# About how much one page holds, in bytes. One row more may be in it, however long.
+PAGE_BYTES = 1_000_000
 # How many times what belonged to something deleted is looked for: it may have had parts too.
 MENDING_ROUNDS = 10
 MOST_OF_ONE_NAME = 1000
 PREFIX = "_sync_"
+# How long to wait for somebody else who is writing.
+BUSY_SECONDS = 5
+# What was deleted from a table whose key is one column.
+_GONE = (
+    "(SELECT json_extract(pk, '$[0]') FROM _sync_rows WHERE tbl = '{}' AND part = '' AND gone = 1)"
+)
 
 _NOW = "(CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) * 65536)"
 _TICK = f"UPDATE _sync_clock SET seq = seq + 1, stamp = max(stamp + 1, {_NOW})"
@@ -49,7 +55,9 @@ CREATE TABLE IF NOT EXISTS _sync_clock (
     epoch    TEXT NOT NULL,             -- this copy: made anew, it is read from the start
     stamp    INTEGER NOT NULL,          -- the latest time given to a change
     seq      INTEGER NOT NULL,          -- counts the changes to this copy
-    applying INTEGER NOT NULL DEFAULT 0 -- what is written now came from another device
+    -- What is written now: 0 a change made here, 1 one that came from another device, 2 what
+    -- is dropped for its age, which every device does for itself.
+    applying INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS _sync_rows (
     tbl   TEXT NOT NULL,
@@ -67,7 +75,15 @@ CREATE TABLE IF NOT EXISTS _sync_peers (
     epoch TEXT NOT NULL,
     after INTEGER NOT NULL
 );
+-- Up to when everything is here that was written on a device; and, while there is more to
+-- come from the one that is asked, up to when it will be.
 CREATE TABLE IF NOT EXISTS _sync_seen (site TEXT PRIMARY KEY, stamp INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS _sync_coming (
+    peer  TEXT NOT NULL,
+    site  TEXT NOT NULL,
+    stamp INTEGER NOT NULL,
+    PRIMARY KEY (peer, site)
+) WITHOUT ROWID;
 """
 
 type Version = tuple[int, str]
@@ -94,6 +110,10 @@ class Table:
     # Finds a new place for a row when what a column of it names was deleted. Without, or
     # when it finds none, the row goes too, or the column is emptied if it may be.
     adopt: Callable[[sqlite3.Connection, Mapping[str, Any], str], bool] | None = None
+    # A column that names what a row belongs to, and its table, where SQLite isn't told so.
+    of: tuple[str, str] | None = None
+    # Columns that hold a list of keys, and the table these are from.
+    lists: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -144,13 +164,17 @@ class SyncedDatabase:
     """The one connection through which a database is kept the same. It may be used from any
     thread, one at a time."""
 
-    def __init__(self, name: str, path: Path, tables: Sequence[Table]) -> None:
+    def __init__(self, name: str, path: Path, tables: Sequence[Table], *, tidy: str = "") -> None:
+        """`tidy`: what leaves nothing of deleted words in the index they are searched by."""
         self.name = name
+        self._tidy = tidy
         self.path = path
         self.tables = {table.name: table for table in tables}
         self._lock = threading.RLock()
         self._conn: sqlite3.Connection | None = None
         self._columns: dict[str, tuple[str, ...]] = {}
+        # Whether something came that may belong to what isn't here (any more).
+        self._unmended = False
 
     # Being kept, and not
 
@@ -177,7 +201,7 @@ class SyncedDatabase:
             db = self._db()
             with self._writing():
                 drop_triggers(db)
-                for table in ("rows", "clock", "peers", "seen"):
+                for table in ("rows", "clock", "peers", "seen", "coming"):
                     db.execute(f"DROP TABLE IF EXISTS {PREFIX}{table}")
 
     def attached(self) -> bool:
@@ -232,7 +256,7 @@ class SyncedDatabase:
             row = self._db().execute("SELECT * FROM _sync_peers WHERE peer = ?", (peer,)).fetchone()
         return (row["epoch"], row["after"]) if row else ("", 0)
 
-    def changes(self, epoch: str, after: int, *, limit: int = PAGE_CHARS) -> Page:
+    def changes(self, epoch: str, after: int, *, limit: int = PAGE_BYTES) -> Page:
         """What changed here after that point; all there is for who has read another copy."""
         with self._lock:
             db = self._db()
@@ -263,7 +287,7 @@ class SyncedDatabase:
             row = self._row(table, note)
             if row is None:
                 continue
-            size += 100 + sum(_size(part) for part in row.parts.values())
+            size += _size(row)
             rows[at] = (
                 row
                 if known is None or row.whole
@@ -297,9 +321,17 @@ class SyncedDatabase:
 
     # What others have
 
-    def apply(self, peer: str, page: Page, *, peer_has: Cursor) -> Applied:
+    def apply(
+        self,
+        peer: str,
+        page: Page,
+        *,
+        peer_has: Cursor,
+        keep: Callable[[Sequence[Lost]], None] = lambda lost: None,
+    ) -> Applied:
         """Takes what is later than what is here, all of the page or nothing. `peer_has`: how
-        far `peer` had read this copy when it made the page."""
+        far `peer` had read this copy when it made the page. `keep` puts aside what was
+        replaced, before that is final."""
         with self._lock:
             clock = self._clock()
             has = peer_has[1] if peer_has[0] == clock["epoch"] else 0
@@ -310,45 +342,97 @@ class SyncedDatabase:
                         taking.take(row)
                 except (sqlite3.Error, KeyError, ValueError) as exc:
                     raise SyncError(f"a change to {self.name} can't be read: {exc}") from exc
-                taking.finish()
+                taking.finish(peer, more=page.more)
                 self._db().execute(
                     "INSERT OR REPLACE INTO _sync_peers VALUES (?, ?, ?)",
                     (peer, page.epoch, page.upto),
                 )
-                if taking.tables and not page.more:
+                # Whatever is written from here on is this device's own doing.
+                self._db().execute("UPDATE _sync_clock SET applying = 0")
+                self._unmended = self._unmended or bool(taking.tables) or taking.deleted
+                if self._unmended and not page.more:
                     self._mend()
+                if taking.deleted and self._tidy:
+                    self._db().execute(self._tidy)
+                if taking.lost:
+                    keep(taking.lost)
+            if not page.more:
+                self._unmended = False
+            if taking.deleted:
+                self._shrink_log()
             return Applied(frozenset(taking.tables), tuple(taking.lost))
+
+    def _shrink_log(self) -> None:
+        """What was deleted is in the log of changes until that is emptied. Not while
+        somebody reads: it is emptied sooner or later anyway."""
+        db = self._db()
+        db.execute("PRAGMA busy_timeout = 0")
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+        db.execute(f"PRAGMA busy_timeout = {BUSY_SECONDS * 1000}")
 
     def _mend(self) -> None:
         """What belonged to something deleted elsewhere meanwhile goes too, or finds a new
-        place. That is a change of this device's own."""
+        place. What belongs to something that only hasn't come yet is left as it is."""
         db = self._db()
-        db.execute("UPDATE _sync_clock SET applying = 0")
+        if db.execute("SELECT 1 FROM _sync_rows WHERE gone = 1 LIMIT 1").fetchone() is None:
+            return
+        for table in self.tables.values():
+            for column, named in table.lists.items():
+                gone = f"value IN {_GONE.format(named)}"
+                db.execute(
+                    f"""UPDATE {table.name} SET {column} = (
+                            SELECT json_group_array(value) FROM json_each({table.name}.{column})
+                            WHERE NOT {gone})
+                        WHERE EXISTS (
+                            SELECT 1 FROM json_each({table.name}.{column}) WHERE {gone})"""
+                )
         for _ in range(MENDING_ROUNDS):
-            loose = db.execute("PRAGMA foreign_key_check").fetchall()
-            for name, rowid, _, number in loose:
-                table = self.tables[name]
-                row = db.execute(f"SELECT * FROM {name} WHERE rowid = ?", (rowid,)).fetchone()
-                if row is None:
-                    continue
-                column = next(
-                    key["from"]
-                    for key in db.execute(f"PRAGMA foreign_key_list({name})")
-                    if key["id"] == number
-                )
-                if table.adopt is not None and table.adopt(db, dict(row), column):
-                    continue
-                needed = next(
-                    info["notnull"] or info["pk"]
-                    for info in db.execute(f"PRAGMA table_info({name})")
-                    if info["name"] == column
-                )
-                if needed:
-                    db.execute(f"DELETE FROM {name} WHERE rowid = ?", (rowid,))
-                else:
-                    db.execute(f"UPDATE {name} SET {column} = NULL WHERE rowid = ?", (rowid,))
+            loose = self._loose()
+            for table, rowid, column in loose:
+                self._settle(table, rowid, column)
             if not loose:
                 return
+
+    def _loose(self) -> list[tuple[Table, int, str]]:
+        """Rows that belong to something deleted, and the column that says to what."""
+        db = self._db()
+        columns = {
+            (name, key["id"]): (key["from"], key["table"])
+            for name in self.tables
+            for key in db.execute(f"PRAGMA foreign_key_list({name})")
+        }
+        found: list[tuple[Table, int, str]] = []
+        for name, rowid, _, number in db.execute("PRAGMA foreign_key_check").fetchall():
+            column, named = columns[name, number]
+            gone = db.execute(
+                f"SELECT 1 FROM {name} WHERE rowid = ? AND {column} IN {_GONE.format(named)}",
+                (rowid,),
+            )
+            if gone.fetchone() is not None:
+                found.append((self.tables[name], rowid, column))
+        for table in self.tables.values():
+            if table.of is not None:
+                column, named = table.of
+                rows = db.execute(
+                    f"SELECT rowid FROM {table.name} WHERE {column} IN {_GONE.format(named)}"
+                )
+                found += [(table, row["rowid"], column) for row in rows]
+        return found
+
+    def _settle(self, table: Table, rowid: int, column: str) -> None:
+        db = self._db()
+        row = db.execute(f"SELECT * FROM {table.name} WHERE rowid = ?", (rowid,)).fetchone()
+        if row is None or (table.adopt is not None and table.adopt(db, dict(row), column)):
+            return
+        needed = next(
+            info["notnull"] or info["pk"]
+            for info in db.execute(f"PRAGMA table_info({table.name})")
+            if info["name"] == column
+        )
+        if needed:
+            db.execute(f"DELETE FROM {table.name} WHERE rowid = ?", (rowid,))
+        else:
+            db.execute(f"UPDATE {table.name} SET {column} = NULL WHERE rowid = ?", (rowid,))
 
     # What the user undoes, and what is no longer needed
 
@@ -371,15 +455,6 @@ class SyncedDatabase:
                 "SELECT tbl, pk FROM _sync_rows WHERE seq > ? AND gone = 1", (after,)
             )
             return [(row["tbl"], row["pk"]) for row in rows]
-
-    def forget_deletions(self, tables: Sequence[str], *, before: float) -> None:
-        """Drops the notes of what was deleted before that time, where every device deletes
-        by itself what is that old."""
-        with self._lock, self._writing():
-            self._db().executemany(
-                "DELETE FROM _sync_rows WHERE tbl = ? AND gone = 1 AND stamp < ?",
-                [(table, int(before * 1000) << 16) for table in tables],
-            )
 
     def stamps(self, table: str) -> dict[str, Version]:
         """When each row of a table was added, by its key."""
@@ -406,7 +481,7 @@ class SyncedDatabase:
     def _db(self) -> sqlite3.Connection:
         if self._conn is None:
             conn = sqlite3.connect(
-                self.path, timeout=5, isolation_level=None, check_same_thread=False
+                self.path, timeout=BUSY_SECONDS, isolation_level=None, check_same_thread=False
             )
             conn.row_factory = sqlite3.Row
             # What is deleted is overwritten, whichever store it was.
@@ -417,6 +492,10 @@ class SyncedDatabase:
     @contextmanager
     def _writing(self, *, applying: bool = False) -> Iterator[None]:
         db = self._db()
+        if db.in_transaction:
+            # Part of what is being written already.
+            yield
+            return
         db.execute("BEGIN IMMEDIATE")
         try:
             if applying:
@@ -531,6 +610,8 @@ class _Taking:
     def __init__(self, store: SyncedDatabase, site: str, has: int) -> None:
         self.tables: set[str] = set()
         self.lost: list[Lost] = []
+        # Whether anything was, though it may not have been here.
+        self.deleted = False
         self._store = store
         self._db = store._db()
         self._site = site
@@ -560,12 +641,21 @@ class _Taking:
             return
         self._change(table, row, known)
 
-    def finish(self) -> None:
+    def finish(self, peer: str, *, more: bool) -> None:
+        """Changes come in the order in which `peer` got them, so something older may be on
+        the pages still to come: only then is everything here up to the latest."""
         self._db.executemany(
-            "INSERT INTO _sync_seen VALUES (?1, ?2) ON CONFLICT (site)"
-            " DO UPDATE SET stamp = max(stamp, ?2)",
-            list(self._latest.items()),
+            "INSERT INTO _sync_coming VALUES (?1, ?2, ?3) ON CONFLICT (peer, site)"
+            " DO UPDATE SET stamp = max(stamp, ?3)",
+            [(peer, site, stamp) for site, stamp in self._latest.items()],
         )
+        if not more:
+            self._db.execute(
+                "INSERT INTO _sync_seen SELECT site, stamp FROM _sync_coming WHERE peer = ?"
+                " ON CONFLICT (site) DO UPDATE SET stamp = max(stamp, excluded.stamp)",
+                (peer,),
+            )
+            self._db.execute("DELETE FROM _sync_coming WHERE peer = ?", (peer,))
         if self._latest:
             # What is changed here from now on comes after all of this.
             self._db.execute(
@@ -577,6 +667,7 @@ class _Taking:
         self._latest[site] = max(self._latest.get(site, 0), stamp)
 
     def _delete(self, table: Table, row: Row, known: _Known) -> None:
+        self.deleted = True
         if known.alive:
             self._db.execute(f"DELETE FROM {table.name} WHERE {_where(table)}", json.loads(row.key))
             self.tables.add(table.name)
@@ -763,6 +854,18 @@ class _Taking:
         )
 
 
+@contextmanager
+def by_age(conn: sqlite3.Connection) -> Iterator[None]:
+    """For the part of a transaction that drops what has grown old. Each device does that for
+    itself, by its own settings and clock: to the others it isn't a deletion."""
+    shared = conn.execute("SELECT 1 FROM sqlite_master WHERE name = '_sync_clock'").fetchone()
+    if shared:
+        conn.execute("UPDATE _sync_clock SET applying = 2")
+    yield
+    if shared:
+        conn.execute("UPDATE _sync_clock SET applying = 0")
+
+
 def drop_triggers(conn: sqlite3.Connection) -> None:
     """Stops noting changes, until the database is attached again."""
     for (name,) in conn.execute(
@@ -789,7 +892,8 @@ def _triggers(table: Table, parts: Mapping[str, tuple[str, ...]]) -> dict[str, s
         part: " OR ".join(f"NEW.{column} IS NOT OLD.{column}" for column in columns)
         for part, columns in parts.items()
     }
-    here = "(SELECT applying FROM _sync_clock) = 0"
+    applying = "(SELECT applying FROM _sync_clock)"
+    here = f"{applying} = 0"
     steps = {
         "insert": (here, note(new, ROW)),
         "update": (
@@ -798,13 +902,20 @@ def _triggers(table: Table, parts: Mapping[str, tuple[str, ...]]) -> dict[str, s
         ),
         "delete": (here, note(old, ROW, gone=1)),
     }
-    return {
+    noted = {
         f"{PREFIX}{table.name}_{event}": (
             f"CREATE TRIGGER {PREFIX}{table.name}_{event} AFTER {event.upper()} ON {table.name}"
             f" WHEN {when} BEGIN {_TICK}; {body} END"
         )
         for event, (when, body) in steps.items()
     }
+    # As if it had never been here: the others go by their own age for it.
+    aged = (
+        f"CREATE TRIGGER {PREFIX}{table.name}_age AFTER DELETE ON {table.name}"
+        f" WHEN {applying} = 2 BEGIN"
+        f" DELETE FROM _sync_rows WHERE tbl = '{table.name}' AND pk = {old}; END"
+    )
+    return noted | {f"{PREFIX}{table.name}_age": aged}
 
 
 def _key_of(table: Table, prefix: str) -> str:
@@ -815,5 +926,17 @@ def _where(table: Table) -> str:
     return " AND ".join(f"{column} = ?" for column in table.key)
 
 
-def _size(part: Part) -> int:
-    return 60 + sum(len(value) if isinstance(value, str) else 8 for value in part.values.values())
+def size_of(page: Page) -> int:
+    """About how many bytes it takes on the way."""
+    return sum(_size(row) for row in page.rows)
+
+
+def _size(row: Row) -> int:
+    values = [value for part in row.parts.values() for value in part.values.values()]
+    texts = [value for value in values if isinstance(value, str)]
+    return (
+        100
+        + 60 * len(row.parts)
+        + 8 * len(values)
+        + sum(len(json.dumps(text, ensure_ascii=False).encode()) for text in texts)
+    )

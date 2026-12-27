@@ -31,6 +31,7 @@ import httpx2
 from groot.config import Settings
 from groot.errors import VoiceError
 from groot.voice.base import language
+from groot.voice.speaker.file import SPEAKER_MODEL
 
 VOSK_URL = "https://alphacephei.com/vosk/models/{name}.zip"
 # The small model for each language: about 40 MB, fast enough to run all the time on a Pi.
@@ -970,7 +971,6 @@ def _size(http: httpx2.Client, url: str, *, headers: dict[str, str] | None = Non
     return int(reply.headers.get("x-linked-size") or reply.headers.get("content-length") or 0)
 
 
-SPEAKER_MODEL = "redimnet2-b3-mix"
 SPEAKER_SHA = "ca85cd592e06d92d5910bece4f02e92bb5be23f20cc73d6b6b6c29c146c7bf30"
 SPEAKER_RELEASE = "https://github.com/rajtoshranjan/groot/releases/download/voice-id-v1/"
 
@@ -994,7 +994,7 @@ def speaker_bytes(path: Path) -> bytes:
 
 
 def setup_speaker(settings: Settings, report: Report, *, http: httpx2.Client | None = None) -> None:
-    """Only an explicit enrollment may install or repair the model."""
+    """Installs or repairs the model, only when the user learns or turns Voice ID on."""
     target = speaker_path(settings)
     try:
         with _setup_lock(target.parent):

@@ -234,6 +234,8 @@ class ChatGPTTokens:
         self.renewals = renewals
         # The renewal under way, shared by everyone who needs the token meanwhile.
         self._renewal: asyncio.Task[str] | None = None
+        # One that was refused here, while another device may have the one that came after it.
+        self._refused = ""
 
     async def access_token(self) -> str:
         if self._renewal is None:
@@ -255,6 +257,9 @@ class ChatGPTTokens:
                 raise AuthError(f"the ChatGPT sign-in has ended; {LOGIN_HINT}")
             return str(data["access_token"])
         data = _read(self._path)
+        ended = AuthError(f"the ChatGPT sign-in has ended; {LOGIN_HINT}")
+        if data["refresh_token"] == self._refused:
+            raise ended
         try:
             async with httpx2.AsyncClient(transport=self._transport) as http:
                 response = await http.post(
@@ -269,8 +274,11 @@ class ChatGPTTokens:
         except httpx2.HTTPError as exc:
             raise AuthError("could not reach ChatGPT to renew the sign-in") from exc
         if response.status_code != 200 and _error_code(response) in SIGNED_OUT_ERRORS:
-            _write(self._path, _without_tokens(data))
-            raise AuthError(f"the ChatGPT sign-in has ended; {LOGIN_HINT}")
+            if self.renewals is None or self.renewals.certain():
+                _write(self._path, _without_tokens(data))
+            else:
+                self._refused = data["refresh_token"]
+            raise ended
         payload = _token_payload(response)
         _write(self._path, _with_tokens(data, payload))
         return str(payload["access_token"])

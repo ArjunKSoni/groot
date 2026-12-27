@@ -397,7 +397,7 @@ Local only, and every route except `/health` needs the bearer token from
 | `POST /events` | Ask a question (up to 4000 characters), optionally with a `screen` capture, `can_fill` and `new_conversation`. `away` says that you can't see the Mac, `about` quotes the message of Groot's you are answering. With a `device` that asks for finished work, a long one goes on in the background (outcome `background`). Returns the answer, any proposals and any `client_actions` (a fill). |
 | `POST /events/stream` | The same for a voice client: a JSON line for each sentence as it is written, then the result. |
 | `POST /conversation/prepare` | Says a question is coming, never its words, so the model gets ready. |
-| `POST /voice/heard` | Says how loud the user was heard, never their words, and answers whether this device replies or a nearer one. |
+| `POST /voice/heard` | Says how loud the user was heard, or with Voice ID whether they were recognized, never their words, and answers whether this device replies or another. |
 | `POST /conversation/reset` | The next question starts fresh. |
 | `GET /actions` | Pending proposals. |
 | `POST /actions/{action_id}/confirm` | Run one exactly as shown. |
@@ -480,7 +480,7 @@ the repo, set it to the full path of `.groot/` here, which git ignores.
 | `discord-seen` | The id of the last Discord message Groot heard, so those written while it was away are found. |
 | `device-id` | A random id, so that what finished in the background is told where you asked. |
 | `mail-labels.jsonl`, `bakeoff-*.md` | Eval labels and bakeoff reports. |
-| `voice-id.json` | Owner-only microphone averages on the client. Delete in Settings → Privacy. |
+| `voice-id.json` | Owner-only microphone averages, on each of your devices. Delete in Settings → Privacy. |
 | `logs/serve.log`, `logs/voice.log`, `logs/helper.log` | The service's, voice runtime's and helper's logs, shown in **Logs…**. |
 | `journal.db` | What you asked and what Groot answered, two short redacted lines each, for `GROOT_JOURNAL_DAYS`. |
 | `trace.db` | The conversation timeline: questions, replies and steps, redacted, for `GROOT_TRACE_RETENTION_DAYS`. |
@@ -610,7 +610,7 @@ own `.env` still wins on it ([Your devices](devices.md#set-up-once)).
 | `GROOT_VOICE_INTERRUPT_PHRASES` | `stop, wait, hold on, …` | What stops it mid-answer to listen. |
 | `GROOT_VOICE_AWAKE_SECONDS` | `20` | Silence before an awake Groot sleeps. |
 | `GROOT_VOICE_PAUSE_SECONDS` | `1.2` | The pause that ends what you are saying. |
-| `GROOT_VOICE_ID` | `false` | Check the speaker locally during conversation mode. Set up with `groot voice-id learn`. |
+| `GROOT_VOICE_ID` | `false` | Check the speaker locally during conversation mode. Set up with `groot voice-id learn`. Each device has its own switch; the learned voice is on all. |
 | `GROOT_VOICE_ARM_AT_START` | `false` (the installer sets `true` on a Pi) | Listen for the wake phrase as soon as voice starts. |
 | `GROOT_VOICE_CHIMES` | `system` on Mac, `tones` elsewhere | Listening sounds, or `off`. |
 | `GROOT_VOICE_INPUT_DEVICE` | empty | Microphone (`groot voice-devices`). |

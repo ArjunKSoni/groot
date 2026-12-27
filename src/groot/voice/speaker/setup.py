@@ -4,6 +4,8 @@ import argparse
 import fcntl
 import hashlib
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict
 from typing import Any
 
@@ -11,7 +13,8 @@ import numpy as np
 
 from groot import client, settings_catalog
 from groot.config import Settings
-from groot.errors import VoiceError
+from groot.errors import GrootError, VoiceError
+from groot.storage.files import exclusively
 from groot.voice.audio import FrameSource, device, loudness, portaudio
 from groot.voice.base import language
 from groot.voice.link import voice_id_session
@@ -22,6 +25,37 @@ from groot.voice.speaker.profile import CLEAR, Mic, Profile, Vector, load, save,
 from groot.voice.speaker.prompts import LEARN, LEARN_HI
 
 WARNING = "Anyone nearby can then use conversation mode."
+
+
+# With several devices, forgetting reaches those that go on asking for a known voice.
+OTHERS = "Your other devices forget it too: conversation mode waits there until you learn it again."
+
+
+def forgetting(settings: Settings) -> str:
+    """What the user should know before their voice is forgotten."""
+    warning = "Voice ID turns off. " + WARNING
+    return f"{warning} {OTHERS}" if settings.shared_settings_path.exists() else warning
+
+
+@contextmanager
+def changing(settings: Settings) -> Iterator[Profile]:
+    """The voiceprint as it is right now, to be changed and saved. Another device's
+    microphone may have come in while the user was speaking to this one."""
+    with exclusively(settings.voice_id_path):
+        profile = known(settings)
+        yield profile
+        save(settings, profile)
+
+
+def known(settings: Settings) -> Profile:
+    if settings.voice_id_path.exists():
+        return load(settings)
+    return Profile(here=client.device_id(settings))
+
+
+def forget(settings: Settings) -> None:
+    with exclusively(settings.voice_id_path):
+        settings.voice_id_path.unlink(missing_ok=True)
 
 
 def privacy(settings: Settings) -> dict[str, Any]:
@@ -42,7 +76,8 @@ def privacy(settings: Settings) -> dict[str, Any]:
         kept_for="Until you forget your voice.",
         count=count,
         oldest=oldest,
-        deleting="Voice ID turns off. " + WARNING if count != 0 else "",
+        deleting=forgetting(settings) if count != 0 else "",
+        still_on=[],
     )
 
 
@@ -56,7 +91,8 @@ def status(settings: Settings) -> dict[str, Any]:
     if settings.voice_id or settings.voice_id_path.exists():
         try:
             profile = load(settings)
-            speaker_bytes(speaker_path(settings))
+            if settings.voice_id:
+                speaker_bytes(speaker_path(settings))
         except VoiceError as exc:
             error = str(exc)
     try:
@@ -65,17 +101,42 @@ def status(settings: Settings) -> dict[str, Any]:
     except Exception:
         name = settings.voice_input_device or "Default microphone"
     current = Mic(client.device_id(settings), name, settings.voice_mic)
+    devices = _devices(settings, profile)
+    apart = {e.mic for e in profile.apart}
     return dict(
         enabled=settings.voice_id,
         error=error,
         current=name,
         mode=current.mode,
         learned=any(e.mic == current for e in profile.entries),
+        forgetting=forgetting(settings),
         inputs=[
-            dict(id=key(e.mic), name=e.mic.name, mode=e.mic.mode, date=e.learned)
+            dict(
+                id=key(e.mic),
+                name=e.mic.name,
+                mode=e.mic.mode,
+                date=e.learned,
+                # Empty for this one.
+                device=devices[e.mic.device],
+                # Whether it is somebody else's voice, going by what is known here.
+                apart=e.mic in apart,
+            )
             for e in profile.entries
         ],
     )
+
+
+def _devices(settings: Settings, profile: Profile) -> dict[str, str]:
+    """What the user calls each device that a microphone was learned on."""
+    found = {e.mic.device: "another device" for e in profile.entries} | {profile.here: ""}
+    if len(found) > 1:
+        try:
+            view = client.request(settings, "GET", "/devices")
+        except GrootError:
+            return found
+        names = {d["here"]: d["name"] for d in view["devices"] if d["here"] in found}
+        found |= names | {profile.here: ""}
+    return found
 
 
 def outlier(vectors: list[Vector]) -> int | None:
@@ -171,10 +232,11 @@ def listen(settings: Settings, profile: Profile, *, testing: bool) -> str:
         index = odd
     else:
         raise VoiceError("Couldn't learn a consistent voice. Start over in a quiet place.")
-    profile.learn(
-        Mic(client.device_id(settings), name, settings.voice_mic), unit(np.mean(vectors, axis=0))
-    )
-    save(settings, profile)
+    with changing(settings) as now:
+        now.learn(
+            Mic(client.device_id(settings), name, settings.voice_mic),
+            unit(np.mean(vectors, axis=0)),
+        )
     return "Voice learned."
 
 
@@ -192,27 +254,29 @@ def change(settings: Settings, action: str, ref: str = "") -> str:
             with voice_id_session(settings.voice_socket_path):
                 if action == "forget":
                     switch(settings, False)
-                    settings.voice_id_path.unlink(missing_ok=True)
+                    forget(settings)
                     return "Voice forgotten. " + WARNING
                 if action == "off":
                     switch(settings, False)
                     return "Voice ID off. " + WARNING
-                profile = load(settings) if settings.voice_id_path.exists() else Profile()
                 if action == "remove":
-                    kept = [e for e in profile.entries if key(e.mic) != ref]
-                    if not kept or len(kept) == len(profile.entries):
-                        raise VoiceError("Use Forget my voice for the last microphone.")
-                    save(settings, Profile(kept))
+                    with changing(settings) as profile:
+                        kept = [e for e in profile.entries if key(e.mic) != ref]
+                        if not kept or len(kept) == len(profile.entries):
+                            raise VoiceError("Use Forget my voice for the last microphone.")
+                        profile.entries = kept
                     return "Microphone removed."
+                profile = known(settings)
                 if action == "test":
                     if not profile.entries:
                         raise VoiceError("Run groot voice-id learn first.")
                     return listen(settings, profile, testing=True)
+                # A voice learned on another device comes without the model.
+                setup_speaker(settings, lambda progress: print(progress.describe(), flush=True))
                 if action == "on" and profile.entries:
                     Model(speaker_path(settings))
                     result = "Voice ID on."
                 else:
-                    setup_speaker(settings, lambda progress: print(progress.describe(), flush=True))
                     result = listen(settings, profile, testing=False)
                 switch(settings, True)
                 return result
@@ -231,12 +295,15 @@ def command(settings: Settings, args: argparse.Namespace) -> None:
             print("Voice ID on" if info["enabled"] else "Voice ID off")
             print("In use:", info["current"], info["mode"])
             for mic in info["inputs"]:
-                print(mic["name"], mic["mode"], "learned", mic["date"], mic["id"])
+                on = f"on {mic['device']} " if mic["device"] else ""
+                note = " (sounds like somebody else, so it isn't used)" if mic["apart"] else ""
+                print(mic["name"], mic["mode"], f"learned {on}{mic['date']}{note}", mic["id"])
             if info["error"]:
                 print(info["error"])
         return
     if args.action in ("forget", "remove", "off") and not args.yes:
-        warning = "Remove this input?" if args.action == "remove" else WARNING + " Continue?"
+        said = {"remove": "Remove this input?", "forget": f"{forgetting(settings)} Continue?"}
+        warning = said.get(args.action, f"{WARNING} Continue?")
         if input(warning + " [y/N] ").strip().lower() not in ("y", "yes"):
             return
     print(change(settings, args.action, args.ref))

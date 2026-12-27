@@ -12,7 +12,8 @@ from pydantic import SecretStr
 from groot.config import Settings
 from groot.domain.devices import Admission, Contact, Message
 from groot.errors import DeviceError, DeviceRemoved, DeviceUnknown, DeviceUnreachable
-from groot.integrations.iroh.line import ALPN, LIMIT, IrohLine, Relay
+from groot.integrations.iroh.line import ALPN, LIMIT, IrohLine, Relay, _packed, _unpacked
+from tests.fake_network import until
 
 pytestmark = pytest.mark.anyio
 
@@ -149,8 +150,46 @@ async def test_hanging_up_ends_the_connection_at_once(
     other.hang_up(there.heard[0][0])
     reason = await asyncio.wait_for(connection.closed(), 5)
 
+    # Assert: it calls again to hear why, and then this device knows that it has.
+    assert "removed" not in reason
+
+
+async def test_a_device_that_was_hung_up_on_is_never_called_again(line: Open) -> None:
+    # Arrange: a question is on its way to it.
+    there = Echo()
+    one, other = await line(Echo()), await line(there)
+    contact = await other.contact()
+    await one.ask(other.id, contact, {"ask": 1}, wait=5)
+    asking = asyncio.create_task(one.ask(other.id, contact, {"wait": 30}, wait=5))
+    await until(lambda: len(there.heard) == 2)
+
+    # Act
+    one.hang_up(other.id)
+    with pytest.raises(DeviceUnreachable):
+        await asking
+    with pytest.raises(DeviceUnreachable):
+        await one.ask(other.id, contact, {"ask": 2}, wait=5)
+
     # Assert
-    assert "removed" in reason
+    assert [message for _, message in there.heard] == [{"ask": 1}, {"wait": 30}]
+
+
+async def test_who_was_removed_during_a_question_hears_why(line: Open) -> None:
+    # Arrange
+    there = Echo()
+    one, other = await line(Echo()), await line(there)
+    contact = await other.contact()
+    await one.ask(other.id, contact, {"ask": 1}, wait=5)
+    asking = asyncio.create_task(one.ask(other.id, contact, {"wait": 30}, wait=5))
+    await until(lambda: len(there.heard) == 2)
+
+    # Act
+    there.admission = Admission.REMOVED
+    other.hang_up(one.id)
+
+    # Assert
+    with pytest.raises(DeviceRemoved):
+        await asking
 
 
 async def test_device_removed_during_a_connection_is_no_longer_heard(line: Open) -> None:
@@ -243,6 +282,19 @@ async def test_message_too_long_is_refused(line: Open) -> None:
     with pytest.raises(DeviceError):
         await one.ask(other.id, await other.contact(), {"text": "x" * LIMIT}, wait=5)
     assert there.heard == []
+
+
+@pytest.mark.parametrize("packed", [b"[" * 200_000, b"\xff\xfe", b"[1]", b"9" * 5000])
+def test_what_cannot_be_read_is_refused_in_plain_words(packed: bytes) -> None:
+    # Act & Assert
+    with pytest.raises(DeviceError, match="unreadable"):
+        _unpacked(packed)
+
+
+def test_text_that_is_no_text_is_not_sent() -> None:
+    # Act & Assert: half of a character, as a broken file name has.
+    with pytest.raises(DeviceError, match="can't be sent"):
+        _packed({"name": "\ud83d"})
 
 
 async def test_address_that_makes_no_sense_is_out_of_reach(line: Open) -> None:

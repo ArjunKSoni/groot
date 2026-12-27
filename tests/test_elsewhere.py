@@ -18,7 +18,7 @@ from groot.errors import DeviceError, ToolError
 from groot.storage.actions import ActionStatus, ActionStore, PendingAction
 from groot.storage.database import connect
 from groot.tools.connect import ClientTarget
-from groot.tools.hub import RegisteredTool, ToolHub
+from groot.tools.hub import ADDED_RESULT_LIMIT, WHOLE_RESULT_LIMIT, RegisteredTool, ToolHub
 from groot.tools.known import KnownTools
 from groot.tools.registry import ServerSpec
 from tests.conftest import IST
@@ -228,6 +228,28 @@ async def test_a_call_runs_on_the_device_that_has_the_server(tmp_path: Path) -> 
     # Assert
     assert (result.content, result.is_error) == ("OPS-7 for login", False)
     assert (at["mac"].did, pi.did) == (["search login"], [])
+
+
+async def test_a_long_result_is_cut_here_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange: the other device doesn't, whatever the reason.
+    async with places(tmp_path) as at:
+        pi = at["pi"]
+        monkeypatch.setitem(at["mac"].home.devices.answers, "call", _too_much)
+
+        # Act
+        result = await pi.hub.call(pi.tool("jira__search"), {"query": "login"})
+        with pytest.raises(ToolError, match="too much"):
+            await pi.hub.call(pi.tool("jira__search"), {"query": "login"}, whole=True)
+
+    # Assert
+    assert len(result.content) < ADDED_RESULT_LIMIT + 50
+    assert result.content.endswith("[result cut short]")
+
+
+async def _too_much(device: str, message: Message) -> Message:
+    return {"content": "x" * (WHOLE_RESULT_LIMIT + 1), "is_error": False}
 
 
 async def test_of_several_the_first_in_the_users_order_does_it(tmp_path: Path) -> None:

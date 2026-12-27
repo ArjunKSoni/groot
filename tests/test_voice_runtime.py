@@ -173,6 +173,8 @@ class Device:
         # and in how many seconds. Whether there are other devices, and when one of them
         # is nearer.
         self.calls: list[tuple[str, bool, float]] = []
+        # Whether it said each time that it goes by the voice, too.
+        self.checks: list[bool] = []
         self.others = False
         self.nearer_elsewhere: set[str] = set()
         self.delay = threading.Event()
@@ -221,8 +223,11 @@ class Device:
         if self.unreachable:
             raise GrootError("the service is not running")
 
-    def heard(self, how: str, *, level: float, within: float) -> dict[str, bool]:
+    def heard(
+        self, how: str, *, level: float, within: float, checks: bool = False
+    ) -> dict[str, bool]:
         self.calls.append((how, level > 0, within))
+        self.checks.append(checks)
         if self.unreachable:
             raise GrootError("the service is not running")
         return {"answer": how not in self.nearer_elsewhere, "others": self.others}
@@ -2105,6 +2110,82 @@ class Judge(SpeakerJudge, VoiceCheck):
 
     def known(self, name: str) -> bool:
         return True
+
+
+def test_a_question_the_nearer_device_refused_is_answered_here(device: Device) -> None:
+    # Arrange: the nearer one answers, but doesn't know the voice.
+    device.others = True
+    device.nearer_elsewhere = {"called"}
+    device.runtime._speaker = Judge(True, True)
+    device.runtime._settings.voice_id = True
+    device.mic.say("Groot, what is on tomorrow?")
+    device.mic.after_answer("And Friday?")
+    device.mic.after_answer("that's all")
+
+    # Act
+    device.command("arm")
+    device.wait("armed")
+    device.wait("armed")
+
+    # Assert
+    asked = [request["text"] for request in device.requests]
+    assert asked == ["what is on tomorrow?", "And Friday?"]
+    assert [how for how, _, _ in device.calls][:2] == ["called", "recognized"]
+    assert device.checks[0]
+
+
+@pytest.mark.parametrize(
+    ("said", "knows", "told"),
+    [
+        ("Groot, what is on tomorrow?", True, "recognized"),
+        ("Groot, what is on tomorrow?", False, "refused"),
+        # Anybody may say these, and there is nothing to answer.
+        ("Groot, stop", True, None),
+        ("Groot", True, None),
+    ],
+)
+def test_what_another_device_answers_is_not_asked_here_too(
+    device: Device, said: str, knows: bool, told: str | None
+) -> None:
+    # Arrange
+    device.others = True
+    device.nearer_elsewhere = {"called", "recognized", "refused"}
+    device.runtime._speaker = Judge(knows)
+    device.mic.say(said)
+
+    # Act
+    device.command("arm")
+    device.wait("armed")
+    device.wait("listening")
+    device.wait("armed")
+
+    # Assert
+    assert device.requests == []
+    assert [how for how, _, _ in device.calls] == ["called", *([told] if told else [])]
+
+
+@pytest.mark.parametrize(("knows", "told"), [(True, "recognized"), (False, "refused")])
+def test_the_nearest_device_says_what_it_made_of_the_voice(
+    device: Device, knows: bool, told: str
+) -> None:
+    # Arrange
+    device.others = True
+    device.runtime._speaker = Judge(knows)
+    device.mic.say("Groot, what is on tomorrow?")
+    if knows:
+        device.mic.after_answer("that's all")
+    else:
+        device.mic.say("that's all")
+
+    # Act
+    device.command("arm")
+    device.wait("armed")
+    device.wait("armed")
+
+    # Assert
+    hows = [how for how, _, _ in device.calls]
+    assert [how for how in hows if how in ("recognized", "refused")] == [told]
+    assert len(device.requests) == int(knows)
 
 
 def test_only_talk_before_the_name_may_be_forgotten(device: Device) -> None:

@@ -666,7 +666,10 @@ def _remove_device(settings: Settings, args: argparse.Namespace) -> None:
     device = _device_called([d for d in devices if not d["this"]], args.device)
     what = "It erases what it shares once it is back." if not args.lost else ""
     if args.lost:
-        what = "Your sign-ins end, and you sign in again once."
+        what = (
+            "Your sign-ins end, and you sign in again once. What Groot knows stays on it, how "
+            "your voice sounds included."
+        )
     if not args.yes and not _said_yes(f"Remove {device['name']} ({device['system']})? {what}"):
         print("Nothing changed.")
         return

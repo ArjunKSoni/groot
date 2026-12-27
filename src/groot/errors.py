@@ -49,5 +49,9 @@ class DeviceRemoved(DeviceError):
     """The user took this device off the list over there."""
 
 
+class DeviceCopied(DeviceError):
+    """This device goes by the id of another one: its data folder was copied from there."""
+
+
 class SyncError(GrootError):
     """What another device sent of the shared data can't be used here."""

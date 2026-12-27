@@ -13,6 +13,10 @@ class MasterState:
     holder: str = ""
     # Whether another device may have renewed a sign-in without this one knowing.
     stale: bool = False
+    # Whether another one was the master meanwhile, so that this may well be so.
+    overtaken: bool = False
+    # Those it has the newest of all the same: the user signed in just now.
+    fresh: frozenset[str] = frozenset()
     # Who was there while this device was the master, and may have taken over since.
     witnesses: frozenset[str] = frozenset()
 
@@ -29,13 +33,23 @@ class MasterStore:
             row["term"],
             row["holder"],
             bool(row["stale"]),
+            bool(row["overtaken"]),
+            frozenset(json.loads(row["fresh"])),
             frozenset(json.loads(row["witnesses"])),
         )
 
     def keep(self, state: MasterState) -> None:
         with self._conn:
             self._conn.execute(
-                "INSERT OR REPLACE INTO master (id, term, holder, stale, witnesses)"
-                " VALUES (1, ?, ?, ?, ?)",
-                (state.term, state.holder, state.stale, json.dumps(sorted(state.witnesses))),
+                "INSERT OR REPLACE INTO master"
+                " (id, term, holder, stale, overtaken, fresh, witnesses)"
+                " VALUES (1, ?, ?, ?, ?, ?, ?)",
+                (
+                    state.term,
+                    state.holder,
+                    state.stale,
+                    state.overtaken,
+                    json.dumps(sorted(state.fresh)),
+                    json.dumps(sorted(state.witnesses)),
+                ),
             )

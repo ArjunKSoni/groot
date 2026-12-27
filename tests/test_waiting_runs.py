@@ -286,16 +286,35 @@ async def test_only_the_run_that_waits_is_done(tmp_path: Path, given_by: str, br
     async with homes(tmp_path, "mac") as (home,):
         space = str(home.notebook.edit({"kind": "space", "title": "Lab"})["id"])
 
-        def missing(agent: Agent, web: bool) -> list[str]:
-            raise ToolError("Install it first")
-
-        asking = agents.Runs(home.notebook, None, "mac-data", waits=lambda: True, how=missing)
+        asking = agents.Runs(home.notebook, None, "mac-data", waits=lambda: True, how=_missing)
         run = await asking.start("claude", "Prices", space, "prices", False, ".", [])
         doing = agents.Runs(home.notebook, None, "pi-data", how=lambda *_: ["never"])
 
         # Act & Assert
         with pytest.raises(ToolError, match="isn't the run that waits"):
             doing.take(run["id"], given_by, json.dumps({"brief": brief}))
+
+
+async def test_a_run_nobody_confirmed_is_refused(tmp_path: Path) -> None:
+    # Arrange: it waits in the notebook, but the user said yes to something else.
+    async with desks(tmp_path) as (at, space):
+        pi, mac = at["pi"], at["mac"]
+        await pi.start(space, brief="something else")
+        run = await agents.Runs(
+            pi.home.notebook, None, "pi-data", waits=lambda: True, how=_missing
+        ).start("claude", "Prices", space, "prices", False, ".", [])
+        mac.installed.add("claude")
+        asked = {"ask": "run", "id": run["id"], "prompt": json.dumps({"brief": "prices"})}
+
+        # Act
+        reply = await pi.home.devices.ask(await mac.home.sync.id(), asked, wait=5)
+
+    # Assert
+    assert reply == {"refused": "doesn't see that you said yes to that"}
+
+
+def _missing(agent: Agent, web: bool) -> list[str]:
+    raise ToolError("Install it first")
 
 
 async def test_a_run_that_is_not_in_the_notebook_is_refused(tmp_path: Path) -> None:

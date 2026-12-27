@@ -4,19 +4,31 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from groot.config import Settings
+from groot.llm import chatgpt_auth
 from groot.memory.shared import ProfileFile
 from groot.shared_settings import SettingsFile
 from groot.storage.shared import Folder, JsonFile, SharedFile, WholeFile
+from groot.tools import oauth
 from groot.tools.shared import ServersFile
+from groot.voice.speaker.file import VoiceprintFile
 
 SETTING, SERVER, PROFILE = SettingsFile.kind, ServersFile.kind, ProfileFile.kind
+VOICEPRINT = VoiceprintFile.kind
 CHATGPT, GOOGLE, GOOGLE_FILES, SERVER_SIGN_IN = "chatgpt", "google", "google files", "mcp sign-in"
 # What opens the user's accounts: it stays with the devices that belong together.
 SIGN_INS = (CHATGPT, GOOGLE, GOOGLE_FILES, SERVER_SIGN_IN)
-# Those that change with each renewal, so that only one device may do it.
-RENEWED = (CHATGPT, SERVER_SIGN_IN)
 # Google's access can be had by each device for itself, with the one sign-in.
 ACCESS = ("access_token", "expires_at")
+# How the names of the files with a sign-in to a server end.
+TOKENS = ".json"
+
+
+def renewed_as(kind: str, key: str) -> str | None:
+    """The name a sign-in is renewed by (core/signins.py), if it changes with each renewal,
+    so that only one device may do it."""
+    if kind == CHATGPT:
+        return chatgpt_auth.SIGN_IN
+    return oauth.renewed_as(key.removesuffix(TOKENS)) if kind == SERVER_SIGN_IN else None
 
 
 def shared_files(settings: Settings, env: Path) -> Sequence[SharedFile]:
@@ -28,7 +40,8 @@ def shared_files(settings: Settings, env: Path) -> Sequence[SharedFile]:
         JsonFile(CHATGPT, settings.chatgpt_auth_path, own=("host_id",)),
         JsonFile(GOOGLE, settings.google_token_path, passing=ACCESS),
         JsonFile(GOOGLE_FILES, settings.google_files_token_path, passing=ACCESS),
-        Folder(SERVER_SIGN_IN, settings.mcp_auth_dir, ".json"),
+        Folder(SERVER_SIGN_IN, settings.mcp_auth_dir, TOKENS),
+        VoiceprintFile(settings.voice_id_path),
         # Which messages were answered: another device goes on from there.
         WholeFile("discord-seen", settings.discord_seen_path),
     ]

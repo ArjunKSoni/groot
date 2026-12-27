@@ -86,6 +86,8 @@ class Claim(_Frozen):
     term: int = Field(ge=0, le=2**53)
     holder: str = Field(max_length=32)
     stale: bool = False
+    # Which sign-ins it has the newest of all the same.
+    fresh: tuple[Annotated[str, Field(max_length=200)], ...] = Field(default=(), max_length=200)
     # Seconds since that device was in touch with it. None: it wasn't.
     seen_ago: float | None = Field(default=None, ge=0)
 
@@ -177,8 +179,9 @@ class Follower:
     def caught_up(self, device: str) -> None:
         """All that a device has is here now."""
 
-    def signed_in(self) -> None:
-        """The user signed in to one of their accounts on this device."""
+    def signed_in(self, kind: str) -> None:
+        """The user signed in to one of their accounts on this device: the one renewed by
+        that name (core/signins.py)."""
 
     def dropped(self, device: str) -> None:
         """A device is no longer one of the user's."""

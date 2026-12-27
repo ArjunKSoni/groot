@@ -35,7 +35,7 @@ class SignIns:
         self._how[kind] = how
 
     async def renewed_elsewhere(self, kind: str) -> bool:
-        if self._master.may_renew():
+        if self._master.may_renew(kind):
             return False
         renews = next((d for d in self._devices.others() if d.here == self._master.holder), None)
         if renews is None:
@@ -51,11 +51,15 @@ class SignIns:
         await self._fetch(renews.id)
         return True
 
+    def certain(self) -> bool:
+        return len(self._devices.live()) == len(self._devices.others())
+
     async def _answer(self, device: str, message: Message) -> Message:
-        how = self._how.get(str(message.get("kind")))
+        kind = str(message.get("kind"))
+        how = self._how.get(kind)
         if how is None:
             raise DeviceError("it isn't used there")
-        if not self._master.may_renew():
+        if not self._master.may_renew(kind):
             raise DeviceError("it doesn't for now; try again in a minute")
         try:
             await how()

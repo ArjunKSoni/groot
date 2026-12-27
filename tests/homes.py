@@ -29,7 +29,7 @@ NOW = datetime(2027, 1, 4, 9, 0, tzinfo=UTC)
 
 
 class Home:
-    def __init__(self, network: Network, folder: Path, name: str) -> None:
+    def __init__(self, network: Network, folder: Path, name: str, here: str | None = None) -> None:
         self.name = name
         self.network = network
         data = folder / name
@@ -47,7 +47,7 @@ class Home:
         TraceLog(self.settings.trace_db_path).close()
         self.changed: list[str] = []
         self.restarts = 0
-        self.devices: Devices = device(network, folder, name)
+        self.devices: Devices = device(network, folder, name, here=here)
         self.sync = self.new_sync()
         self.master = Master(
             self.devices,

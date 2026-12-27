@@ -578,6 +578,7 @@ class Settings(BaseSettings):
         section="Voice ID",
         scope="client",
         help="Only answer your voice in conversation mode. Set up with groot voice-id learn.",
+        here=True,
     )
     voice_arm_at_start: bool = setting(
         False,

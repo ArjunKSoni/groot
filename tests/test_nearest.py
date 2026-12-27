@@ -160,3 +160,162 @@ async def test_a_device_alone_goes_on_with_what_it_hears(tmp_path: Path) -> None
 
     # Assert
     assert nearest.goes_on(0.5, 5.0)
+
+
+# With Voice ID, a device answers only a voice it knows
+
+
+async def heard_by(found: list[Ear], *levels: float, checks: bool = True) -> list[bool]:
+    """All of them hear the name, as loud as that."""
+    calls = [
+        asyncio.create_task(ear.nearest.called(level, WITHIN, checks=checks))
+        for ear, level in zip(found, levels, strict=True)
+    ]
+    await settled(*calls)
+    for ear in found:
+        ear.window.set()
+    return await asyncio.gather(*calls)
+
+
+async def test_one_that_knows_the_voice_answers_when_the_nearer_one_does_not(
+    tmp_path: Path,
+) -> None:
+    # Arrange
+    async with ears(tmp_path, "mac", "pi") as (_, (mac, pi)):
+        await heard_by([mac, pi], 0.2, 0.7)
+
+        # Act: the mac is done first, and waits for what the pi makes of it.
+        standing_in = asyncio.create_task(mac.nearest.recognized(True))
+        await settled()
+        waited = not standing_in.done()
+        refused = await pi.nearest.recognized(False)
+
+        # Assert
+        assert waited
+        assert not refused
+        # As soon as the other one is done.
+        assert await asyncio.wait_for(standing_in, 1)
+
+
+async def test_the_nearer_one_answers_a_voice_that_both_know(tmp_path: Path) -> None:
+    # Arrange
+    async with ears(tmp_path, "mac", "pi") as (_, (mac, pi)):
+        await heard_by([mac, pi], 0.2, 0.7)
+
+        # Act
+        answers = await asyncio.gather(*(ear.nearest.recognized(True) for ear in (mac, pi)))
+
+    # Assert
+    assert answers == [False, True]
+
+
+async def test_nobody_answers_a_voice_that_nobody_knows(tmp_path: Path) -> None:
+    # Arrange
+    async with ears(tmp_path, "mac", "pi") as (_, found):
+        await heard_by(found, 0.2, 0.7)
+
+        # Act
+        answers = await asyncio.gather(*(ear.nearest.recognized(False) for ear in found))
+
+    # Assert
+    assert answers == [False, False]
+
+
+async def test_of_two_that_know_the_voice_the_nearer_one_stands_in(tmp_path: Path) -> None:
+    # Arrange
+    async with ears(tmp_path, "mac", "pi", "desk") as (_, found):
+        await heard_by(found, 0.2, 0.7, 0.4)
+
+        # Act
+        answers = await asyncio.gather(
+            *(
+                ear.nearest.recognized(knows)
+                for ear, knows in zip(found, (True, False, True), strict=True)
+            )
+        )
+
+    # Assert
+    assert answers == [False, False, True]
+
+
+async def test_a_nearer_one_that_knows_nobody_answers_everybody(tmp_path: Path) -> None:
+    # Arrange: the pi has Voice ID off.
+    async with ears(tmp_path, "mac", "pi") as (_, (mac, pi)):
+        calls = [
+            asyncio.create_task(mac.nearest.called(0.2, WITHIN, checks=True)),
+            asyncio.create_task(pi.nearest.called(0.7, WITHIN)),
+        ]
+        await settled(*calls)
+        mac.window.set()
+        pi.window.set()
+        await asyncio.gather(*calls)
+
+        # Act
+        answers = await asyncio.wait_for(mac.nearest.recognized(True), 1)
+
+    # Assert
+    assert not answers
+
+
+async def test_one_that_never_says_what_it_made_of_the_voice_counts_as_answering(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    monkeypatch.setattr("groot.core.nearest.VERDICT_SECONDS", 0.01)
+    async with ears(tmp_path, "mac", "pi") as (_, (mac, pi)):
+        await heard_by([mac, pi], 0.2, 0.7)
+
+        # Act
+        answers = await mac.nearest.recognized(True)
+
+    # Assert
+    assert not answers
+
+
+async def test_one_that_heard_it_late_stands_in_for_the_one_that_answers(tmp_path: Path) -> None:
+    # Arrange
+    async with ears(tmp_path, "mac", "pi") as (time, (mac, pi)):
+        mac.window.set()
+        await mac.nearest.called(0.2, WITHIN, checks=True)
+        time[0] += 1.5
+        await pi.nearest.called(0.9, WITHIN, checks=True)
+        await mac.nearest.recognized(False)
+
+        # Act
+        answers = await pi.nearest.recognized(True)
+
+    # Assert
+    assert answers
+
+
+async def test_one_that_answers_goes_on_though_another_heard_it_louder_but_late(
+    tmp_path: Path,
+) -> None:
+    # Arrange
+    async with ears(tmp_path, "mac", "pi") as (time, (mac, pi)):
+        mac.window.set()
+        await mac.nearest.called(0.2, WITHIN, checks=True)
+        time[0] += 1.5
+        await pi.nearest.called(0.9, WITHIN, checks=True)
+
+        # Act
+        answers = await asyncio.gather(*(ear.nearest.recognized(True) for ear in (mac, pi)))
+
+    # Assert
+    assert answers == [True, False]
+
+
+async def test_one_that_refused_a_voice_does_not_hold_up_the_next_call(tmp_path: Path) -> None:
+    # Arrange
+    async with ears(tmp_path, "mac", "pi") as (time, (mac, pi)):
+        mac.window.set()
+        pi.window.set()
+        await mac.nearest.called(0.9, WITHIN, checks=True)
+        await mac.nearest.recognized(False)
+        time[0] += 1
+
+        # Act: the user has gone to the pi and calls again.
+        answers = await pi.nearest.called(0.95, WITHIN, checks=True)
+
+    # Assert
+    assert answers

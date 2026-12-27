@@ -3,14 +3,14 @@
 import random
 import sqlite3
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from groot.errors import SyncError
-from groot.storage.sync import Applied, SyncedDatabase, Table
+from groot.storage.sync import Applied, Lost, SyncedDatabase, Table, by_age, size_of
 
 SCHEMA = """
 CREATE TABLE notes (id TEXT PRIMARY KEY, text TEXT NOT NULL, due TEXT, nudges INTEGER);
@@ -534,17 +534,117 @@ def test_emptied_for_joining_it_says_nothing_of_it(a: Copy, b: Copy) -> None:
     assert a.rows(NOTES) == b.rows(NOTES) == [("1", "milk", None, 0)]
 
 
-def test_old_deletions_of_a_log_are_forgotten(a: Copy) -> None:
+def test_what_one_device_drops_for_its_age_stays_on_the_others(a: Copy, b: Copy) -> None:
     # Arrange
     a.join()
+    b.join()
     a.do("INSERT INTO log (id, words) VALUES (1, 'hello')")
-    a.do("DELETE FROM log")
+    b.pull(a)
 
     # Act
-    a.synced.forget_deletions(("log",), before=time.time() + 1)
+    with b.db, by_age(b.db):
+        b.db.execute("DELETE FROM log")
+    b.do("INSERT INTO log (id, words) VALUES (2, 'later')")
+    together(a, b)
+
+    # Assert: nothing is noted of it either, and a device that starts again doesn't take
+    # it for deleted.
+    b.join()
+    together(a, b)
+    assert a.rows("SELECT id FROM log") == [(1,), (2,)]
+    assert b.rows("SELECT id FROM log") == [(2,)]
+    assert b.synced.deleted(0) == []
+
+
+def test_what_belongs_to_something_deleted_goes_whenever_that_is_heard_of(a: Copy, b: Copy) -> None:
+    # Arrange: the page comes first, and the space it was in was never here.
+    a.join()
+    b.join()
+    a.do("INSERT INTO spaces (id, title) VALUES ('1', 'House')")
+    a.do("INSERT INTO pages VALUES ('1', 1, 'Roof')")
+    first = a.synced.changes("", 0)
+    a.do("PRAGMA foreign_keys = OFF")
+    a.do("DELETE FROM spaces")
+    second = a.synced.changes(first.epoch, first.upto)
+    child = first.model_copy(update={"rows": first.rows[1:]})
+
+    # Act
+    b.synced.apply("a", child, peer_has=("", 0))
+    there = b.rows("SELECT space FROM pages")
+    b.synced.apply("a", second, peer_has=("", 0))
 
     # Assert
-    assert a.rows("SELECT * FROM _sync_rows") == []
+    assert there == [("1",)]
+    assert b.rows("SELECT space FROM pages") == []
+
+
+def test_something_replaced_is_handed_back_though_it_comes_on_a_later_page(
+    a: Copy, b: Copy, c: Copy
+) -> None:
+    # Arrange: the first thing b hears of c's is later than the text that lost.
+    for copy in (a, b, c):
+        copy.join()
+    c.do("INSERT INTO notes VALUES ('1', 'milk', NULL, 0)")
+    together(a, b, c)
+    c.do("UPDATE notes SET text = '2 milks' WHERE id = '1'")
+    old = c.synced.changes(*a.synced.cursor("c"))
+    c.do("INSERT INTO notes VALUES ('2', 'bread', NULL, 0)")
+    both = c.synced.changes(*a.synced.cursor("c"))
+    newer = both.model_copy(update={"rows": [r for r in both.rows if r not in old.rows]})
+    b.do("UPDATE notes SET text = 'no milk' WHERE id = '1'")
+    a.synced.apply("c", newer, peer_has=c.synced.cursor("a"))
+    a.synced.apply("c", old, peer_has=c.synced.cursor("a"))
+
+    # Act
+    found = b.pull(a, limit=1)
+
+    # Assert
+    assert [lost.value for lost in found.lost] == ["2 milks"]
+
+
+def test_what_was_replaced_is_put_aside_before_it_is_gone(a: Copy, b: Copy) -> None:
+    # Arrange
+    a.join()
+    b.join()
+    a.do("INSERT INTO notes VALUES ('1', 'milk', NULL, 0)")
+    b.pull(a)
+    a.do("UPDATE notes SET text = '2 milks' WHERE id = '1'")
+    b.do("UPDATE notes SET text = 'no milk' WHERE id = '1'")
+    page, has = b.synced.changes(*a.synced.cursor("b")), b.synced.cursor("a")
+
+    def full(lost: Sequence[Lost]) -> None:
+        raise OSError("no space")
+
+    # Act
+    with pytest.raises(OSError, match="no space"):
+        a.synced.apply("b", page, peer_has=has, keep=full)
+    there = a.rows(NOTES)
+    kept: list[Lost] = []
+    a.synced.apply("b", page, peer_has=has, keep=kept.extend)
+
+    # Assert
+    assert there == [("1", "2 milks", None, 0)]
+    assert [lost.value for lost in kept] == ["2 milks"]
+
+
+def test_a_page_is_as_long_as_it_is_on_the_way(a: Copy) -> None:
+    # Arrange: three bytes each, and escaped twice.
+    a.join()
+    for number in range(4):
+        a.do("INSERT INTO notes VALUES (?, ?, NULL, 0)", str(number), "\N{DEVANAGARI OM}" * 100)
+    for number in range(4, 8):
+        a.do("INSERT INTO notes VALUES (?, ?, NULL, 0)", str(number), "\\\n" * 100)
+
+    # Act
+    pages = [a.synced.changes("", 0, limit=1000)]
+    while pages[-1].more:
+        pages.append(a.synced.changes(pages[-1].epoch, pages[-1].upto, limit=1000))
+
+    # Assert
+    sizes = [len(page.model_dump_json().encode()) for page in pages]
+    assert sum(len(page.rows) for page in pages) == 8
+    assert all(size <= 2 * size_of(page) for size, page in zip(sizes, pages, strict=True))
+    assert max(len(page.rows) for page in pages) == 2
 
 
 EVERYTHING = {

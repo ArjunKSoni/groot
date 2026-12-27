@@ -28,8 +28,8 @@ from groot.errors import DeviceError, DeviceRemoved, DeviceUnknown, DeviceUnreac
 log = logging.getLogger(__name__)
 
 ALPN = b"groot/devices/1"
-# The longest question or answer, in bytes.
-LIMIT = 4 * 1024 * 1024
+# The longest question or answer, in bytes: the longest document there can be fits.
+LIMIT = 16 * 1024 * 1024
 # Seconds a device that connects has to show its key, and to finish a question.
 GREETING_SECONDS = 10.0
 READING_SECONDS = 60.0
@@ -72,6 +72,8 @@ class IrohLine:
         self._id = str(endpoint.id())
         self._connections: dict[str, iroh.Connection] = {}
         self._dialing: dict[str, asyncio.Lock] = {}
+        # Devices that were removed: what was on its way to one isn't sent again.
+        self._gone: set[str] = set()
         self._tasks: set[asyncio.Task[Any]] = set()
         self._greeting = asyncio.Semaphore(GREETINGS_AT_ONCE)
         self._relay_up = self._spawn(self._endpoint.online()) if relayed else None
@@ -110,6 +112,8 @@ class IrohLine:
         try:
             async with asyncio.timeout(wait):
                 for attempt in range(2):
+                    if device in self._gone:
+                        break
                     connection, fresh = await self._connection(device, contact)
                     try:
                         return await self._exchange(connection, packed)
@@ -125,9 +129,11 @@ class IrohLine:
         raise DeviceUnreachable("the device is out of reach")
 
     def hang_up(self, device: str) -> None:
+        """For good. It isn't told why here: it hears that when it calls again, and only
+        then is it known that it has."""
+        self._gone.add(device)
         if (connection := self._connections.pop(device, None)) is not None:
-            code, _ = _TURNED_AWAY[Admission.REMOVED]
-            connection.close(code, Admission.REMOVED.value.encode())
+            connection.close(_BYE, b"")
 
     async def close(self) -> None:
         for connection in self._connections.values():
@@ -151,6 +157,9 @@ class IrohLine:
                 iroh.EndpointId.from_string(device), contact.relay or None, list(contact.addresses)
             )
             connection = await self._endpoint.connect(address, ALPN)
+            if device in self._gone:
+                connection.close(_BYE, b"")
+                raise DeviceUnreachable("the device was removed")
             self._keep(device, connection)
             return connection, True
 
@@ -270,7 +279,10 @@ def _refusal(connection: iroh.Connection) -> DeviceError | None:
 
 
 def _packed(message: Message) -> bytes:
-    packed = json.dumps(message, ensure_ascii=False).encode()
+    try:
+        packed = json.dumps(message, ensure_ascii=False).encode()
+    except UnicodeEncodeError:
+        raise DeviceError("there is something in that text that can't be sent") from None
     if len(packed) > LIMIT:
         raise DeviceError("that is too much to send to another device at once")
     return packed
@@ -279,7 +291,7 @@ def _packed(message: Message) -> bytes:
 def _unpacked(packed: bytes) -> Message:
     try:
         message = json.loads(packed)
-    except ValueError:
+    except (ValueError, RecursionError):
         message = None
     if not isinstance(message, dict):
         raise DeviceError("a device said something unreadable; one may need an update")

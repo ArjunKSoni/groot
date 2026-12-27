@@ -1,13 +1,43 @@
 // Voice ID enrollment runs in the local CLI. Only prompts and status reach the pane.
 import SwiftUI
 
-private struct VoiceIDStatus: Decodable {
+struct VoiceIDStatus: Decodable {
     struct Input: Decodable, Identifiable {
         let id, name, mode, date: String
+        /// The device it was learned on. Empty: this Mac.
+        let device: String
+        /// It sounds like somebody else than what is known here, so it doesn't count.
+        let apart: Bool
     }
     let enabled, learned: Bool
     let current, mode, error: String
     let inputs: [Input]
+    /// What to know before the voice is forgotten.
+    let forgetting: String
+
+    /// "In use · Learned 2026-12-28", "Learned 2026-12-28 on Pi · Sounds like somebody else".
+    func detail(_ mic: Input) -> String {
+        let inUse = learned && mic.device.isEmpty && mic.name == current && mic.mode == mode
+        let place = mic.device.isEmpty ? "" : " on \(mic.device)"
+        return (inUse ? "In use · " : "") + "Learned \(mic.date)\(place)"
+            + (mic.apart ? " · Sounds like somebody else, so it isn’t used here" : "")
+    }
+
+    static func selfTest() -> Bool {
+        let sample = """
+            {"enabled": true, "learned": true, "current": "Built-in", "mode": "apple", "error": "", "forgetting": "It turns off.",
+            "inputs": [{"id": "a", "name": "Built-in", "mode": "apple", "date": "2026-12-28", "device": "", "apart": false},
+            {"id": "b", "name": "Built-in", "mode": "apple", "date": "2026-12-28", "device": "Pi", "apart": true}]}
+            """
+        let status = try? JSONDecoder().decode(VoiceIDStatus.self, from: Data(sample.utf8))
+        let details = status.map { status in status.inputs.map(status.detail) } ?? []
+        let checks = [
+            ("a microphone here is in use", details.first == "In use · Learned 2026-12-28"),
+            ("one learned elsewhere says where, and is never in use", details.last?.hasPrefix("Learned 2026-12-28 on Pi · Sounds") == true),
+        ]
+        for (name, ok) in checks { print("\(ok ? "ok  " : "FAIL") voice id: \(name)") }
+        return checks.allSatisfy { $0.1 }
+    }
 }
 
 struct VoiceIDPane: View {
@@ -46,8 +76,7 @@ struct VoiceIDPane: View {
                     }
                 }
                 ForEach(status.inputs) { mic in
-                    let active = status.learned && mic.name == status.current && mic.mode == status.mode
-                    input(mic.name, mic.mode, (active ? "In use · " : "") + "Learned " + mic.date) {
+                    input(mic.name, mic.mode, status.detail(mic)) {
                         if status.inputs.count > 1 {
                             Button("Remove") { run("remove", mic.id) }.buttonStyle(.secondary)
                         }
@@ -80,7 +109,7 @@ struct VoiceIDPane: View {
             Button("Forget", role: .destructive) { run("forget") }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Voice ID will turn off. Anyone nearby can then use conversation mode.")
+            Text(status?.forgetting ?? "")
         }
     }
 

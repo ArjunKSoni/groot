@@ -308,7 +308,8 @@ struct DevicesPane: View {
         } message: { _ in
             Text(
                 "Your other devices stop talking to it at once. One you still have erases what it shares once it is "
-                    + "back. If it’s lost, the sign-ins it has end, and you sign in again once.")
+                    + "back. If it’s lost, the sign-ins it has end, and you sign in again once. What Groot knows stays on "
+                    + "it, how your voice sounds included, as safe as that device’s own lock.")
         }
         .alert(
             "One thing left to do",

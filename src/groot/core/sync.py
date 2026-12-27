@@ -17,6 +17,7 @@ import sqlite3
 from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from json import loads
 from pathlib import Path
 from typing import Any, Literal
@@ -25,14 +26,15 @@ from pydantic import ValidationError
 
 from groot.config import Settings
 from groot.core.devices import Devices
-from groot.core.shared_files import PROFILE, RENEWED, SIGN_INS
+from groot.core.shared_files import PROFILE, SIGN_INS, renewed_as
 from groot.domain.devices import Follower, Hello, Message
 from groot.domain.sync import Cursor, Page
-from groot.errors import DeviceError, DeviceUnreachable, SyncError
+from groot.errors import DeviceCopied, DeviceError, DeviceUnreachable, SyncError
 from groot.settings_catalog import banners, change
 from groot.shared_settings import checked, move_back, move_out, only_here
 from groot.storage.shared import STORE, Kept, SharedStore
-from groot.storage.sync import Lost, SyncedDatabase
+from groot.storage.sync import Lost, SyncedDatabase, size_of
+from groot.storage.this_device import another_device
 
 log = logging.getLogger(__name__)
 
@@ -40,14 +42,16 @@ log = logging.getLogger(__name__)
 type Joining = Literal["add", "replace"]
 
 PULL, NEWS, FILE = "pull", "news", "file"
-# Seconds between two looks for changes, while another device is there.
+# Seconds between two looks for changes, while another device is there, and how many times
+# longer it takes while none is.
 LOOK_EVERY = 0.5
+ALONE_FOR_NOW = 10
 # Seconds an answer may take, and how long a device is left alone that was just asked.
-PULL_SECONDS = 30.0
+PULL_SECONDS = 90.0
 NEWS_SECONDS = 5.0
 ASK_AGAIN_AFTER = timedelta(seconds=9)
-# About how much one answer holds, in characters and in bytes of a file.
-REPLY_CHARS = 400_000
+# About how much one answer holds, in bytes, and how much of a file.
+REPLY_BYTES = 400_000
 FILE_CHUNK = 1_000_000
 NOTEBOOK, JOURNAL, TRACE = "notebook", "journal", "trace"
 BACKUPS = "backups"
@@ -58,19 +62,6 @@ OF_THE_USER = {
     NOTEBOOK: "entries",
     "toolbox": "tools",
     JOURNAL: "entries",
-}
-# What every device drops by itself once it is old.
-AGED = {
-    "groot": (
-        "alerted_messages",
-        "briefings",
-        "pending_actions",
-        "write_log",
-        "told",
-        "preparation",
-    ),
-    JOURNAL: ("entries",),
-    TRACE: ("requests", "steps"),
 }
 NEEDS_UPDATE = "it has another version of Groot; update both to share data again"
 
@@ -171,6 +162,13 @@ class Sync(Follower):
         try:
             device = await self._devices.join(code, self._prepare)
             await self._first_copy(device)
+        except DeviceCopied as exc:
+            await asyncio.to_thread(another_device, self._settings.data_dir)
+            self._restart()
+            raise DeviceCopied(
+                f"{exc}. It has one of its own now, and Groot starts again: use the code once "
+                "more in a few seconds"
+            ) from None
         finally:
             self._newcomer = None
 
@@ -236,11 +234,6 @@ class Sync(Follower):
         for backup in self.backups():
             if datetime.fromtimestamp(backup.stat().st_mtime, UTC) < before:
                 shutil.rmtree(backup)
-        if self._attached:
-            for name, tables in AGED.items():
-                if (db := self._databases.get(name)) is not None:
-                    # What is older than this, a device that comes back drops by itself.
-                    db.forget_deletions(tables, before=(before - retention).timestamp())
 
     def delete_backups(self) -> None:
         shutil.rmtree(self._settings.data_dir / BACKUPS, ignore_errors=True)
@@ -282,7 +275,7 @@ class Sync(Follower):
             # It is about to get everything (`join`).
             return
         asked = self._asked.get(device)
-        if asked is None or self._clock() - asked >= ASK_AGAIN_AFTER:
+        if asked is None or not timedelta() <= self._clock() - asked < ASK_AGAIN_AFTER:
             self._pull_soon(device)
 
     def dropped(self, device: str) -> None:
@@ -341,8 +334,11 @@ class Sync(Follower):
         if self._newcomer == "replace":
             shutil.rmtree(self._settings.workspace_files, ignore_errors=True)
         self._shape = "-".join(f"{name}:{db.shape()}" for name, db in self._databases.items())
-        self._swept = {name: db.upto() for name, db in self._databases.items()}
-        self._told = dict(self._swept)
+        self._told = {name: db.upto() for name, db in self._databases.items()}
+        # From the start: Groot may have stopped before it was done with that.
+        self._swept = dict.fromkeys(self._databases, 0)
+        for name in self._databases:
+            self._sweep(name)
 
     def _detach(self) -> None:
         self._attached = False
@@ -388,7 +384,8 @@ class Sync(Follower):
             shutil.copytree(self._settings.workspace_files, folder / "workspace-files")
 
     def _backup_folder(self) -> Path:
-        return self._settings.data_dir / BACKUPS / self._clock().strftime("%Y-%m-%d-%H%M%S")
+        at = self._clock().astimezone(self._settings.tz)
+        return self._settings.data_dir / BACKUPS / at.strftime("%Y-%m-%d-%H%M%S")
 
     async def _first_copy(self, device: str) -> None:
         try:
@@ -418,14 +415,14 @@ class Sync(Follower):
 
     async def _look_forever(self) -> None:
         while True:
-            await asyncio.sleep(self._look_every)
-            if not self._devices.live():
-                continue
+            # Also while nobody is there: an edit counts from when it is noticed.
+            there = bool(self._devices.live())
+            await asyncio.sleep(self._look_every * (1 if there else ALONE_FOR_NOW))
             try:
-                news, edited = await asyncio.to_thread(self._look)
-                if edited & set(RENEWED):
+                news, sign_ins = await asyncio.to_thread(self._look)
+                for kind in sign_ins:
                     for follower in self._devices.followers:
-                        follower.signed_in()
+                        follower.signed_in(kind)
                 if news:
                     self._tell()
             except (SyncError, sqlite3.Error, OSError) as exc:
@@ -434,9 +431,9 @@ class Sync(Follower):
                 log.exception("looking for changes failed")
 
     def _look(self) -> tuple[bool, set[str]]:
-        """Whether anything changed here since the last look, by anyone, and the kinds of
-        files that were edited here."""
-        edited = self._shared.look()
+        """Whether anything changed here since the last look, by anyone, and by what names
+        the sign-ins are renewed that are new here."""
+        self._shared.look()
         news = False
         for name, db in self._databases.items():
             upto = db.upto()
@@ -444,7 +441,8 @@ class Sync(Follower):
                 news = True
                 self._told[name] = upto
                 self._sweep(name)
-        return news, edited
+        edited = (renewed_as(kind, key) for kind, key in self._shared.edited())
+        return news, {sign_in for sign_in in edited if sign_in}
 
     def _sweep(self, name: str) -> None:
         """What was deleted takes with it all that was kept of it."""
@@ -535,8 +533,8 @@ class Sync(Follower):
             if db is None:
                 raise SyncError(f"there is no shared {name[:40]!r} here")
             folders = self._folders() if name == NOTEBOOK else set()
-            came = db.apply(device, page, peer_has=has.get(name, ("", 0)))
-            self._shared.keep(came.lost, at=self._clock().astimezone(UTC).isoformat())
+            keep = partial(self._shared.keep, at=self._clock().astimezone(UTC).isoformat())
+            came = db.apply(device, page, peer_has=has.get(name, ("", 0)), keep=keep)
             self._sweep(name)
             if name == NOTEBOOK:
                 for gone in folders - self._folders():
@@ -564,7 +562,7 @@ class Sync(Follower):
 
     def _pages(self, device: str, at: dict[str, Cursor]) -> Message:
         pages: dict[str, Any] = {}
-        left, more = REPLY_CHARS, False
+        left, more = REPLY_BYTES, False
         for name, db in self._databases.items():
             if left <= 0:
                 more = True
@@ -572,12 +570,7 @@ class Sync(Follower):
             page = db.changes(*at.get(name, ("", 0)), limit=left)
             if page.rows or page.more or page.upto != at.get(name, ("", 0))[1]:
                 pages[name] = page.model_dump(mode="json")
-                left -= sum(
-                    len(value) if isinstance(value, str) else 8
-                    for row in page.rows
-                    for part in row.parts.values()
-                    for value in part.values.values()
-                )
+                left -= size_of(page)
             more = more or page.more
         return {"shape": self._shape, "pages": pages, "has": self._cursors(device), "more": more}
 

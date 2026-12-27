@@ -462,3 +462,44 @@ def test_a_clean_interrupt_can_match_when_the_replay_is_mixed() -> None:
 
     # Assert
     assert (length, score) == (1.0, 1.0)
+
+
+def test_a_voice_learned_on_another_device_counts_while_this_one_listens(
+    ear: Ear, settings: Settings
+) -> None:
+    # Arrange
+    elsewhere = Mic("another-device", "Desk", "apple")
+    profile = load(settings)
+    profile.learn(elsewhere, unit(FIRST + OTHER * 0.2))
+    before = ear.verifier.profile
+
+    # Act
+    save(settings, profile)
+    ear.verifier.validate()
+
+    # Assert
+    assert elsewhere in ear.verifier.learned
+    assert not np.array_equal(ear.verifier.profile, before)
+
+
+def test_a_voice_forgotten_on_another_device_is_known_no_more_while_this_one_listens(
+    ear: Ear, settings: Settings
+) -> None:
+    # Arrange
+    ear.hear(sound(OWNER, 2), hum(0.4, 0))
+
+    # Act
+    settings.voice_id_path.unlink()
+
+    # Assert
+    with pytest.raises(VoiceError, match="learn"):
+        ear.check.finish()
+
+
+def test_a_damaged_voiceprint_from_elsewhere_lets_nobody_in(ear: Ear, settings: Settings) -> None:
+    # Arrange
+    settings.voice_id_path.write_text("{")
+
+    # Act & Assert
+    with pytest.raises(VoiceError):
+        ear.verifier.validate()

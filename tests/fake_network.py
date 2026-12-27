@@ -38,15 +38,30 @@ class Network:
         # Pairs that can't reach each other, though others reach both.
         self.apart: list[set[str]] = []
         self.now = START
+        # Seconds that went by, whatever the clock says.
+        self.passed = 0.0
         # Questions on their way.
         self.asking = 0
+        # Who asked whom, and a future that is done once one of the two hangs up on the other.
+        self.open_asks: list[tuple[str, str, asyncio.Future[None]]] = []
+        self.answering: set[asyncio.Future[Any]] = set()
         # Set, and replaced, whenever time goes on.
         self.moved = asyncio.Event()
 
+    def set_clock(self, **by: float) -> None:
+        self.now += timedelta(**by)
+
     def later(self, **time: float) -> None:
         self.now += timedelta(**time)
+        self.passed += timedelta(**time).total_seconds()
         moved, self.moved = self.moved, asyncio.Event()
         moved.set()
+
+    def answered(self, answering: "asyncio.Future[Any]") -> None:
+        self.answering.discard(answering)
+        if not answering.cancelled():
+            # Read, so that one whose asker has gone isn't complained about.
+            answering.exception()
 
     async def open(self, key: bytes, answers: Answers) -> "FakeLine":
         line = FakeLine(self, key.hex(), answers)
@@ -59,6 +74,9 @@ class FakeLine:
         self.id = device
         self.answers = answers
         self.asked: list[tuple[str, Any]] = []
+        self.hung_up: set[str] = set()
+        # Whom it has a connection to.
+        self._called: set[str] = set()
         self._network = network
 
     async def contact(self) -> Contact:
@@ -85,16 +103,44 @@ class FakeLine:
             case Admission.UNKNOWN:
                 raise DeviceUnknown("unknown")
             case Admission.YES:
-                # Over JSON, as between machines.
-                try:
-                    reply = await other.answers.answer(self.id, json.loads(json.dumps(message)))
-                except DeviceError as exc:
-                    raise DeviceError(str(exc)) from None
-                sent: dict[str, Any] = json.loads(json.dumps(reply))
-                return sent
+                return await self._exchange(other, device, message)
+
+    async def _exchange(
+        self, other: "FakeLine", device: str, message: dict[str, Any]
+    ) -> dict[str, Any]:
+        fresh = device not in self._called
+        self._called.add(device)
+        cut: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        entry = (self.id, device, cut)
+        self._network.open_asks.append(entry)
+        # Over JSON, as between machines. What is asked goes on over there if the line is cut.
+        answering = asyncio.ensure_future(
+            other.answers.answer(self.id, json.loads(json.dumps(message)))
+        )
+        self._network.answering.add(answering)
+        answering.add_done_callback(self._network.answered)
+        either: set[asyncio.Future[Any]] = {answering, cut}
+        try:
+            await asyncio.wait(either, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            self._network.open_asks.remove(entry)
+        if cut.done():
+            if fresh or device in self.hung_up:
+                raise DeviceUnreachable("out of reach")
+            # The other one may have restarted: called once more.
+            self._called.discard(device)
+            return await self._ask(device, message)
+        try:
+            sent: dict[str, Any] = json.loads(json.dumps(answering.result()))
+        except DeviceError as exc:
+            raise DeviceError(str(exc)) from None
+        return sent
 
     def hang_up(self, device: str) -> None:
-        pass
+        self.hung_up.add(device)
+        for asker, asked, cut in self._network.open_asks:
+            if {asker, asked} == {device, self.id} and not cut.done():
+                cut.set_result(None)
 
     async def close(self) -> None:
         self._network.lines.pop(self.id, None)
@@ -124,6 +170,7 @@ def device(
     battery: bool = False,
     can_lead: bool = True,
     shows: bool = False,
+    here: str | None = None,
 ) -> Devices:
     """A device with a data folder of its own. It only asks around when told to."""
     data = folder / name
@@ -138,7 +185,7 @@ def device(
         key_path=data / "device-key",
         name=name,
         system=system,
-        here=f"{name}-data",
+        here=here or f"{name}-data",
         battery=lambda: battery,
         leads=can_lead,
         shows=shows,

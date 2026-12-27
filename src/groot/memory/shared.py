@@ -12,6 +12,7 @@ from groot.memory.profile import (
     is_learned_heading,
     learned_lines,
 )
+from groot.storage.files import write_private
 
 BY_HAND = "by hand"
 FACT = "fact "
@@ -54,7 +55,7 @@ class ProfileFile:
             text = "" if BY_HAND in self.read() else _UNWRITTEN
         if facts:
             text += "\n\n" + "\n".join([LEARNED_HEADING, *facts])
-        self._path.write_text(text.strip() + "\n")
+        write_private(self._path, text.strip() + "\n")
 
     def keeps(self, key: str) -> bool:
         return key == BY_HAND

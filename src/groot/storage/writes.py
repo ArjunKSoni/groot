@@ -14,6 +14,7 @@ from datetime import datetime
 from typing import Any
 
 from groot.domain.permissions import PermissionLevel
+from groot.storage.sync import by_age
 
 
 @dataclass(frozen=True)
@@ -82,7 +83,7 @@ class WriteLog:
         ]
 
     def purge(self, before: datetime) -> int:
-        with self._conn:
+        with self._conn, by_age(self._conn):
             cursor = self._conn.execute(
                 "DELETE FROM write_log WHERE created_at < ?", (before.isoformat(),)
             )

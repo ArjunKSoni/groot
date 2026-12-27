@@ -2,21 +2,23 @@
 
 import asyncio
 import json
+import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from groot.domain.devices import Message
-from groot.errors import DeviceError, DeviceUnreachable
+from groot.errors import DeviceCopied, DeviceError, DeviceUnreachable
 from groot.memory.profile import PROFILE_TEMPLATE
 from groot.settings_catalog import change
 from groot.storage.files import write_private
 from groot.storage.sync import SyncedDatabase
-from groot.storage.synced import synced_databases
+from groot.storage.this_device import this_device
 from groot.tools.registry import ServerSpec, load_servers, save_added
-from tests.fake_network import until
-from tests.homes import NOW, homes, same_todos
+from tests.fake_network import Network, until
+from tests.homes import NOW, Home, homes, same_todos
 
 pytestmark = pytest.mark.anyio
 
@@ -245,6 +247,25 @@ async def test_forgetting_something_forgets_what_was_kept_of_it(tmp_path: Path) 
         # Assert
         await until(lambda: mac.todo() == [] and mac.sync.kept() == pi.sync.kept() == [])
         assert b"2 milks" not in mac.settings.sync_path.read_bytes()
+
+
+async def test_a_copy_of_a_device_gets_an_id_of_its_own_and_can_then_join(tmp_path: Path) -> None:
+    # Arrange: the pi's data folder is a copy of the mac's.
+    network = Network()
+    mac, pi = Home(network, tmp_path, "mac"), Home(network, tmp_path, "pi", here="mac-data")
+    folder = pi.settings.data_dir
+    before = this_device(folder)
+    pi.add("Buy milk")
+
+    # Act
+    with pytest.raises(DeviceCopied, match=r"“mac”.*has one of its own now"):
+        await pi.join(mac)
+
+    # Assert
+    assert this_device(folder) != before
+    assert pi.restarts == 1
+    assert pi.todo() == ["Buy milk"]
+    assert not pi.sync.shares()
 
 
 async def test_a_removed_device_erases_what_was_shared(tmp_path: Path) -> None:
@@ -555,23 +576,49 @@ async def test_a_backup_and_replaced_texts_go_after_their_time(tmp_path: Path) -
         assert pi.sync.backups() == []
 
 
-async def test_notes_of_old_deletions_go_too(tmp_path: Path) -> None:
-    async with homes(tmp_path, "mac", "pi") as (mac, _):
+async def test_a_device_that_keeps_less_deletes_nothing_from_the_others(tmp_path: Path) -> None:
+    async with homes(tmp_path, "mac", "pi") as (mac, pi):
         # Arrange
-        mac.journal.add(NOW, "Is the garden wet?", "Yes.", tainted=False)
-        mac.journal.clear()
-        journal = next(db for db in synced_databases(mac.settings) if db.name == "journal")
         month = timedelta(days=30)
-        now = datetime.now(UTC)
-        await mac.sync.purge(now + month, month)
-        noted = len(journal.deleted(0))
+        mac.journal.add(NOW - month, "Is the garden wet?", "Yes.", tainted=False)
+        await until(lambda: len(pi.journal.since(NOW - 2 * month)) == 1)
 
         # Act
-        await mac.sync.purge(now + 3 * month, month)
+        pi.journal.purge(NOW - timedelta(days=7))
+        pi.journal.add(NOW, "Is it still?", "No.", tainted=False)
+        await until(lambda: len(mac.journal.since(NOW - 2 * month)) == 2)
 
         # Assert
-        assert (noted, len(journal.deleted(0))) == (1, 0)
-        journal.close()
+        assert [entry.said for entry in pi.journal.since(NOW - 2 * month)] == ["Is it still?"]
+
+
+async def test_deleted_words_are_gone_from_every_disk(tmp_path: Path) -> None:
+    async with homes(tmp_path, "mac", "pi") as (mac, pi):
+        # Arrange
+        space = str(mac.notebook.edit({"kind": "space", "title": "House"})["id"])
+        roof = {"kind": "document", "title": "Roof", "container": space, "body": "zanzibar"}
+        ref = str(mac.notebook.edit(roof)["id"])
+        mac.journal.add(NOW, "Is it timbuktu?", "Yes.", tainted=False)
+        await until(lambda: bool(pi.notebook.find(query="zanzibar")["entries"]))
+        await until(lambda: bool(pi.journal.search("timbuktu")))
+
+        # Act
+        mac.notebook.remove(ref)
+        mac.journal.clear()
+        await until(
+            lambda: not pi.journal.since(NOW) and not pi.notebook.find("document")["entries"]
+        )
+        await until(lambda: words_on_disk(pi, b"zanzibar", b"timbuktu") == [])
+
+        # Assert
+        assert words_on_disk(pi, b"zanzibar", b"timbuktu") == []
+
+
+def words_on_disk(home: Home, *words: bytes) -> list[str]:
+    """The files of the notebook and the journal that still hold one of them."""
+    paths = (home.settings.workspace_path, home.settings.journal_path)
+    files = [file for path in paths for file in path.parent.glob(f"{path.name}*")]
+    return [file.name for file in files if any(word in file.read_bytes() for word in words)]
 
 
 async def test_who_has_read_a_deletion_is_known_after_a_restart(tmp_path: Path) -> None:
@@ -591,3 +638,49 @@ async def test_who_has_read_a_deletion_is_known_after_a_restart(tmp_path: Path) 
 
         # Assert
         assert mac.sync.still_have("journal") == ["desk"]
+
+
+def shared_rulebook(home: Home) -> str:
+    """What Groot has taken in of the file."""
+    with closing(sqlite3.connect(home.settings.sync_path)) as conn:
+        row = conn.execute("SELECT value FROM shared WHERE kind = 'rulebook'").fetchone()
+    return str(row[0]) if row else ""
+
+
+async def test_a_file_edited_offline_keeps_the_time_of_the_edit(tmp_path: Path) -> None:
+    async with homes(tmp_path, "mac", "pi") as (mac, pi):
+        # Arrange: what the mac edits while nobody is there is older than what the pi does.
+        await pi.go_away()
+        mac.network.later(minutes=5)
+        rulebook = mac.settings.rulebook_path
+        rulebook.write_text("# older")
+        await until(lambda: shared_rulebook(mac) == "# older")
+        await asyncio.sleep(0.02)
+        pi.settings.rulebook_path.write_text("# newer")
+        await until(lambda: shared_rulebook(pi) == "# newer")
+
+        # Act
+        pi.network.away.clear()
+        await pi.meet()
+        await mac.meet()
+
+        # Assert
+        await until(lambda: rulebook.read_text() == "# newer")
+        assert pi.settings.rulebook_path.read_text() == "# newer"
+
+
+async def test_a_clock_set_back_does_not_stop_the_asking(tmp_path: Path) -> None:
+    async with homes(tmp_path, "mac", "pi") as (mac, pi):
+        # Arrange: what the pi says about its news is lost.
+        mac.network.later(hours=-1)
+        mac.network.apart.append({await mac.sync.id(), await pi.sync.id()})
+        pi.add("Buy milk")
+        await until(lambda: mac.network.asking == 0)
+        await asyncio.sleep(0.05)
+        mac.network.apart.clear()
+
+        # Act
+        await pi.meet()
+
+        # Assert
+        await until(lambda: mac.todo() == ["Buy milk"])

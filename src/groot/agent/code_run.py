@@ -77,10 +77,10 @@ class CodeRun:
                 error = str(exc)
         if error is not None:
             parts = [*self.notes(), error[:ERROR_CHARS], *self.shapes(), *printed]
-            return Ran(ToolOutcome(call_id, _short(parts), is_error=True))
+            return Ran(ToolOutcome(call_id, short(parts), is_error=True))
         if finished.value is None and not printed:
             shown = "Nothing came back: end with the value you want to see."
-        outcome = ToolOutcome(call_id, _short([*self.notes(), shown, *printed]))
+        outcome = ToolOutcome(call_id, short([*self.notes(), shown, *printed]))
         return Ran(outcome, finished.value)
 
     def function(
@@ -184,7 +184,8 @@ def as_functions(tools: Iterable[RegisteredTool]) -> dict[str, RegisteredTool]:
     return named
 
 
-def _short(parts: Iterable[str]) -> str:
+def short(parts: Iterable[str]) -> str:
+    """No more than the model can use."""
     text = encodable("\n".join(part for part in parts if part))
     if len(text) <= ADDED_RESULT_LIMIT:
         return text

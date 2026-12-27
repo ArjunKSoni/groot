@@ -201,7 +201,7 @@ An example, with a laptop, a desktop and a mini PC:
 | --- | --- |
 | `reminders.db`, `todos.db`, `tasks.db`, `workspace.db`, `workspace-files/`, `board.db`, `toolbox.db`, `profile.md`, `rulebook.toml` | `device-id`, `device-key`, `api-token`, the list of devices itself (they tell each other) |
 | `journal.db`, `trace.db`, `groot.db` (activity, proposals, what was already sent, usage) | `helper.json`, `voice.sock`, `sandbox`, `tmp/`, `logs/`, `backups/`, `sync.db`, `known-tools.json` |
-| Settings and sign-ins (part 3), `servers.toml`, `discord-seen` | `models/`, `mail-labels.jsonl`, `bakeoff-*.md`, how the Mac app looks (text size, light or dark, where its windows are) |
+| Settings and sign-ins (part 3), `servers.toml`, `discord-seen`, `voice-id.json` | whether Voice ID is on, `models/`, `mail-labels.jsonl`, `bakeoff-*.md`, how the Mac app looks (text size, light or dark, where its windows are) |
 
 - Each store keeps its own database, as now. Copying is one mechanism beneath them that knows
   rows, never one per store: the database notes by itself which part of which row changed. Rows numbered by a counter (`journal`, `trace`, `briefings`) get an id
@@ -413,6 +413,17 @@ So phase 1 must not assume that a peer can be master, runs every tool or holds e
 - **A timer of a tool that reads a folder waits for its device** instead of skipping it.
 - **`discord-seen` goes everywhere**, so that a new master answers what was written meanwhile, once.
 - **A newcomer's banners** are turned on when the others have them. Its voice is not.
+- **Voice ID** came to Groot meanwhile. The learned voice is on every device, a row for each microphone; the switch and
+  the model stay on each. When the nearest device doesn't recognize the user, the next one that does answers.
+- **A proposal runs only where it was made, as it was made there.** The table of proposals is on every device, so another one
+  could otherwise have slipped in a row that looks confirmed. Each device remembers which it proposed itself.
+- **What grows old is no deletion.** Each device drops old rows by its own settings; the others keep theirs for as long as
+  theirs say.
+- **Signing in again clears only that sign-in**, not all that a device may have missed.
+- **Every draft of the notebook is kept** when two devices edited an entry apart, as revisions, and a file that both replaced as a
+  document beside it.
+- **Reminders don't depend on the master's banners.** They ring wherever they can be shown.
+- **A copied data folder** is told from its original when it joins, and gets an id of its own.
 
 Not tried yet: one ChatGPT sign-in renewed by one device and used by several over a day, and two devices on two
 different home networks. Both need the user's own machines and a sign-in made for the trial.

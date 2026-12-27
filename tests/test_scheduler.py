@@ -1,7 +1,6 @@
 import asyncio
 from datetime import datetime, time, timedelta
 from pathlib import Path
-from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -64,24 +63,22 @@ def test_schedules_from_settings(tmp_path: Path) -> None:
     jobs = {s.job: s for s in schedules_from(settings)}
 
     # Assert
-    assert set(jobs) == {"purge", "morning_briefing", "learn"}
+    assert set(jobs) == {
+        "purge",
+        "morning_briefing",
+        "reminders",
+        "heads_up",
+        "made_tools",
+        "learn",
+    }
     assert jobs["morning_briefing"].daily_at == time(6, 45)
 
 
-@pytest.mark.parametrize(
-    "destinations",
-    [
-        {"notify_channel": "macos"},
-        {"discord_bot_token": "token"},
-        {"notify_channel": "macos", "discord_bot_token": "token"},
-    ],
-    ids=["banners", "discord", "both"],
-)
-def test_reminders_are_checked_once_per_minute_wherever_they_go(
-    tmp_path: Path, destinations: dict[str, Any]
-) -> None:
-    # Arrange
-    settings = Settings(timezone="Asia/Kolkata", data_dir=tmp_path, _env_file=None, **destinations)
+def test_reminders_are_checked_once_per_minute(tmp_path: Path) -> None:
+    # Arrange: this device shows nothing itself, but another one may.
+    settings = Settings(
+        timezone="Asia/Kolkata", data_dir=tmp_path, notify_channel="none", _env_file=None
+    )
 
     # Act
     intervals = [s.every for s in schedules_from(settings) if s.job == "reminders"]
@@ -268,6 +265,30 @@ async def test_a_new_master_does_what_was_due_just_before(
     # Assert
     assert fired == fired_at
     assert all(since == at(9, 7, 30) for _, since in asked)
+
+
+async def test_nothing_is_looked_for_while_nobody_can_show_it() -> None:
+    # Arrange: from 7:03 on, another device can.
+    clock = FakeClock(at(9, 7, 0), until=at(9, 7, 6))
+    fired: list[datetime] = []
+
+    async def fire(event: TimerEvent) -> None:
+        fired.append(clock.now.replace(second=0))
+
+    scheduler = Scheduler(
+        fire,
+        [Schedule("reminders", every=timedelta(minutes=1))],
+        IST,
+        shows=lambda: clock.now >= at(9, 7, 3),
+        sleep=clock.sleep,
+        clock=clock,
+    )
+
+    # Act
+    await run_until(scheduler)
+
+    # Assert
+    assert fired == [at(9, 7, minute) for minute in (3, 4, 5, 6)]
 
 
 async def test_only_the_master_fires_timers_but_each_device_purges() -> None:

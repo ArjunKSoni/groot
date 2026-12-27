@@ -147,13 +147,17 @@ triggers, no notes.
    (`storage/shared.py`, `core/shared_files.py`), so they travel the same way.
 3. A device tells the others that there is something new; each asks for what came after the point it has read up to.
    Of two versions the later stays, everywhere, whatever arrives first. No device orders changes for the others.
+   A deletion is noted and reaches all, but for what a device drops for its age (`by_age`). What belonged to something deleted goes too
+   (`_mend`), and only once that deletion has been heard of: until then the rest may still be on its way.
 4. What the service read at its start and has changed since makes it start again once it has nothing to do (`core/restarts.py`).
 
 **What must happen once** (`core/master.py`)
 
 1. The master is one of the devices, for the time being. The highest term is right. The scheduler, the Discord connection and
    renewing sign-ins (`core/signins.py`) ask `leads()` or `may_renew()`.
-2. After a sleep a device does none of it until it has asked the others.
+2. After a sleep, or when its clock was set, a device does none of it until it has asked the others.
+3. A sign-in the user has just renewed by hand is known to be the newest (`MasterState.fresh`), whatever else a device missed.
+4. What devices tell each other is in UTC.
 
 **The same assistant**
 
@@ -167,7 +171,8 @@ triggers, no notes.
 1. Only the hub knows where a tool runs. A server that doesn't work here lists its tools as another device described them
    (`tools/known.py`), and `ToolHub.call` passes the call to `Elsewhere`. The loop sees no difference, so every check in `_execute` holds.
 2. The device that does it checks again: a server the user added, the same level in its own registry and, for a change, the
-   proposal the user confirmed, claimed once for good.
+   proposal the user confirmed, claimed once for good. A proposal runs only on the device that made it, as it was made
+   there (`proposed_here`): one that came from elsewhere, or was changed there, is offered as a new card.
 3. Agent runs that no device can do now wait in the notebook, and the device they were proposed on gives each out once.
 
 The store of devices belongs to the event loop: read `Devices.others()` and the like there, never in a thread.
@@ -436,6 +441,13 @@ to approve cards while Voice ID is on.
 A local CLI connection borrows the microphone during enrollment. Closing the
 connection reloads the switch and profile before listening resumes. The model
 is pinned by digest. An unavailable or changed file blocks open-mic requests.
-The model file and switch stay local. The portable profile identifies inputs by
-device ID, input name and mode. A future device sync must merge these entries
-per input and reject incompatible model versions.
+The model file and switch stay local. The profile identifies inputs by device ID,
+input name and mode, and is shared like any other file (`voice/speaker/file.py`,
+`core/shared_files.py`): a row for each input, so two devices can each learn one at
+once. An input whose voice doesn't fit the one known longest is kept apart, never
+averaged in. A running check takes up a profile that changed (`Verifier.validate`),
+and blocks when it is gone.
+
+Between devices, `core/nearest.py` hears from the runtime only `recognized` or
+`refused` (`POST /voice/heard`). A device that heard the question less loudly, and
+recognized the voice, waits for the verdict of the nearer ones and answers when all refused.

@@ -1,5 +1,6 @@
 """Sign-ins that several devices share (core/signins.py)."""
 
+import asyncio
 import json
 import time
 from collections.abc import AsyncIterator
@@ -24,15 +25,21 @@ from tests.homes import Home, homes
 pytestmark = pytest.mark.anyio
 
 
+# How a sign-in is renewed, whichever it is.
+CHATGPT = "chatgpt"
+
+
 class OpenAI:
     """Renews a sign-in once with each refresh token, as the real one does."""
 
     def __init__(self) -> None:
         self.good = "refresh-0"
+        self.asked = 0
         self.renewed = 0
         self.ended = False
 
     def answer(self, request: httpx2.Request) -> httpx2.Response:
+        self.asked += 1
         sent = {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
         if self.ended or sent["refresh_token"] != self.good:
             self.ended = True
@@ -76,8 +83,15 @@ def tokens(home: Home, openai: OpenAI) -> ChatGPTTokens:
         transport=httpx2.MockTransport(openai.answer),
         renewals=signins,
     )
-    signins.renews("chatgpt", held.access_token)
+    signins.renews(CHATGPT, held.access_token)
     return held
+
+
+async def goes_on(home: Home, seconds: float) -> None:
+    """Time passes while the devices are up."""
+    for _ in range(round(seconds / 5)):
+        home.network.later(seconds=5)
+        await asyncio.sleep(0.01)
 
 
 @asynccontextmanager
@@ -85,7 +99,7 @@ async def signed_in(folder: Path, *, expires_in: float) -> AsyncIterator[list[Ho
     async with homes(folder, "mac", "pi", joined=False) as (mac, pi):
         sign_in(mac, expires_in=expires_in)
         await pi.join(mac)
-        await until(lambda: mac.master.may_renew() and pi.master.holder == "mac-data")
+        await until(lambda: mac.master.may_renew(CHATGPT) and pi.master.holder == "mac-data")
         yield [mac, pi]
 
 
@@ -172,3 +186,66 @@ async def test_signing_in_again_on_any_device_reaches_all(tmp_path: Path) -> Non
         # Assert
         await until(lambda: stored(mac)["refresh_token"] == "new")
         assert stored(mac)["host_id"] == "host-mac"
+
+
+async def test_a_sign_in_refused_here_is_not_taken_from_a_device_that_is_away(
+    tmp_path: Path,
+) -> None:
+    async with signed_in(tmp_path, expires_in=10) as (mac, pi):
+        # Arrange: the two were cut off from each other, and the pi renewed it on its own.
+        openai = OpenAI()
+        here = tokens(mac, openai)
+        await pi.go_away()
+        await goes_on(mac, 60)
+        openai.good = "refresh-of-the-pi"
+        write_private(
+            pi.settings.chatgpt_auth_path,
+            json.dumps(stored(pi) | {"refresh_token": openai.good, "access_token": "of-the-pi"}),
+        )
+
+        # Act
+        with pytest.raises(AuthError, match="ended"):
+            await here.access_token()
+        with pytest.raises(AuthError, match="ended"):
+            await here.access_token()
+        asked = openai.asked
+        pi.network.away.clear()
+        await pi.meet()
+
+        # Assert
+        assert asked == 1
+        await until(lambda: stored(mac).get("refresh_token") == "refresh-of-the-pi")
+        assert stored(pi)["refresh_token"] == "refresh-of-the-pi"
+
+
+async def test_a_sign_in_that_has_ended_has_ended_on_every_device(tmp_path: Path) -> None:
+    async with signed_in(tmp_path, expires_in=10) as (mac, pi):
+        # Arrange
+        openai = OpenAI()
+        openai.ended = True
+
+        # Act
+        with pytest.raises(AuthError, match="ended"):
+            await tokens(mac, openai).access_token()
+
+        # Assert
+        assert "refresh_token" not in stored(mac)
+        await until(lambda: "refresh_token" not in stored(pi))
+
+
+async def test_signing_in_to_one_thing_says_nothing_about_another(tmp_path: Path) -> None:
+    async with signed_in(tmp_path, expires_in=10) as (mac, pi):
+        # Arrange: the mac can't know whether the pi has renewed something meanwhile.
+        folder = mac.settings.mcp_auth_dir
+        folder.mkdir(exist_ok=True)
+        await pi.go_away()
+        mac.network.later(hours=8)
+        await goes_on(mac, 60)
+        await until(mac.master.leads)
+
+        # Act
+        write_private(folder / "jira.json", json.dumps({"tokens": {"access_token": "new"}}))
+
+        # Assert
+        await until(lambda: mac.master.may_renew("mcp jira"))
+        assert not mac.master.may_renew(CHATGPT)

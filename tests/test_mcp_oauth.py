@@ -618,6 +618,9 @@ class Elsewhere:
     def renews(self, kind: str, how: object) -> None:
         return None
 
+    def certain(self) -> bool:
+        return True
+
     async def renewed_elsewhere(self, kind: str) -> bool:
         self.asked.append(kind)
         path = oauth.token_path(self._auth_dir, "tracker")

@@ -31,6 +31,8 @@ ON_EVERY_DEVICE = frozenset({"purge"})
 # that is looked at.
 OWED_FOR = timedelta(minutes=30)
 OWED_CHECK = timedelta(seconds=20)
+# What there is no use in looking for while nothing can show it.
+SHOWN = frozenset({"reminders", "heads_up", "made_tools"})
 
 
 @dataclass(frozen=True)
@@ -62,13 +64,11 @@ def schedules_from(settings: Settings) -> list[Schedule]:
         schedules.append(
             Schedule("mail_alerts", every=timedelta(minutes=settings.alert_interval_minutes))
         )
-    if settings.notify_destinations:
-        # Reminders and heads-ups need somewhere to arrive.
-        schedules.append(Schedule("reminders", every=REMINDER_CHECK))
-        if settings.heads_ups_per_day > 0:
-            schedules.append(Schedule("heads_up", every=HEADS_UP_CHECK))
-        if settings.make_tools:
-            schedules.append(Schedule("made_tools", every=MADE_TOOLS_CHECK))
+    schedules.append(Schedule("reminders", every=REMINDER_CHECK))
+    if settings.heads_ups_per_day > 0:
+        schedules.append(Schedule("heads_up", every=HEADS_UP_CHECK))
+    if settings.make_tools:
+        schedules.append(Schedule("made_tools", every=MADE_TOOLS_CHECK))
     if settings.learns:
         schedules.append(Schedule("learn", every=LEARN_CHECK))
     return schedules
@@ -85,16 +85,19 @@ class Scheduler:
         tz: ZoneInfo,
         *,
         leads: Callable[[], bool] = lambda: True,
+        shows: Callable[[], bool] = lambda: True,
         ran: Callable[[JobName, datetime], bool] = lambda job, since: False,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         clock: Callable[[ZoneInfo], datetime] = datetime.now,
     ) -> None:
-        """`leads` says whether this device does what must happen once, and `ran` whether
-        any of the user's devices has done a job since a time."""
+        """`leads` says whether this device does what must happen once, `shows` whether a
+        notification can arrive anywhere right now, and `ran` whether any of the user's
+        devices has done a job since a time."""
         self._fire = fire
         self._schedules = schedules
         self._tz = tz
         self._leads = leads
+        self._shows = shows
         self._ran = ran
         self._running: dict[JobName, asyncio.Task[None]] = {}
         # Daily jobs this device couldn't do when they were due: since when they were, and
@@ -123,6 +126,8 @@ class Scheduler:
                     await self._sleep(min(wait, MAX_NAP.total_seconds()))
                     continue
                 due[schedule] = schedule.next_after(self.now())
+                if schedule.job in SHOWN and not self._shows():
+                    continue
                 if schedule.job not in ON_EVERY_DEVICE and not self._leads():
                     if self._still_owed(schedule, when):
                         due[schedule] = self.now() + OWED_CHECK

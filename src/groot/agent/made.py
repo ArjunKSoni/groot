@@ -20,7 +20,7 @@ from enum import Enum, auto
 from typing import Any
 
 from groot.agent.code import described
-from groot.agent.code_run import HANDS_ON, Call, CodeRun, Function, Ran, as_functions
+from groot.agent.code_run import HANDS_ON, Call, CodeRun, Function, Ran, as_functions, short
 from groot.agent.signatures import signature
 from groot.agent.writer import Job, ToolWriter, Written
 from groot.domain.made import (
@@ -237,7 +237,9 @@ class MadeTools:
             there = await self._hub.elsewhere.run_made(
                 tool.runs_on, tool.id, tool.plan.arguments(arguments), tainted=tainted
             )
-            return Ran(ToolOutcome(call_id, there.content, is_error=there.is_error), there.value)
+            return Ran(
+                ToolOutcome(call_id, short([there.content]), is_error=there.is_error), there.value
+            )
         ran = await self._run(tool.plan, tool.id, arguments, call_id, call)
         failed = _kind(ran.outcome.content) if ran.outcome.is_error else ""
         await self._ask("record_run", tool_id=tool.id, error=failed)

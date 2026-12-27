@@ -22,6 +22,10 @@ class Renewals(Protocol):
         this device. Raises AuthError when it can't be renewed for now."""
         ...
 
+    def certain(self) -> bool:
+        """Whether every device is there: none can have renewed a sign-in unseen."""
+        ...
+
 
 class LeftToTheService:
     """For a command run beside Groot's service while other devices share its sign-ins."""
@@ -31,3 +35,6 @@ class LeftToTheService:
 
     async def renewed_elsewhere(self, kind: str) -> bool:
         raise AuthError("Groot's service renews this sign-in; try again in a moment")
+
+    def certain(self) -> bool:
+        return False

@@ -143,6 +143,8 @@ MIGRATIONS: tuple[str, ...] = (
         term       INTEGER NOT NULL,
         holder     TEXT NOT NULL,
         stale      INTEGER NOT NULL,
+        overtaken  INTEGER NOT NULL,
+        fresh      TEXT NOT NULL,
         witnesses  TEXT NOT NULL
     );
     """,
@@ -172,6 +174,16 @@ MIGRATIONS: tuple[str, ...] = (
         action TEXT PRIMARY KEY,
         at     TEXT NOT NULL
     ) STRICT;
+    """,
+    # 15: what was proposed on this device, as a digest: the proposals themselves are the same
+    # on every device, and another one could write what nobody proposed (core/actions.py).
+    # Empty for those from before. Particular to each device.
+    """
+    CREATE TABLE proposed_here (
+        action TEXT PRIMARY KEY,
+        digest TEXT NOT NULL
+    ) STRICT;
+    INSERT INTO proposed_here SELECT id, '' FROM pending_actions WHERE status = 'pending';
     """,
 )
 

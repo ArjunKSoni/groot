@@ -1,5 +1,6 @@
 """Files that are the same on every device (storage/shared.py, memory/shared.py)."""
 
+import errno
 import os
 from collections.abc import Mapping
 from datetime import date
@@ -9,7 +10,15 @@ import pytest
 
 from groot.memory.shared import ProfileFile
 from groot.servers.memory.server import append_fact, learned_facts, remove_fact
-from groot.storage.shared import JsonFile, SharedStore, WholeFile, open_shared
+from groot.storage import files
+from groot.storage.files import write_private
+from groot.storage.shared import (
+    TRY_AGAIN_AFTER,
+    JsonFile,
+    SharedStore,
+    WholeFile,
+    open_shared,
+)
 
 TODAY = date(2027, 1, 4)
 
@@ -327,3 +336,102 @@ def test_a_profile_written_by_another_device_reads_back_the_same(tmp_path: Path)
     assert learned_facts(path) == ["I drink tea", "I run"]
     assert "Name: Sam" in path.read_text()
     assert "Notes." in path.read_text()
+
+
+def full(monkeypatch: pytest.MonkeyPatch) -> None:
+    """From now on nothing can be written: there is room for the start of a file only."""
+
+    def write_text(self: Path, text: str, *args: object, **kwargs: object) -> int:
+        self.open("w").close()
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def temporary(*args: object, **kwargs: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_text", write_text)
+    monkeypatch.setattr(files, "NamedTemporaryFile", temporary)
+
+
+def test_a_disk_that_is_full_takes_nothing_from_anybody(
+    mac: Home, pi: Home, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    append_fact(mac.profile, "I drink tea", TODAY)
+    mac.join()
+    pi.join(newcomer=True).pull(mac)
+    append_fact(mac.profile, "I live in Pune", TODAY)
+
+    # Act
+    with monkeypatch.context() as patch:
+        full(patch)
+        pi.pull(mac)
+        with pytest.raises(OSError, match="No space"):
+            append_fact(pi.profile, "I like rain", TODAY)
+        with pytest.raises(OSError, match="No space"):
+            remove_fact(pi.profile, "I drink tea")
+        pi.look()
+    here = learned_facts(pi.profile)
+    mac.pull(pi)
+
+    # Assert
+    assert here == ["I drink tea"]
+    assert learned_facts(mac.profile) == ["I drink tea", "I live in Pune"]
+
+
+def test_what_could_not_be_written_is_tried_again_now_and_then(
+    mac: Home, pi: Home, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Arrange
+    append_fact(mac.profile, "I drink tea", TODAY)
+    mac.join()
+    pi.join(newcomer=True)
+    now = 1000.0
+    monkeypatch.setattr("groot.storage.shared.time.monotonic", lambda: now)
+
+    # Act
+    with monkeypatch.context() as patch:
+        full(patch)
+        pi.pull(mac)
+        for _ in range(10):
+            pi.look()
+    soon = learned_facts(pi.profile)
+    pi.look()
+    still = learned_facts(pi.profile)
+    now += TRY_AGAIN_AFTER
+    pi.look()
+
+    # Assert
+    assert (soon, still, learned_facts(pi.profile)) == ([], [], ["I drink tea"])
+    assert len([r for r in caplog.records if "can't be written" in r.message]) == 1
+
+
+def test_a_sign_in_that_was_given_up_is_nowhere_here(mac: Home, pi: Home) -> None:
+    # Arrange
+    write_private(mac.sign_in, '{"token": "r-1"}')
+    mac.join()
+    pi.join(newcomer=True).pull(mac)
+
+    # Act
+    pi.store.db.detach()
+    pi.store.forget_files(["sign-in"])
+    pi.join()
+    pi.look()
+
+    # Assert: also once it belongs with others again.
+    assert not pi.sign_in.exists()
+    assert b"r-1" not in (pi.folder / "sync.db").read_bytes()
+
+
+def test_a_link_to_the_users_file_stays_one(mac: Home, tmp_path: Path) -> None:
+    # Arrange
+    theirs = tmp_path / "notes" / "about-me.md"
+    theirs.parent.mkdir()
+    theirs.write_text("# Profile\n")
+    mac.profile.symlink_to(theirs)
+
+    # Act
+    append_fact(mac.profile, "I drink tea", TODAY)
+
+    # Assert
+    assert mac.profile.is_symlink()
+    assert learned_facts(theirs) == ["I drink tea"]

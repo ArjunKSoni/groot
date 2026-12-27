@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from groot.domain.text import truncate
 from groot.errors import ToolError
 from groot.storage.database import upgrade
+from groot.storage.synced import keep_revision
 
 Kind = Literal["space", "document", "section", "item"]
 View = Literal["open", "blocked", "ready", "overdue", "all"]
@@ -153,25 +154,31 @@ class Notebook:
         return datetime.now(self.tz).isoformat()
 
     def require(self, ref: str, kind: str) -> None:
-        if not self.db.execute(
-            "SELECT 1 FROM entries WHERE id=? AND kind=?", (ref, kind)
-        ).fetchone():
+        if not self._is(ref, kind):
             raise ToolError(f"Expected an existing {kind} id")
 
-    def _validate(self, ref: str, entry: Entry) -> None:
+    def _is(self, ref: str, kind: str) -> bool:
+        found = self.db.execute("SELECT 1 FROM entries WHERE id=? AND kind=?", (ref, kind))
+        return found.fetchone() is not None
+
+    def _validate(self, ref: str, entry: Entry, before: dict[str, Any]) -> None:
+        """Only what it names anew. The rest was in order when it was written, and may not be
+        since: two devices can each have made one half of a circle."""
         if entry.kind == "space":
             if entry.container is not None:
                 raise ToolError("Spaces have no container")
         else:
             self.require(entry.container or "", PARENT[entry.kind])
         for link in entry.links:
-            self.require(link, "document")
+            if link not in before.get("links", ()):
+                self.require(link, "document")
         if not entry.parent and not entry.dependencies:
             return
         if entry.kind != "item":
             raise ToolError("Only items can have parents or dependencies")
+        known = (*before.get("dependencies", ()), before.get("parent"))
         for target in [*entry.dependencies, entry.parent]:
-            if target is None:
+            if target is None or target in known:
                 continue
             self.require(target, "item")
             cycle = self.db.execute(
@@ -209,6 +216,7 @@ class Notebook:
         expected_revision: int | None = None,
     ) -> dict[str, Any]:
         data: dict[str, Any] = {}
+        previous: dict[str, Any] = {}
         revision = 1
         if ref is None:
             if restore is not None or expected_revision is not None:
@@ -222,16 +230,13 @@ class Notebook:
                 raise ToolError("Revision changed. Read again before editing")
             if "kind" in changes and changes["kind"] != row["kind"]:
                 raise ToolError("Cannot change kind")
-            revision = row["revision"] + 1
             previous = unpack(row)
             data = {key: previous[key] for key in Entry.model_fields}
-            self.db.execute(
-                # Another of the user's devices may have kept this one already.
-                "INSERT OR REPLACE INTO history VALUES(?,?,?)",
-                (ref, revision - 1, json.dumps(data)),
-            )
+            kept = keep_revision(self.db, ref, json.dumps(data, ensure_ascii=False))
+            assert kept is not None
+            revision = kept + 1
             if restore is not None:
-                if changes or append is not None or restore >= revision - 1:
+                if changes or append is not None or restore >= kept:
                     raise ToolError("Restore a previous revision alone")
                 saved = self.db.execute(
                     "SELECT snapshot FROM history WHERE id=? AND revision=?", (ref, restore)
@@ -239,6 +244,11 @@ class Notebook:
                 if not saved:
                     raise ToolError("Unknown revision")
                 data = json.loads(saved[0])
+                # What it named may have been deleted since.
+                data["links"] = [link for link in data["links"] if self._is(link, "document")]
+                data["dependencies"] = [i for i in data["dependencies"] if self._is(i, "item")]
+                if data["parent"] and not self._is(data["parent"], "item"):
+                    data["parent"] = None
         if append is not None:
             if "body" in changes or not append.strip():
                 raise ToolError("Append nonempty text without body")
@@ -247,7 +257,7 @@ class Notebook:
             entry = Entry.model_validate(data | changes)
         except ValidationError as exc:
             raise ToolError("Check fields, lengths, kind, title and ISO dates") from exc
-        self._validate(ref, entry)
+        self._validate(ref, entry, previous)
         values = entry.model_dump(mode="json")
         for key in ("tags", "links", "dependencies"):
             values[key] = json.dumps(values[key], ensure_ascii=False)
@@ -408,8 +418,8 @@ class Notebook:
             self.db.execute("BEGIN IMMEDIATE")
             old = self.db.execute(
                 """SELECT id, folder FROM entries JOIN files ON files.entry=entries.id
-                   WHERE container=? AND name=?""",
-                (space, name),
+                   WHERE container=? AND name=? ORDER BY title!=?""",
+                (space, name, title),
             ).fetchone()
             changes = {"summary": summary, "body": text, "status": "open"}
             if old:

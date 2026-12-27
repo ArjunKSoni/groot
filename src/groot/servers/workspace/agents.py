@@ -9,10 +9,12 @@ import json
 import os
 import secrets
 import sqlite3
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
+
+from pydantic import ValidationError
 
 from groot.domain.text import same_words
 from groot.domain.workspace import Attached
@@ -235,9 +237,16 @@ class Runs:
                 self._forget(run_id)
                 self._end(run_id, "interrupted")
 
-    def take(self, run_id: str, given_by: str, prompt: str) -> None:
+    def take(
+        self,
+        run_id: str,
+        given_by: str,
+        prompt: str,
+        confirmed: Sequence[Mapping[str, Any]] | None = None,
+    ) -> None:
         """Does a run that waited on the device `given_by`, as the notebook has it. One
-        that was taken before isn't begun again."""
+        that was taken before isn't begun again. `confirmed`: the runs the user said yes to
+        over there, for one that isn't this device's own."""
         row = self.book.db.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
         if row is None:
             raise ToolError("that run isn't in the notebook")
@@ -247,6 +256,8 @@ class Runs:
         given = json.loads(row["inputs"])
         if row["device"] != given_by or json.loads(prompt)["brief"] != given["brief"]:
             raise ToolError("that isn't the run that waits")
+        if confirmed is not None and not any(_is_same(row["agent"], given, c) for c in confirmed):
+            raise ToolError("doesn't see that you said yes to that")
         args = self._command(row["agent"], given["web"])
         if len(self.tasks) >= AT_ONCE:
             raise ToolError(BUSY)
@@ -407,3 +418,21 @@ def _in_words(run: sqlite3.Row) -> str:
             )
         case _:
             return f"“{run['title']}” was cut off when Groot stopped. Ask Groot to run it again."
+
+
+def _is_same(agent: str, given: Mapping[str, Any], confirmed: Mapping[str, Any]) -> bool:
+    """Whether a run is the one the user confirmed, by the arguments they saw."""
+    try:
+        entries = [Attached.model_validate(e).model_dump() for e in confirmed.get("entries") or []]
+    except ValidationError:
+        return False
+    return (agent, given) == (
+        confirmed.get("agent"),
+        {
+            "brief": confirmed.get("brief"),
+            "web": bool(confirmed.get("web")),
+            "directory": confirmed.get("directory") or ".",
+            "files": list(confirmed.get("files") or []),
+            "entries": entries,
+        },
+    )

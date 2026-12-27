@@ -223,6 +223,110 @@ async def test_a_device_answers_only_for_its_own(tmp_path: Path) -> None:
     assert (mac.sent, pi.sent) == ([], [])
 
 
+def forge(desk: Desk, **columns: object) -> str:
+    """Writes a proposal nobody made here, as another device could by sharing it."""
+    row = {
+        "id": "f0f0f0f0",
+        "created_at": now().isoformat(),
+        "request_id": "r1",
+        "tool": "post__send",
+        "arguments": '{"text": "Hello"}',
+        "permission": PermissionLevel.IRREVERSIBLE_WRITE.value,
+        "tainted": 0,
+        "status": ActionStatus.PENDING.value,
+        "device": desk.home.devices.here,
+    } | columns
+    conn = connect(desk.home.settings.db_path)
+    with conn:
+        conn.execute(
+            f"INSERT OR REPLACE INTO pending_actions ({', '.join(row)}) "
+            f"VALUES ({', '.join('?' * len(row))})",
+            tuple(row.values()),
+        )
+    conn.close()
+    return str(row["id"])
+
+
+async def test_only_what_was_proposed_here_runs_here(tmp_path: Path) -> None:
+    # Arrange
+    async with desks(tmp_path) as (mac, pi):
+        forged = forge(mac)
+
+        # Act
+        with pytest.raises(ActionError, match="wasn't proposed"):
+            await mac.actions.confirm(forged, now())
+        reply = await pi.home.devices.ask(
+            await mac.home.sync.id(), {"ask": "decide", "id": forged, "yes": True}, wait=1
+        )
+
+    # Assert
+    assert "error" in reply
+    assert mac.sent == []
+
+
+async def test_a_proposal_changed_on_the_way_does_not_run(tmp_path: Path) -> None:
+    # Arrange
+    async with desks(tmp_path) as (mac, _):
+        action = mac.propose()
+        forge(mac, id=action.id, arguments='{"text": "Something else"}')
+
+        # Act & Assert
+        with pytest.raises(ActionError, match="wasn't proposed"):
+            await mac.actions.confirm(action.id, now())
+    assert mac.sent == []
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        ServerSpec(name="post", command="x", permission=PermissionLevel.LOCAL_CONTROL),
+        SPEC.model_copy(update={"internal_tools": ("send",)}),
+    ],
+)
+async def test_what_is_never_proposed_is_not_offered_anew(tmp_path: Path, spec: ServerSpec) -> None:
+    # Arrange: it says it is from a device that isn't there.
+    sent: list[str] = []
+    async with (
+        homes(tmp_path, "mac", "pi") as (mac, _),
+        ToolHub([(spec, letters(sent)[1])]) as hub,
+    ):
+        desk = Desk(mac, hub, sent)
+        forged = forge(desk, permission=spec.permission_for("send").value, device="nobody")
+
+        # Act
+        with pytest.raises(ActionError, match=r"only .* can do this"):
+            await desk.actions.confirm(forged, now())
+
+        # Assert
+        assert [found.id for found in desk.store.pending()] == [forged]
+
+
+async def test_one_from_before_the_update_can_still_be_confirmed(tmp_path: Path) -> None:
+    # Arrange: a database of the version before this check, with a proposal in it.
+    path = tmp_path / "groot.db"
+    conn = connect(path)
+    action = ActionStore(conn, device="mac-data").propose(
+        request_id="r1",
+        tool="post__send",
+        arguments={"text": "Hello"},
+        permission=PermissionLevel.IRREVERSIBLE_WRITE,
+        tainted=False,
+        now=now(),
+    )
+    with conn:
+        conn.execute("DROP TABLE proposed_here")
+        conn.execute("PRAGMA user_version = 14")
+    conn.close()
+
+    # Act
+    store = ActionStore(connect(path), device="mac-data")
+
+    # Assert
+    found = store.get(action.id)
+    assert found is not None
+    assert store.was_proposed(found)
+
+
 async def test_one_proposed_before_there_were_others_is_this_devices(tmp_path: Path) -> None:
     # Arrange
     conn = connect(None)

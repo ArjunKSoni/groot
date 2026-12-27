@@ -29,9 +29,11 @@ from groot.core.history import History
 from groot.core.jobs.base import Job, JobResult
 from groot.core.memories import Memories
 from groot.core.nearest import Nearest
+from groot.core.presence import Presence
 from groot.core.privacy import Privacy
 from groot.core.reminders import ReminderList
 from groot.core.tasks import TaskBoard
+from groot.core.telling import Telling
 from groot.core.todos import TodoList
 from groot.core.toolbox import Toolbox
 from groot.core.work import Work
@@ -41,6 +43,7 @@ from groot.domain.permissions import PermissionLevel
 from groot.errors import ChatError, LLMError, ToolError
 from groot.integrations.discord.bot import DiscordBot
 from groot.llm.base import LLMSession, ModelTurn, TextSink
+from groot.notify.base import NullNotifier
 from groot.servers.desk.server import build_server as build_desk_server
 from groot.servers.memory.server import build_server as build_memory_server
 from groot.servers.reminders.server import build_server as build_reminders_server
@@ -172,6 +175,15 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
                 privacy=Privacy(s, hub, workspaces, None, NO_TRACE, lambda: None),
                 workspaces=workspaces,
                 finished=finished,
+                telling=Telling(
+                    group.devices,
+                    Presence(group.devices, clock=lambda: datetime.now(IST)),
+                    finished,
+                    here=NullNotifier(),
+                    once=NullNotifier(),
+                    where=s.notify_where,
+                    chosen=(),
+                ),
                 nearest=Nearest(group.devices, listens=lambda: True),
                 board=board,
                 group=group,
@@ -994,7 +1006,7 @@ def test_a_device_on_its_own_loads_no_connection(settings: Settings) -> None:
     assert ran.stdout.strip() == "False"
 
 
-@pytest.mark.parametrize("how", ["called", "speaking", "spoken"])
+@pytest.mark.parametrize("how", ["called", "speaking", "spoken", "recognized"])
 def test_a_device_alone_answers_whatever_it_hears(
     settings: Settings, client: TestClient, how: str
 ) -> None:

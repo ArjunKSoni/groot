@@ -28,6 +28,7 @@ from typing import Any
 from groot.domain.redact import redact, redact_text
 from groot.storage.database import upgrade
 from groot.storage.ids import next_id, renumbered
+from groot.storage.sync import by_age
 
 log = logging.getLogger(__name__)
 
@@ -334,12 +335,13 @@ def _apply(conn: sqlite3.Connection, op: str, args: tuple[Any, ...]) -> None:
             )
         case "purge":
             (cutoff,) = args
-            conn.execute(
-                "DELETE FROM steps WHERE request_id IN "
-                "(SELECT id FROM requests WHERE started_at < ?)",
-                (cutoff,),
-            )
-            conn.execute("DELETE FROM requests WHERE started_at < ?", (cutoff,))
+            with by_age(conn):
+                conn.execute(
+                    "DELETE FROM steps WHERE request_id IN "
+                    "(SELECT id FROM requests WHERE started_at < ?)",
+                    (cutoff,),
+                )
+                conn.execute("DELETE FROM requests WHERE started_at < ?", (cutoff,))
         case "clear":
             conn.execute("DELETE FROM steps")
             conn.execute("DELETE FROM requests")

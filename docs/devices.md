@@ -46,6 +46,7 @@ Add the third device from either of the first two: they tell each other about it
 | Tools Groot made, MCP servers you added, mail rules | Voice engines, models, microphone and speaker |
 | Past conversations, the timeline, activity, usage | Logs, eval labels and bakeoff reports |
 | Settings, model keys and sign-ins | Settings about one machine, and how the Mac app looks |
+| How your voice sounds ([Voice ID](voice.md#voice-id)) | Whether Voice ID is on, and the model it needs |
 
 A change is on the others within a second or two. One that was off catches up as soon as it meets any of the others.
 
@@ -53,9 +54,12 @@ A change is on the others within a second or two. One that was off catches up as
 one thing: its text here, its date there. When both changed the same part, **the later change stays**. The earlier
 one isn't lost: see it on the board under **Activity → Replaced**, or with `groot devices replaced`, and put it back there or with
 `groot devices put-back <id>`. It is kept for `GROOT_RETENTION_DAYS`. A deletion wins over an edit.
+In the notebook every draft from either device stays in the entry's history. When two devices replaced the same file, the
+earlier one stays beside it as *… (other version)*.
 
 **Deleting past conversations or the timeline** deletes them on every device. **Settings → Privacy** names those that haven't
-heard of it yet.
+heard of it yet. What grows old goes on each device by that device's own settings: one that keeps past conversations for a week
+deletes none from another that keeps them for a year.
 
 **Memories about one device.** Say "the Living-room-Pi has the big speaker", and Groot thinks of it when you are on
 that device. On the others it can still look it up.
@@ -89,6 +93,8 @@ Choose who comes first by dragging them in **Settings → Devices**, or with `gr
 Until you do, those without a battery come first. `GROOT_CAN_BE_MASTER=false` on a device keeps it from ever being
 master. If none of your devices is always on, reminders wait while all of them sleep.
 
+A master without banners, such as a box without a screen, still looks after reminders: a device that can show them does.
+
 When two devices are cut off from each other, neither can tell whether the other is gone, and a reminder may ring on
 both.
 
@@ -101,9 +107,13 @@ you say next follows the question you asked last.
 - **Where Groot speaks up.** Reminders, briefings and answers that took long go to the device you used last, and to all of them if that
   was over 10 minutes ago. **Settings → Notifications** (`GROOT_NOTIFY_WHERE`) can make it all of them always, or those you name. On
   a Mac, moving the mouse or typing counts as using it: the other devices learn when, never what.
-- **One yes.** A card can be answered on any of your devices, and runs once.
+- **One yes.** A card can be answered on any of your devices, and runs once, on the device that made it. If that one is away, Groot
+  shows you the same thing as a new card.
 - **"Hey Groot" in a room with several.** The one that heard you loudest answers. They tell each other how loud it was,
   never what you said.
+- **With [Voice ID](voice.md#voice-id)** a voice learned on one device is known on all, and each device has its own switch. If the one that heard
+  you loudest doesn't recognize you, the next one that does answers, when you said Groot's name and the question in one breath. They
+  tell each other yes or no, and nothing else about the voice. A device with Voice ID off answers anybody.
 
 ## Work for another device
 
@@ -131,11 +141,16 @@ Your Mac is controlled only from that Mac. No device can click, type or look at 
   are on hear of it within seconds, and the rest when they are next on. The removed device erases what it shared
   once it hears of it, and is on its own from then on.
 - **You no longer have it?** Choose **It's Lost**, or add `--lost`. Groot then also ends the sign-ins it holds, so you sign in once more on
-  any device, and names the keys only you can change, such as a Discord bot's token. It can't erase a device that never connects again.
+  any device, and names the keys only you can change, such as a Discord bot's token. It can't erase a device that never connects again:
+  what Groot knows stays on it, how your voice sounds included, as safe as that device's own disk. Turn on disk encryption.
 - `groot devices leave` takes away the device you are on. It keeps a copy of everything but the sign-ins, so sign in there
   again if you go on using it.
 
 A removed device can come back only with a new code.
+
+**Moving to a new machine.** Add it as a device, wait until it has everything, and remove the old one. Don't run a copy of the data
+folder on a second machine: two devices would go by one name. One that was copied before it had others gets a name of its own when it joins,
+and asks you to use the code once more.
 
 ## How they find each other
 

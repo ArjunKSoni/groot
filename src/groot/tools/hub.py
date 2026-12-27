@@ -16,7 +16,7 @@ import json
 import re
 from collections.abc import Callable, Sequence
 from contextlib import AsyncExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
@@ -373,6 +373,7 @@ class ToolHub:
             result = await self._call_away(tool, arguments, whole=whole, confirmed=confirmed)
         else:
             result = await self._call_here(tool, arguments, whole=whole)
+        result = _in_measure(tool, result, whole=whole)
         if (
             self.on_change is not None
             and tool.permission is not PermissionLevel.READ
@@ -420,13 +421,8 @@ class ToolHub:
             else:
                 parts.append(f"[{block.type} content omitted]")
         content = "\n".join(parts)
-        if whole:
-            if result.structured_content is not None and not result.is_error:
-                content = json.dumps(result.structured_content, ensure_ascii=False)
-            if len(content) > WHOLE_RESULT_LIMIT:
-                raise ToolError(f"{tool.spec.name} returned too much: ask for less at a time")
-        elif tool.server.added and len(content) > ADDED_RESULT_LIMIT:
-            content = content[:ADDED_RESULT_LIMIT] + "\n[result cut short]"
+        if whole and result.structured_content is not None and not result.is_error:
+            content = json.dumps(result.structured_content, ensure_ascii=False)
         structured = None if tool.server.added else result.structured_content
         return CallResult(
             content=content,
@@ -436,6 +432,17 @@ class ToolHub:
             finished=_line(structured, "finished"),
             said=_line(structured, "said") or "",
         )
+
+
+def _in_measure(tool: RegisteredTool, result: CallResult, *, whole: bool) -> CallResult:
+    """No more of it than is any use, wherever the tool ran."""
+    if whole:
+        if len(result.content) > WHOLE_RESULT_LIMIT:
+            raise ToolError(f"{tool.spec.name} returned too much: ask for less at a time")
+        return result
+    if not tool.server.added or len(result.content) <= ADDED_RESULT_LIMIT:
+        return result
+    return replace(result, content=result.content[:ADDED_RESULT_LIMIT] + "\n[result cut short]")
 
 
 def in_its_words(failure: str) -> str:

@@ -15,8 +15,10 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from groot.agent.made import SAVE_TOOL, SAVE_TOOL_WITH_ACCESS
 from groot.core.devices import Devices
 from groot.domain.devices import Device, Message
+from groot.domain.permissions import PermissionLevel
 from groot.errors import DeviceError, GrootError, ToolError
 from groot.storage.actions import ActionStatus, ActionStore, PendingAction
 from groot.storage.trace import NO_TRACE, Trace
@@ -25,6 +27,14 @@ from groot.tools.hub import ToolHub
 DECIDE = "decide"
 # How long another device may take to run what the user said yes to.
 DECIDE_SECONDS = 150.0
+# What the agent loop does at once or not at all, so no proposal can be for it; and the only
+# internal tools it proposes.
+NEVER_PROPOSED = (
+    PermissionLevel.READ,
+    PermissionLevel.LOCAL_INPUT,
+    PermissionLevel.LOCAL_CONTROL,
+)
+SAVES = (SAVE_TOOL, SAVE_TOOL_WITH_ACCESS)
 
 
 class ActionError(GrootError):
@@ -77,7 +87,10 @@ class ActionExecutor:
         action = self._pending_action(action_id, now)
         if not self._is_mine(action):
             return await self._confirm_there(action, now)
-        # Only the agent loop stores actions, so an internal tool here is one it
+        if not self._store.was_proposed(action):
+            # Every device writes in the list of proposals.
+            raise ActionError(f"action {action.id} wasn't proposed on this device as it stands")
+        # Only the agent loop proposes actions, so an internal tool here is one it
         # proposed itself (saving a made tool), never one the model named.
         tool = self._hub.lookup(action.tool)
         if tool is None:
@@ -140,6 +153,8 @@ class ActionExecutor:
         if (
             tool is None
             or tool.permission is not action.permission
+            or tool.permission in NEVER_PROPOSED
+            or (tool.internal and tool.spec.name not in SAVES)
             or self._hub.missing(tool) is not None
         ):
             raise ActionError(f"only {self._name(action)} can do this, and it isn't there")

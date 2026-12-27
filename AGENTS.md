@@ -126,7 +126,9 @@ card that followed a held or typed question. Anybody may stop. Fail closed
 when the model or voiceprint is unavailable. Never forward rejected speech
 to the service, the timeline or a log. The Mac alone classifies card refusals.
 Keep only numeric embeddings and input metadata in one owner-only file,
-never recordings. No model sees the voiceprint or scores. Learning, removing
+never recordings. Only the sync code sends that file, and only to the user's own
+devices; the switch and the model stay on each. Between devices goes nothing
+else but whether a voice was recognized, yes or no. No model sees the voiceprint or scores. Learning, removing
 and forgetting are user actions, never tools.
 
 ### A Chat App Is A Client Without The Mac
@@ -209,10 +211,11 @@ that must happen once asks `Master.leads()`.
 What Groot keeps is the same on every device by itself: a new table is a line in `storage/synced.py`, a new
 file one in `core/shared_files.py`, a new setting is everywhere unless it says `here`. Stores know nothing of it.
 Any two devices merge directly, and the later change stays: never add an order that one device decides.
+What a store drops for its age it drops inside `by_age` (`storage/sync.py`), or it is a deletion on every device.
 The loop knows nothing of devices, and only the hub knows where a tool runs (`tools/elsewhere.py`,
 `core/work.py`). What is handed over is one call that has been through `_execute` here, never a conversation, and the
 device that does it checks it again: only tools of servers the user added, at its own registry's level, and a change only
-as the proposal the user confirmed, claimed once. After a change with no answer, never ask a second
+as the proposal the user confirmed, claimed once. A proposal runs only on the device that made it. After a change with no answer, never ask a second
 device. A peer is a device, not a client: it can't ask as the user, confirm for them, or reach
 `local_control`, `local_input`, the screen or an internal tool. Never hand those over.
 Every device gives the model the same instructions and tools, in the same order: what is about one device is a

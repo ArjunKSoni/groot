@@ -275,7 +275,8 @@ class ToolboxStore:
         return [
             MadeTool(
                 id=r["id"],
-                plan=ToolPlan.model_validate_json(r["plan"]),
+                # A plan changed on one device while another gave the tool its name.
+                plan=ToolPlan.model_validate_json(r["plan"]).model_copy(update={"name": r["name"]}),
                 previous=ToolPlan.model_validate_json(r["previous"]) if r["previous"] else None,
                 on=bool(r["is_on"]),
                 created_at=datetime.fromisoformat(r["created_at"]),

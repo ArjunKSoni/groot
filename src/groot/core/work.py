@@ -363,6 +363,7 @@ class Work(Follower):
             "run_id": str(message.get("id", "")),
             "given_by": asking,
             "prompt": str(message.get("prompt", "")),
+            "confirmed": self._actions.runs_confirmed(AGENT_RUN, asking),
         }
         try:
             await self._hub.call_internal_json(_own("take_run"), given)

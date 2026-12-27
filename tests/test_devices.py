@@ -3,6 +3,7 @@
 import asyncio
 import stat
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -14,9 +15,9 @@ from groot.core.devices import (
     Devices,
     this_machine,
 )
-from groot.domain.devices import Admission, Contact, Invitation
-from groot.errors import DeviceError
-from tests.fake_network import Network, device, until
+from groot.domain.devices import Admission, Answers, Contact, Follower, Invitation, Message
+from groot.errors import DeviceCopied, DeviceError
+from tests.fake_network import FakeLine, Network, device, until
 
 pytestmark = pytest.mark.anyio
 
@@ -326,6 +327,198 @@ async def test_device_that_leaves_is_gone_from_the_others(tmp_path: Path) -> Non
     assert not (tmp_path / "desktop" / "device-key").exists()
 
 
+async def three(network: Network, folder: Path) -> tuple[Devices, Devices, Devices]:
+    laptop, desktop, tablet = (device(network, folder, n) for n in ("laptop", "desktop", "tablet"))
+    await join(laptop, desktop)
+    await join(laptop, tablet)
+    for _ in range(2):
+        for one in (laptop, desktop, tablet):
+            await one.ask_around()
+    return laptop, desktop, tablet
+
+
+class Told(Follower):
+    """What a device was told about itself."""
+
+    def __init__(self, devices: Devices) -> None:
+        self.of: list[str] = []
+        devices.followers.append(self)
+
+    async def left(self) -> None:
+        self.of.append("left")
+
+    async def removed(self) -> None:
+        self.of.append("removed")
+
+
+async def test_a_device_that_leaves_is_never_taken_for_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange: one of the others takes its time, and hellos go on meanwhile.
+    network = Network()
+    laptop, desktop, tablet = await three(network, tmp_path)
+    told, slow = Told(tablet), asyncio.Event()
+    answer = desktop.answer
+
+    async def slowly(device: str, message: Message) -> Message:
+        if message["ask"] == "leave":
+            await slow.wait()
+        return await answer(device, message)
+
+    monkeypatch.setattr(desktop, "answer", slowly)
+    hello = asyncio.create_task(tablet.ask_around())
+
+    # Act
+    leaving = asyncio.create_task(tablet.leave())
+    await until(lambda: "tablet" not in names(laptop))
+    await tablet.ask_around()
+    slow.set()
+    missed = await leaving
+    await hello
+
+    # Assert
+    assert (missed, told.of) == ([], ["left"])
+    assert not tablet.listing().was_removed
+
+
+async def test_a_late_no_from_the_old_devices_means_nothing_to_the_new_ones(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange: a hello is on its way to a device that knows this one has left.
+    network = Network()
+    laptop, tablet, other = (device(network, tmp_path, n) for n in ("laptop", "tablet", "other"))
+    await join(laptop, tablet)
+    told, late = Told(tablet), asyncio.Event()
+    line = network.lines[(await ids(laptop))["tablet"]]
+    ask = line.ask
+
+    async def lately(
+        device: str, contact: Contact, message: Message, *, wait: float
+    ) -> dict[str, Any]:
+        if message["ask"] == "hello":
+            await late.wait()
+        return await ask(device, contact, message, wait=wait)
+
+    monkeypatch.setattr(line, "ask", lately)
+    hello = asyncio.create_task(tablet.ask_around())
+    await asyncio.sleep(0)
+    await tablet.leave()
+    await join(other, tablet)
+
+    # Act
+    late.set()
+    await hello
+
+    # Assert
+    assert told.of == ["left"]
+    assert names(tablet) == ["other"]
+
+
+async def test_a_device_that_leaves_names_only_those_that_were_not_told(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop, _, tablet = await three(network, tmp_path)
+    network.away.add((await ids(laptop))["desktop"])
+
+    # Act
+    missed = await tablet.leave()
+
+    # Assert
+    assert missed == ["desktop"]
+
+
+async def test_a_device_that_was_cut_off_while_it_left_has_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange: nobody answers, and Groot is stopped meanwhile.
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    await join(laptop, desktop)
+    told = Told(desktop)
+
+    async def never(device: str, message: Message) -> Message:
+        await asyncio.Event().wait()
+        return {}
+
+    monkeypatch.setattr(laptop, "answer", never)
+    leaving = asyncio.create_task(desktop.leave())
+    await until(lambda: network.asking == 1)
+
+    # Act
+    leaving.cancel()
+    await asyncio.gather(leaving, return_exceptions=True)
+
+    # Assert
+    assert names(desktop) == []
+    assert told.of == ["left"]
+
+
+async def test_a_new_key_is_never_mixed_up_with_the_old_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange: the old line takes its time to close, and something needs one meanwhile.
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    await join(laptop, desktop)
+    old = (await ids(laptop))["desktop"]
+    line, slow = network.lines[old], asyncio.Event()
+    close = line.close
+
+    async def slowly() -> None:
+        await slow.wait()
+        await close()
+
+    monkeypatch.setattr(line, "close", slowly)
+    leaving = asyncio.create_task(desktop.leave())
+    await until(lambda: not desktop.listing().devices[1:])
+
+    # Act
+    opened = await desktop.id()
+    slow.set()
+    await leaving
+
+    # Assert
+    key = (tmp_path / "desktop" / "device-key").read_bytes()
+    assert opened == key.hex() != old
+
+
+async def test_a_copy_of_a_device_is_not_let_in_as_the_same_one(tmp_path: Path) -> None:
+    # Arrange: its data folder was copied from the other.
+    network = Network()
+    laptop = device(network, tmp_path, "laptop")
+    copy = device(network, tmp_path, "copy", here=laptop.here)
+    code = await laptop.invite()
+
+    # Act
+    with pytest.raises(DeviceCopied, match="“laptop”"):
+        await copy.join(code)
+
+    # Assert
+    assert laptop.listing().waiting == []
+    assert names(laptop) == names(copy) == []
+
+
+async def test_a_device_is_removed_though_nobody_can_be_told(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange: this device was started anew, and its network is gone.
+    network = Network()
+    laptop, _, _ = await three(network, tmp_path)
+    gone = (await ids(laptop))["tablet"]
+    await laptop.close()
+
+    async def offline(key: bytes, answers: Answers) -> FakeLine:
+        raise DeviceError("there is no network")
+
+    monkeypatch.setattr(laptop, "_open_line", offline)
+
+    # Act
+    await laptop.remove(gone)
+
+    # Assert
+    assert names(laptop) == ["desktop"]
+
+
 async def test_device_in_a_group_cannot_join_another(tmp_path: Path) -> None:
     # Arrange
     network = Network()
@@ -613,3 +806,21 @@ async def test_what_a_device_can_do_is_told_in_words(tmp_path: Path) -> None:
     # Assert
     # What works on every device says nothing about one.
     assert can == {"laptop": ["Claude Code", "jira"], "desktop": ["Codex"]}
+
+
+async def test_a_device_is_not_there_for_longer_because_the_clock_was_set_back(
+    tmp_path: Path,
+) -> None:
+    # Arrange
+    network = Network()
+    mac, pi = device(network, tmp_path, "mac"), device(network, tmp_path, "pi")
+    await join(mac, pi)
+    await mac.ask_around()
+    network.away.add(await pi.id())
+
+    # Act
+    network.later(hours=-1)
+
+    # Assert
+    assert mac.live() == []
+    assert mac.last_seen(await pi.id()) is None

@@ -72,8 +72,10 @@ class Master(Follower):
         self._yields_until: datetime | None = None
         # Who was in touch since this device started or woke.
         self._reached: set[str] = set()
-        # Which of the others may have an old sign-in.
-        self._stale_there: dict[str, bool] = {}
+        # Whose data is all here since then.
+        self._caught: set[str] = set()
+        # What each of the others said last.
+        self._claims: dict[str, Claim] = {}
         self._beating: asyncio.Task[None] | None = None
         self._settling: asyncio.Task[None] | None = None
         self._asking: asyncio.Task[None] | None = None
@@ -105,7 +107,7 @@ class Master(Follower):
             self._state.holder == self._here
             and self._settled
             and self._beat_at is not None
-            and now - self._beat_at < SLEPT_AFTER
+            and _within(SLEPT_AFTER, self._beat_at, now)
             and (self._yields_until is None or now >= self._yields_until)
         )
 
@@ -128,20 +130,25 @@ class Master(Follower):
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._changed.wait(), wait)
 
-    def may_renew(self) -> bool:
-        """Whether this device renews the sign-ins, and knows it has the newest."""
-        return not self._devices.others() or (self.leads() and not self._state.stale)
+    def may_renew(self, kind: str) -> bool:
+        """Whether this device renews that sign-in, and knows it has the newest."""
+        if not self._devices.others():
+            return True
+        return self.leads() and (not self._state.stale or kind in self._state.fresh)
 
     def waits_for(self) -> list[str]:
         """Whom this device has to hear from before it renews a sign-in, by name."""
         others = self._devices.others()
-        saw = [d.name for d in others if d.here in self._state.witnesses - self._reached]
-        return saw or [device.name for device in others]
+        if self._state.overtaken:
+            missing = frozenset(d.here for d in others) - self._caught
+        else:
+            missing = self._state.witnesses - self._reached
+        return [d.name for d in others if d.here in missing] or [d.name for d in others]
 
-    def signed_in(self) -> None:
+    def signed_in(self, kind: str) -> None:
         """The user signed in here just now: nobody has a newer one."""
         if self._state.stale:
-            self._keep(replace(self._state, stale=False))
+            self._keep(replace(self._state, fresh=self._state.fresh | {kind}))
 
     @property
     def holder(self) -> str:
@@ -162,7 +169,13 @@ class Master(Follower):
         elif (seen := self._seen_directly()) is not None:
             ago = max((self._clock() - seen).total_seconds(), 0.0)
         return {
-            "master": Claim(term=state.term, holder=state.holder, stale=state.stale, seen_ago=ago)
+            "master": Claim(
+                term=state.term,
+                holder=state.holder,
+                stale=state.stale,
+                fresh=tuple(sorted(state.fresh)),
+                seen_ago=ago,
+            )
         }
 
     def heard(self, device: str, hello: Hello) -> None:
@@ -171,26 +184,39 @@ class Master(Follower):
         claim = hello.master
         if claim is None:
             return
-        self._stale_there[device] = claim.stale
+        self._claims[device] = claim
         if (claim.term, claim.holder) > (self._state.term, self._state.holder):
             if self._state.holder == self._here:
                 log.info("another device is the master now")
             self._holder_seen = None
-            self._keep(replace(self._state, term=claim.term, holder=claim.holder))
+            state = self._state
+            overtaken = state.overtaken or state.stale
+            self._keep(replace(state, term=claim.term, holder=claim.holder, overtaken=overtaken))
         if claim.holder == self._state.holder and claim.seen_ago is not None:
             seen = self._clock() - timedelta(seconds=claim.seen_ago)
             self._holder_seen = max(seen, self._holder_seen or seen)
-        if self._state.holder == self._here and self._state.stale and self._nobody_missing():
+        state = self._state
+        slept = state.holder == self._here and state.stale and not state.overtaken
+        if slept and self._nobody_missing():
             # None of those who could have taken over has.
-            self._keep(replace(self._state, stale=False))
+            self._has_the_newest()
 
     def caught_up(self, device: str) -> None:
         """All that `device` has is here now, its sign-ins too."""
-        if self._state.stale and not self._stale_there.get(device, True):
-            self._keep(replace(self._state, stale=False))
+        others = {other.id: other.here for other in self._devices.others()}
+        claim = self._claims.get(device)
+        if claim is None or device not in others:
+            return
+        self._caught.add(others[device])
+        if not self._state.stale:
+            return
+        if not claim.stale or self._caught >= set(others.values()):
+            self._has_the_newest()
+        else:
+            self._keep(replace(self._state, fresh=self._state.fresh | set(claim.fresh)))
 
     def dropped(self, device: str) -> None:
-        self._stale_there.pop(device, None)
+        self._claims.pop(device, None)
 
     def welcomes(self) -> None:
         if not self._state.holder:
@@ -227,38 +253,54 @@ class Master(Follower):
 
     def beat(self) -> None:
         now = self._clock()
-        if self._beat_at is None or now - self._beat_at >= SLEPT_AFTER:
+        if self._beat_at is None or not _within(SLEPT_AFTER, self._beat_at, now):
             self._woke(now)
         self._beat_at = now
         if self._settled:
             self._decide(now)
 
     def _woke(self, now: datetime) -> None:
-        """Started, or slept: others may have gone on without this device."""
+        """Started, slept, or the clock was set: others may have gone on without this device,
+        and no time from before counts."""
+        slept = self._beat_at is not None
+        state = self._state
+        followed = state.holder not in ("", self._here)
+        self._keep(
+            replace(
+                state,
+                stale=state.stale or followed or bool(state.holder and state.witnesses),
+                overtaken=state.overtaken or followed,
+                # What nobody else has had cannot have been renewed by another.
+                fresh=state.fresh if slept and not self._reached else frozenset(),
+            )
+        )
         self._up_since = now
         self._settled = False
+        self._holder_seen = self._yields_until = None
         self._reached.clear()
-        state = self._state
-        if state.holder and (state.holder != self._here or state.witnesses):
-            self._keep(replace(state, stale=True))
+        self._caught.clear()
         if self._settling is not None:
             self._settling.cancel()
         self._settling = asyncio.create_task(self._settle(now + LOOK_FOR))
 
     async def _settle(self, until: datetime) -> None:
         """Asks the others how things stand, before anything is decided here."""
-        while True:
-            try:
-                await self._devices.ask_around()
-            except DeviceError as exc:
-                log.warning("the other devices can't be asked: %s", exc)
-            if self._state.holder != self._here or self._nobody_missing():
-                break
-            if self._clock() >= until:
-                break
-            await self._sleep(BEAT)
-        await self._catch_up()
+        try:
+            await self._look_around(until)
+            await self._catch_up()
+        except Exception:
+            # It goes on with what it knows, or nobody would do what must happen once.
+            log.exception("catching up with the other devices failed")
         self._settled = True
+
+    async def _look_around(self, until: datetime) -> None:
+        while True:
+            await self._tell()
+            if self._state.holder != self._here or self._nobody_missing():
+                return
+            if self._clock() >= until:
+                return
+            await self._sleep(BEAT)
 
     def _nobody_missing(self) -> bool:
         there = {device.here for device in self._devices.others()}
@@ -271,7 +313,7 @@ class Master(Follower):
             return
         order = self._devices.in_order()
         seen = max(filter(None, (self._seen_directly(), self._holder_seen)), default=None)
-        if seen is not None and now - seen < LIVE_FOR:
+        if seen is not None and _within(LIVE_FOR, seen, now):
             if self._comes_before(self._here, state.holder, order) and (
                 now - self._up_since >= BACK_AFTER
             ):
@@ -296,7 +338,7 @@ class Master(Follower):
         try:
             await self._devices.ask_around()
         except DeviceError as exc:
-            log.warning("the other devices can't be told: %s", exc)
+            log.warning("the other devices can't be asked: %s", exc)
 
     def _note_witnesses(self) -> None:
         """Who is there now could take over from here on."""
@@ -351,6 +393,10 @@ class Master(Follower):
         holder = next((d for d in self._devices.others() if d.here == self._state.holder), None)
         return self._devices.last_seen(holder.id) if holder else None
 
+    def _has_the_newest(self) -> None:
+        """Of every sign-in."""
+        self._keep(replace(self._state, stale=False, overtaken=False, fresh=frozenset()))
+
     def _keep(self, state: MasterState) -> None:
         if state != self._state:
             self._state = state
@@ -360,3 +406,8 @@ class Master(Follower):
         task = asyncio.create_task(work)
         self._beside.add(task)
         task.add_done_callback(self._beside.discard)
+
+
+def _within(limit: timedelta, since: datetime, now: datetime) -> bool:
+    """Whether that was less than `limit` ago, and not in a future the clock was set back from."""
+    return timedelta() <= now - since < limit

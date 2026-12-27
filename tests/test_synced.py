@@ -1,6 +1,8 @@
 """What of Groot's own databases is shared (storage/synced.py), with the real stores."""
 
+import json
 import sqlite3
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -10,6 +12,7 @@ import pytest
 
 from groot.config import Settings
 from groot.domain.made import ToolPlan
+from groot.errors import ToolError
 from groot.servers.reminders.store import ReminderStore
 from groot.servers.tasks.store import NoteKind, Status, TaskStore
 from groot.servers.todos.store import TodoStore
@@ -27,6 +30,13 @@ NOW = datetime(2027, 1, 4, 9, 0, tzinfo=UTC)
 TZ = ZoneInfo("UTC")
 
 
+class Book(Notebook):
+    def edit(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        # Two edits on two devices are never within the same thousandth of a second here.
+        time.sleep(0.002)
+        return super().edit(*args, **kwargs)
+
+
 class Home:
     """One device with the databases Groot makes there."""
 
@@ -40,7 +50,7 @@ class Home:
         self.tasks = TaskStore(self.settings.tasks_path, device=name)
         self.board = BoardStore(self.settings.board_path)
         self.toolbox = ToolboxStore(self.settings.toolbox_path)
-        self.notebook = Notebook(self.settings.workspace_path, TZ, self.settings.workspace_files)
+        self.notebook = Book(self.settings.workspace_path, TZ, self.settings.workspace_files)
         self.journal = Journal(self.settings.journal_path)
         TraceLog(self.settings.trace_db_path).close()
         self.synced: dict[str, SyncedDatabase] = {
@@ -83,9 +93,17 @@ def plan(name: str, count: int = 1) -> ToolPlan:
     return ToolPlan(name=name, purpose="Counts", script=script)
 
 
+def add_file(home: Home, space: str, folder: str, text: str) -> None:
+    home.notebook.add_file(space, folder, "plan.pdf", len(text), text=text, summary="")
+
+
+def add_item(home: Home, document: str, title: str) -> str:
+    return str(home.notebook.edit({"kind": "item", "title": title, "container": document})["id"])
+
+
 def test_every_table_is_shared_or_said_not_to_be(mac: Home) -> None:
     # Arrange
-    own = {"devices", "master", "sqlite_sequence", "begun_for_others", "waiting"}
+    own = {"devices", "master", "sqlite_sequence", "begun_for_others", "proposed_here", "waiting"}
 
     # Act
     missing = {
@@ -188,6 +206,141 @@ def test_two_edits_of_one_document_leave_the_older_as_a_revision(mac: Home, pi: 
     mac.notebook.edit({"body": "All good"}, roof)
 
 
+def drafts(home: Home, ref: str) -> list[str]:
+    """Every text a document has had, the first one first."""
+    rows = home.notebook.db.execute(
+        "SELECT revision, snapshot FROM history WHERE id = ? ORDER BY revision", (ref,)
+    ).fetchall()
+    numbers = [row["revision"] for row in rows]
+    assert read(home, ref)["revision"] > max(numbers, default=0)
+    return [json.loads(row["snapshot"])["body"] for row in rows]
+
+
+@pytest.mark.parametrize("later", ["title", "body", "body twice"])
+def test_no_draft_is_lost_when_two_devices_edited_apart(mac: Home, pi: Home, later: str) -> None:
+    # Arrange
+    roof = add_document(mac, add_space(mac, "House"), "Roof", "It leaks")
+    pi.pull(mac)
+    mac.notebook.edit({"body": "mac one"}, roof)
+    mac.notebook.edit({"body": "mac two"}, roof)
+    if later == "title":
+        pi.notebook.edit({"title": "The roof"}, roof)
+    else:
+        pi.notebook.edit({"body": "pi one"}, roof)
+    if later == "body twice":
+        pi.notebook.edit({"body": "pi two"}, roof)
+
+    # Act
+    together(mac, pi)
+    pi.notebook.edit({"summary": "About the roof"}, roof)
+    together(mac, pi)
+
+    # Assert
+    written = {"It leaks", "mac one", "mac two"}
+    written |= {"title": set(), "body": {"pi one"}, "body twice": {"pi one", "pi two"}}[later]
+    for home in (mac, pi):
+        assert {*drafts(home, roof), read(home, roof)["body"]} == written
+    assert drafts(mac, roof) == drafts(pi, roof)
+
+
+def test_an_earlier_draft_from_another_device_can_be_restored(mac: Home, pi: Home) -> None:
+    # Arrange
+    roof = add_document(mac, add_space(mac, "House"), "Roof", "It leaks")
+    pi.pull(mac)
+    mac.notebook.edit({"body": "mac one"}, roof)
+    mac.notebook.edit({"body": "mac two"}, roof)
+    pi.notebook.edit({"body": "pi one"}, roof)
+    together(mac, pi)
+    number = drafts(pi, roof).index("mac two") + 1
+
+    # Act
+    pi.notebook.edit({}, roof, restore=number)
+
+    # Assert
+    assert read(pi, roof)["body"] == "mac two"
+    assert "pi one" in drafts(pi, roof)
+
+
+def test_nothing_of_a_deleted_document_comes_back(mac: Home, pi: Home) -> None:
+    # Arrange
+    roof = add_document(mac, add_space(mac, "House"), "Roof", "It leaks")
+    pi.pull(mac)
+    mac.notebook.remove(roof)
+    pi.notebook.edit({"body": "It is fixed"}, roof)
+
+    # Act
+    together(mac, pi)
+
+    # Assert
+    for home in (mac, pi):
+        assert home.notebook.db.execute("SELECT * FROM history").fetchall() == []
+
+
+def test_what_came_before_the_thing_it_belongs_to_is_left_alone(mac: Home, pi: Home) -> None:
+    # Arrange: the pi has only heard of a part of what the mac has.
+    mac.notebook.remove(add_space(mac, "Work"))
+    space = add_space(mac, "House")
+    roof = add_document(mac, space, "Roof", "It leaks")
+    mac.notebook.edit({"body": "It is fixed"}, roof)
+    page = mac.synced["notebook"].changes("", 0)
+    rows = [row for row in page.rows if json.loads(row.key)[0] != space]
+    broken_off = page.model_copy(update={"rows": rows, "upto": 0})
+
+    # Act
+    pi.synced["notebook"].apply("mac", broken_off, peer_has=("", 0))
+    pi.pull(mac)
+
+    # Assert
+    assert read(pi, roof)["container"] == space
+    assert drafts(pi, roof) == ["It leaks"]
+    assert [s["id"] for s in pi.notebook.overview()] == [space]
+
+
+def test_a_document_can_be_edited_whose_link_was_deleted_elsewhere(mac: Home, pi: Home) -> None:
+    # Arrange
+    space = add_space(mac, "House")
+    roof, plan = add_document(mac, space, "Roof", "It leaks"), add_document(mac, space, "Plan", "")
+    first = add_item(mac, plan, "Buy tiles")
+    second = add_item(mac, plan, "Lay tiles")
+    pi.pull(mac)
+    pi.notebook.edit({"links": [plan]}, roof)
+    pi.notebook.edit({"dependencies": [first]}, second)
+    mac.notebook.remove(plan)
+    kept = add_document(mac, space, "Later", "")
+    together(mac, pi)
+
+    # Act
+    mac.notebook.edit({"body": "It is fixed"}, roof)
+    with pytest.raises(ToolError, match="existing document"):
+        pi.notebook.edit({"links": [plan]}, roof)
+    pi.notebook.edit({"links": [kept]}, roof)
+
+    # Assert
+    assert read(mac, roof)["body"] == "It is fixed"
+    assert read(pi, roof)["links"] == [kept]
+
+
+def test_a_file_replaced_on_two_devices_is_there_twice(mac: Home, pi: Home) -> None:
+    # Arrange
+    space = add_space(mac, "House")
+    add_file(mac, space, "a", "the first one")
+    together(mac, pi)
+    add_file(mac, space, "b", "from the mac")
+    add_file(pi, space, "c", "from the pi")
+
+    # Act
+    together(mac, pi)
+    add_file(mac, space, "d", "the last one")
+    together(mac, pi)
+
+    # Assert
+    for home in (mac, pi):
+        files = home.notebook.db.execute("SELECT folder, name FROM files ORDER BY folder")
+        assert [tuple(row) for row in files] == [("b", "plan.pdf"), ("d", "plan.pdf")]
+        titles = [d["title"] for s in home.notebook.overview() for d in s["documents"]]
+        assert sorted(titles) == ["plan.pdf", "plan.pdf (other version)"]
+
+
 def test_two_spaces_of_one_name_get_different_ones(mac: Home, pi: Home) -> None:
     # Arrange
     add_space(mac, "House")
@@ -232,6 +385,50 @@ def test_two_tools_of_one_name_get_different_ones(mac: Home, pi: Home) -> None:
         tools = home.toolbox.tools()
         assert [tool.plan.name for tool in tools] == ["count_things", "count_things_2"]
         assert all(home.toolbox.named(tool.plan.name) == tool for tool in tools)
+
+
+def test_a_tool_that_got_another_name_keeps_it_when_it_was_changed_elsewhere(
+    mac: Home, pi: Home
+) -> None:
+    # Arrange
+    mac.toolbox.add(plan("count_things"), NOW)
+    tool = pi.toolbox.add(plan("count_things", 2), NOW)
+    together(mac, pi)
+    renamed = mac.toolbox.get(tool.id)
+    assert renamed is not None
+
+    # Act: from before the pi heard of its new name.
+    pi.toolbox.change(tool, plan("count_things", 3), NOW, previous=tool.plan)
+    together(mac, pi)
+
+    # Assert
+    for home in (mac, pi):
+        found = home.toolbox.get(tool.id)
+        assert found is not None
+        assert found.plan == plan(renamed.plan.name, 3)
+        assert home.toolbox.named(renamed.plan.name) == found
+
+
+def test_items_that_wait_for_each_other_after_a_merge_can_still_be_edited(
+    mac: Home, pi: Home
+) -> None:
+    # Arrange
+    document = add_document(mac, add_space(mac, "House"), "Roof")
+    first, second = add_item(mac, document, "Tiles"), add_item(mac, document, "Beams")
+    third = add_item(mac, document, "Nails")
+    mac.notebook.edit({"dependencies": [first]}, third)
+    together(mac, pi)
+    mac.notebook.edit({"dependencies": [second]}, first)
+    pi.notebook.edit({"dependencies": [first]}, second)
+    together(mac, pi)
+
+    # Act
+    mac.notebook.edit({"status": "done"}, first)
+
+    # Assert
+    assert read(mac, first)["status"] == "done"
+    with pytest.raises(ToolError, match="Circular"):
+        mac.notebook.edit({"parent": third}, first)
 
 
 def test_a_todo_changed_on_both_keeps_what_was_overwritten(mac: Home, pi: Home) -> None:

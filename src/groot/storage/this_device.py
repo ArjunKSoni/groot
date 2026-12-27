@@ -12,6 +12,13 @@ from groot.errors import ConfigError
 FILE = "device-id"
 
 
+def another_device(data_dir: Path) -> None:
+    """Has this device go by an id of its own from its next start: its data was copied from
+    another one."""
+    (data_dir / FILE).unlink(missing_ok=True)
+    this_device(data_dir)
+
+
 def this_device(data_dir: Path) -> str:
     path = data_dir / FILE
     try:

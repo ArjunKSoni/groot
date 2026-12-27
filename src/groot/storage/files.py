@@ -1,6 +1,7 @@
 """Files more than one process of Groot changes, or that hold what is private."""
 
 import fcntl
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -18,9 +19,13 @@ def exclusively(path: Path) -> Iterator[None]:
 
 
 def write_private(path: Path, text: str) -> None:
-    """Replaces the file at once, for its owner only from the first byte."""
+    """Replaces the file at once, for its owner only from the first byte. When it can't be
+    written whole, or the power goes, the old one is still there. A link stays one."""
+    path = path.resolve()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with NamedTemporaryFile(mode="w", dir=path.parent, delete_on_close=False) as file:
         file.write(text)
+        file.flush()
+        os.fsync(file.fileno())
         file.close()
         Path(file.name).replace(path)

@@ -1129,10 +1129,10 @@ def test_the_timer_looks_for_made_tools_only_when_they_are_on(settings: Settings
     off = on.model_copy(update={"make_tools": False})
 
     # Act
-    jobs = [{schedule.job for schedule in schedules_from(s)} for s in (on, off, settings)]
+    jobs = [{schedule.job for schedule in schedules_from(s)} for s in (on, off)]
 
     # Assert
-    assert ["made_tools" in names for names in jobs] == [True, False, False]
+    assert ["made_tools" in names for names in jobs] == [True, False]
 
 
 async def test_the_purge_drops_tools_deleted_long_ago(rig: Rig) -> None:

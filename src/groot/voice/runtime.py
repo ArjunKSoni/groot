@@ -83,6 +83,8 @@ NAME_AND_PAUSE_SECONDS = 10.0
 # The most an answer waits to hear whether another device gives it. It is mostly known
 # before the user has finished speaking.
 WHOSE_SECONDS = 1.5
+# Said to Groot, but nothing that another device could answer in its place.
+NO_QUESTION = (Intent.STOP, Intent.PAUSE, Intent.END, Intent.FILLER)
 # How much of a question is said again before its answer.
 ABOUT_LIMIT = 60
 
@@ -105,10 +107,13 @@ class Service(Protocol):
 
     def prepare(self, *, in_session: bool) -> None: ...
 
-    def heard(self, how: str, *, level: float, within: float) -> dict[str, Any]:
+    def heard(
+        self, how: str, *, level: float, within: float, checks: bool = False
+    ) -> dict[str, Any]:
         """Says how loud the user was heard here, never what they said, since other
         devices may have heard them too (core/nearest.py). `answer`: whether it is this
-        one that answers; `others`: whether there are any."""
+        one that answers; `others`: whether there are any. `checks`: it says next whether
+        the voice was `recognized` or `refused`."""
         ...
 
     def finished(self, after: str | None) -> dict[str, Any] | None:
@@ -135,10 +140,12 @@ class HttpService:
             self._settings, "POST", "/conversation/prepare", {"in_session": in_session}, timeout=3
         )
 
-    def heard(self, how: str, *, level: float, within: float) -> dict[str, Any]:
-        told = {"how": how, "level": level, "within": within}
+    def heard(
+        self, how: str, *, level: float, within: float, checks: bool = False
+    ) -> dict[str, Any]:
+        told = {"how": how, "level": level, "within": within, "checks": checks}
         answer: dict[str, Any] = client.request(
-            self._settings, "POST", "/voice/heard", told, timeout=3
+            self._settings, "POST", "/voice/heard", told, timeout=5
         )
         return answer
 
@@ -153,6 +160,8 @@ class _Call:
         self.known = threading.Event()
         self.answer = True
         self.others = False
+        # Whether another device wants to know if the voice was the user's.
+        self.verdict_due = False
 
 
 class Spoken:
@@ -358,6 +367,14 @@ class VoiceRuntime:
         except VoiceError as exc:
             self._voice_error = str(exc)
             return False
+
+    def _recognized(self, check: VoiceCheck | None) -> bool:
+        """The same for a question. Another device that heard it too may be waiting to hear."""
+        known = self._recognize(check)
+        if self._call.verdict_due:
+            self._call.verdict_due = False
+            self._background(self._tell_verdict, known)
+        return known
 
     def _new_input(self, source: FrameSource) -> None:
         name = source.device_name
@@ -596,7 +613,7 @@ class VoiceRuntime:
             self._abandon()
             _discard(self._hold_screen)
 
-    def _background(self, work: Callable[..., None], *args: object) -> None:
+    def _background(self, work: Callable[..., object], *args: object) -> None:
         def run() -> None:
             try:
                 work(*args)
@@ -668,12 +685,14 @@ class VoiceRuntime:
         """Other devices may have heard it too: the service finds out which of them is the
         nearest, while the user goes on speaking."""
         call = self._call = _Call()
+        checks = how == "called" and self._speaker is not None
 
         def ask() -> None:
             # Without the service nobody else can know better.
             with contextlib.suppress(GrootError):
-                told = self._service.heard(how, level=level, within=within)
+                told = self._service.heard(how, level=level, within=within, checks=checks)
                 call.answer, call.others = told["answer"], told["others"]
+                call.verdict_due = checks and call.others
             call.known.set()
 
         self._background(ask)
@@ -688,6 +707,26 @@ class VoiceRuntime:
         if self._is_ours() and self._call.others:
             self._ask_whose("spoken", self._loudest, within)
         return self._is_ours()
+
+    def _stands_in(self, said: str) -> bool:
+        """Whether a question that a nearer device was to answer is this one's after all:
+        that one doesn't know the user's voice, and this one does."""
+        question = after_wake(said, self._wake_phrases)
+        if not (self._speaker and question) or classify(question) in NO_QUESTION:
+            return False
+        check, self._check_voice = self._check_voice, None
+        self._call.verdict_due = False
+        return self._tell_verdict(self._recognize(check))
+
+    def _tell_verdict(self, known: bool) -> bool:
+        """Says whether the voice is the user's, and nothing else of it. Whether this device
+        answers."""
+        how = "recognized" if known else "refused"
+        try:
+            told = self._service.heard(how, level=self._loudest, within=0)
+        except GrootError:
+            return False
+        return known and told["answer"] is True
 
     # Hold to talk
 
@@ -767,9 +806,12 @@ class VoiceRuntime:
                         self._engines.chimes.play(Cue.ARMED)
                         announce = False
                     said = self._wait_for_wake(source)
+                    knows = False
                     if said is not None and not self._is_ours():
-                        # The device that is nearer to the user answers.
-                        continue
+                        knows = self._stands_in(said)
+                        if not knows:
+                            # The device that is nearer to the user answers.
+                            continue
                     question = after_wake(said, self._wake_phrases) if said is not None else None
                     if question == "":
                         # Only the name was heard, and the request may already be
@@ -790,10 +832,10 @@ class VoiceRuntime:
                 continue
             except _News:
                 # Said as part of being awake, so the user can answer it.
-                question = ""
+                question, knows = "", False
             failures = 0
             if question is not None:
-                self._awake(question)
+                self._awake(question, recognized=knows)
             self._engines.chimes.play(Cue.ASLEEP)
 
     def _block(self) -> None:
@@ -877,12 +919,12 @@ class VoiceRuntime:
             if fallback is not None:
                 fallback.cancel()
 
-    def _awake(self, said: str | None) -> None:
+    def _awake(self, said: str | None, *, recognized: bool = False) -> None:
+        """`recognized`: the voice of what was said first is known to be the user's."""
         asked: Spoken | None = None
         # The first thing asked follows Groot's name; later ones may not.
         named = True
         over: list[bytes] = []
-        switched = False
         while said is not None:
             self._check()
             if is_only(said, self._sleep_phrases) or (
@@ -904,11 +946,11 @@ class VoiceRuntime:
             if said and self._settings.voice_id and not self._valid():
                 self._block()
                 raise _Stopped
-            if said and self._speaker and not switched:
+            if said and self._speaker and not recognized:
                 start = time.monotonic()
                 if classify(said) in (Intent.STOP, Intent.PAUSE):
                     said = classify(said).value
-                elif not self._recognize(check):
+                elif not self._recognized(check):
                     if not self._valid():
                         self._block()
                         raise _Stopped
@@ -917,7 +959,7 @@ class VoiceRuntime:
                         return
                     said, named = "", False
                 self._timings["speaker"] = round((time.monotonic() - start) * 1000)
-            switched = False
+            recognized = False
             spoken = None
             if said:
                 self._thinking(quietly=True)
@@ -936,7 +978,7 @@ class VoiceRuntime:
             self._check()
             if self._switch_to is not None:
                 # Said while the last task ran: that task is stopped, do this now.
-                switched = True
+                recognized = True
                 said, self._switch_to = self._switch_to, None
                 continue
             if self._ended:

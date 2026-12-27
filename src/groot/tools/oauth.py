@@ -49,6 +49,11 @@ def token_path(auth_dir: Path, name: str) -> Path:
     return auth_dir / f"{name}.json"
 
 
+def renewed_as(name: str) -> str:
+    """What the sign-in to a server is called among those the user's devices share."""
+    return f"mcp {name}"
+
+
 def signed_in(auth_dir: Path, spec: ServerSpec) -> bool:
     """Whether there is a sign-in to the server at the address it has now."""
     return spec.url is not None and _stored(auth_dir, spec.name, spec.url).signed_in
@@ -204,7 +209,7 @@ class SharedSignIn(httpx2.Auth):
     requires_response_body = OAuthClientProvider.requires_response_body
 
     def __init__(self, spec: ServerSpec, auth_dir: Path, renewals: Renewals) -> None:
-        self.kind = f"mcp {spec.name}"
+        self.kind = renewed_as(spec.name)
         self._spec = spec
         self._path = token_path(auth_dir, spec.name)
         self._stored = _stored(auth_dir, spec.name, spec.url or "")

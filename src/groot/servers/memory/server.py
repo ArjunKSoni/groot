@@ -32,7 +32,7 @@ from groot.memory.profile import (
     learned_lines,
 )
 from groot.servers.local import LocalServer
-from groot.storage.files import exclusively
+from groot.storage.files import exclusively, write_private
 
 FACT_LIMIT = 300
 MAX_FACTS = 200
@@ -130,7 +130,7 @@ def append_fact(
         text = path.read_text() if path.exists() else "# Profile\n"
         if not any(is_learned_heading(line) for line in text.splitlines()):
             text = text.rstrip() + f"\n\n{LEARNED_HEADING}\n"
-        path.write_text(f"{text.rstrip()}\n{_line(fact, how, today, device)}\n")
+        write_private(path, f"{text.rstrip()}\n{_line(fact, how, today, device)}\n")
 
 
 def _line(fact: str, how: How, today: date, device: str) -> str:
@@ -165,7 +165,7 @@ def remove_fact(path: Path, fact: str) -> str:
     with exclusively(path):
         lines = path.read_text().splitlines() if path.exists() else []
         removed = lines.pop(_closest(lines, fact, learned_lines(lines)))
-        path.write_text("\n".join(lines) + "\n")
+        write_private(path, "\n".join(lines) + "\n")
     return removed
 
 
@@ -184,7 +184,7 @@ def revise_facts(path: Path, facts: Sequence[str], fact: str, today: date) -> st
         lines[replaced[0]] = revised
         for index in reversed(replaced if known else replaced[1:]):
             del lines[index]
-        path.write_text("\n".join(lines) + "\n")
+        write_private(path, "\n".join(lines) + "\n")
     return revised
 
 

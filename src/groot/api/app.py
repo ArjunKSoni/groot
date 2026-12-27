@@ -86,12 +86,15 @@ class ComingQuestion(BaseModel):
 
 class HeardUser(BaseModel):
     """How loud the user was heard on this device, never what they said: `called` by
-    Groot's name, `speaking` to it in a conversation, or `spoken` once they have ended."""
+    Groot's name, `speaking` to it in a conversation, or `spoken` once they have ended.
+    With Voice ID on, then whether the voice that called was `recognized` or `refused`."""
 
-    how: Literal["called", "speaking", "spoken"]
+    how: Literal["called", "speaking", "spoken", "recognized", "refused"]
     level: float = Field(ge=0, le=1)
     # In the last how many seconds they said it.
     within: float = Field(ge=0, le=3600)
+    # Whether it will say if it knows the voice.
+    checks: bool = False
 
 
 class WhoAnswers(BaseModel):
@@ -141,6 +144,7 @@ def create_app(
                     schedules_from(settings),
                     settings.tz,
                     leads=group.master.leads,
+                    shows=lambda: services.telling.enabled,
                     ran=lambda job, since: log.ran_since(f"timer:{job}", since),
                 )
                 group.master.busy = lambda: scheduler.busy
@@ -233,11 +237,13 @@ def create_app(
         nearest, others, answer = svc.nearest, bool(svc.group.devices.live()), True
         match heard.how:
             case "called":
-                answer = await nearest.called(heard.level, heard.within)
+                answer = await nearest.called(heard.level, heard.within, checks=heard.checks)
             case "speaking":
                 nearest.hears(heard.level)
             case "spoken":
                 answer = nearest.goes_on(heard.level, heard.within)
+            case "recognized" | "refused" as how:
+                answer = await nearest.recognized(how == "recognized")
         return WhoAnswers(answer=answer, others=others)
 
     @app.get("/actions", dependencies=protected)

@@ -1,23 +1,21 @@
-"""Local owner-only microphone averages. Never send these to the service."""
+"""Local owner-only microphone averages, of all of the user's devices. No model, tool or log
+ever sees them: the service only passes the file on to the other devices (`file.py`)."""
 
-import json
-import os
-import stat
 from dataclasses import asdict, dataclass, field
 from datetime import date
-from tempfile import NamedTemporaryFile
 
 import numpy as np
 import numpy.typing as npt
 
+from groot import client
 from groot.config import Settings
 from groot.errors import VoiceError
-from groot.voice.models import SPEAKER_MODEL
+from groot.voice.speaker.file import BROKEN, SIZE, read_rows, write_rows
 
 type Vector = npt.NDArray[np.float32]
 CLEAR = 0.40
 RECENT = 0.30
-BROKEN = "Voiceprint missing or damaged. Forget your voice and run groot voice-id learn."
+MISSING = "No voice is learned. Run groot voice-id learn, or turn Voice ID off."
 
 
 @dataclass(frozen=True)
@@ -36,7 +34,7 @@ class Entry:
 
 def unit(vector: Vector) -> Vector:
     norm = np.linalg.norm(vector)
-    if vector.shape != (192,) or not np.isfinite(norm) or norm <= 0:
+    if vector.shape != (SIZE,) or not np.isfinite(norm) or norm <= 0:
         raise VoiceError(BROKEN)
     return vector / norm
 
@@ -44,12 +42,38 @@ def unit(vector: Vector) -> Vector:
 @dataclass
 class Profile:
     entries: list[Entry] = field(default_factory=list)
+    # The device this is, by the name its data goes by.
+    here: str = ""
 
     @property
     def average(self) -> Vector:
         if not self.entries:
             raise VoiceError(BROKEN)
-        return unit(np.mean([entry.vector for entry in self.entries], axis=0))
+        return _average(self._alike())
+
+    @property
+    def apart(self) -> list[Entry]:
+        """Those that sound like somebody else, and count for nothing here."""
+        alike = {entry.mic for entry in self._alike()}
+        return [entry for entry in self.entries if entry.mic not in alike]
+
+    def _alike(self) -> list[Entry]:
+        """A device never learns a second voice (`learn`), but two that learned before they
+        knew each other may each know another person. What was learned here counts, else what
+        has been known longest, and of the other devices those that sound like it."""
+        by_device: dict[str, list[Entry]] = {}
+        for entry in self.entries:
+            by_device.setdefault(entry.mic.device, []).append(entry)
+
+        def place(device: str) -> tuple[bool, str, str]:
+            return device != self.here, min(e.learned for e in by_device[device]), device
+
+        alike: list[Entry] = []
+        for device in sorted(by_device, key=place):
+            theirs = by_device[device]
+            if not alike or float(_average(theirs) @ _average(alike)) >= CLEAR:
+                alike += theirs
+        return alike
 
     def learn(self, mic: Mic, vector: Vector) -> None:
         vector = unit(vector)
@@ -61,50 +85,32 @@ class Profile:
         self.entries.append(Entry(mic, date.today().isoformat(), vector))
 
 
+def _average(entries: list[Entry]) -> Vector:
+    return unit(np.mean([entry.vector for entry in entries], axis=0))
+
+
 def load(settings: Settings) -> Profile:
-    path = settings.voice_id_path
     try:
-        info = path.lstat()
-        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.getuid():
-            raise VoiceError(BROKEN)
-        data = json.loads(path.read_bytes())
-        if data["model"] != SPEAKER_MODEL:
-            raise VoiceError(BROKEN)
-        entries = []
-        seen = set()
-        for row in data["entries"]:
-            mic = Mic(**row["mic"])
-            if (
-                not all(isinstance(v, str) and v.strip() for v in (mic.name, mic.mode, mic.device))
-                or mic in seen
-            ):
-                raise VoiceError(BROKEN)
-            seen.add(mic)
-            learned = date.fromisoformat(row["learned"]).isoformat()
-            vector = np.asarray(row["vector"], dtype=np.float32)
-            if not np.isclose(np.linalg.norm(vector), 1, atol=1e-4):
-                raise VoiceError(BROKEN)
-            entries.append(Entry(mic, learned, unit(vector)))
-        profile = Profile(entries)
-        _ = profile.average
-        return profile
-    except (KeyError, ValueError, TypeError, OverflowError, OSError, RecursionError):
-        raise VoiceError(BROKEN) from None
+        rows = read_rows(settings.voice_id_path)
+    except FileNotFoundError:
+        raise VoiceError(MISSING) from None
+    if not rows:
+        raise VoiceError(BROKEN)
+    entries = [
+        Entry(Mic(**row["mic"]), row["learned"], unit(np.asarray(row["vector"], np.float32)))
+        for row in rows
+    ]
+    profile = Profile(entries, client.device_id(settings))
+    _ = profile.average
+    return profile
 
 
 def save(settings: Settings, profile: Profile) -> None:
-    data = {
-        "model": SPEAKER_MODEL,
-        "entries": [
-            {"mic": asdict(e.mic), "learned": e.learned, "vector": e.vector.tolist()}
-            for e in profile.entries
-        ],
-    }
+    rows = [
+        {"mic": asdict(e.mic), "learned": e.learned, "vector": e.vector.tolist()}
+        for e in profile.entries
+    ]
     try:
-        settings.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with NamedTemporaryFile(dir=settings.data_dir, mode="w", delete_on_close=False) as out:
-            json.dump(data, out, allow_nan=False)
-            out.close()
-            os.replace(out.name, settings.voice_id_path)
+        write_rows(settings.voice_id_path, rows)
     except OSError:
         raise VoiceError("Could not save the voiceprint.") from None

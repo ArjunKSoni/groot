@@ -12,6 +12,7 @@ import json
 import logging
 import sqlite3
 import threading
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +27,8 @@ from groot.storage.sync import Lost, SyncedDatabase, Table
 log = logging.getLogger(__name__)
 
 STORE = "shared"
+# Seconds before a file that couldn't be written is tried again, when nothing else changed.
+TRY_AGAIN_AFTER = 60.0
 MIGRATIONS = (
     """
     CREATE TABLE shared (
@@ -218,7 +221,10 @@ class SharedStore:
         self._read: dict[str, _Signature] = {}
         self._seen: dict[str, _Signature] = {}
         self._unreadable: set[str] = set()
-        self._edited: set[str] = set()
+        # Files that couldn't be written, and when each is tried again.
+        self._unwritten: dict[str, float] = {}
+        # What was edited here, by the kind of its file, since somebody last asked.
+        self._edited: set[tuple[str, str]] = set()
         self._turn = threading.Lock()
 
     def start(self, site: str, *, newcomer: bool = False, replace: bool = False) -> None:
@@ -237,20 +243,28 @@ class SharedStore:
         self.db.attach(site, newcomer=newcomer)
         for file in self._files.values():
             self._agree(file)
-
-    def look(self, *, now: bool = False) -> set[str]:
-        """Takes in the files that were edited, once they have stopped changing or right
-        `now`. Which kinds held something new."""
-        with self._turn:
+        if newcomer:
+            # From before it belonged with the others.
             self._edited.clear()
+
+    def look(self, *, now: bool = False) -> None:
+        """Takes in the files that were edited, once they have stopped changing or right
+        `now`."""
+        with self._turn:
             for kind, file in self._files.items():
                 found = _signature(file)
-                if found == self._read.get(kind):
+                again = self._unwritten.get(kind)
+                if found == self._read.get(kind) and (again is None or time.monotonic() < again):
                     continue
                 if now or self._seen.get(kind) == found:
                     self._agree(file)
                 self._seen[kind] = found
-            return set(self._edited)
+
+    def edited(self) -> set[tuple[str, str]]:
+        """What was edited here since this was last asked: kinds of files, and what in them."""
+        with self._turn:
+            edited, self._edited = self._edited, set()
+            return edited
 
     def write_files(self) -> set[str]:
         """Brings the files up to what came from other devices. Which kinds changed."""
@@ -267,7 +281,8 @@ class SharedStore:
             self.db.empty()
             kinds = tuple(self._files)
         with self.db.writing() as conn:
-            conn.executemany("DELETE FROM agreed WHERE kind = ?", [(kind,) for kind in kinds])
+            for table in ("agreed", "shared"):
+                conn.executemany(f"DELETE FROM {table} WHERE kind = ?", [(kind,) for kind in kinds])
         for file in (self._files[kind] for kind in kinds):
             with exclusively(file.paths()[0]):
                 file.write({})
@@ -281,12 +296,12 @@ class SharedStore:
                 return False
             with self.db.writing() as conn:
                 agreed = _values(conn, "agreed", file.kind)
-                if here != agreed:
-                    self._edited.add(file.kind)
+                new = {k: v for k, v in here.items() if agreed.get(k) != v}
+                self._edited |= {(file.kind, key) for key in new}
                 conn.executemany(
                     "INSERT INTO shared VALUES (?1, ?2, ?3)"
                     " ON CONFLICT (kind, key) DO UPDATE SET value = ?3",
-                    [(file.kind, k, v) for k, v in here.items() if agreed.get(k) != v],
+                    [(file.kind, k, v) for k, v in new.items()],
                 )
                 conn.executemany(
                     "DELETE FROM shared WHERE kind = ? AND key = ?",
@@ -298,10 +313,14 @@ class SharedStore:
                 try:
                     file.write(self._in_order(file.kind, wanted))
                 except (OSError, ValueError, GrootError) as exc:
-                    log.warning("the shared %s can't be written: %s", file.kind, exc)
+                    if file.kind not in self._unwritten:
+                        log.warning("the shared %s can't be written: %s", file.kind, exc)
+                    self._unwritten[file.kind] = time.monotonic() + TRY_AGAIN_AFTER
+                    self._read[file.kind] = self._seen[file.kind] = _signature(file)
                     return False
                 with self.db.writing() as conn:
                     self._set_agreed(conn, file.kind, wanted)
+            self._unwritten.pop(file.kind, None)
             self._read[file.kind] = self._seen[file.kind] = _signature(file)
         return wanted != here
 

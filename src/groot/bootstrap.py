@@ -6,7 +6,7 @@ import sqlite3
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import ClassVar
@@ -103,6 +103,7 @@ class Services:
     privacy: Privacy
     workspaces: Workspaces
     finished: Finished
+    telling: Telling
     nearest: Nearest
     board: Board
     group: Group
@@ -243,7 +244,7 @@ async def open_services(settings: Settings, env: Path | None = None) -> AsyncIte
                 proactive = ProactiveLog(conn)
                 writes = WriteLog(conn)
                 here, chat_app = build_notifiers(settings)
-                presence = Presence(group.devices, clock=lambda: datetime.now(settings.tz))
+                presence = Presence(group.devices, clock=now_utc)
                 finished = Finished()
                 notifier = Telling(
                     group.devices,
@@ -369,6 +370,7 @@ async def open_services(settings: Settings, env: Path | None = None) -> AsyncIte
                 group.sync.changed = Synced(settings, env, hub, board, agent, work, group.restarts)
                 yield Services(
                     handler=handler,
+                    telling=notifier,
                     request_log=request_log,
                     actions=ActionExecutor(
                         hub,
@@ -448,6 +450,9 @@ class Synced:
                 # One that couldn't be reached without it can be now.
                 if any(server.auth == "oauth" for server in self._skipped()):
                     self._restarts.soon()
+            case shared_files.VOICEPRINT:
+                # The voice follows its file by itself (voice/speaker/engine.py).
+                pass
             case "toolbox":
                 self._board.synced(kind)
                 task = asyncio.create_task(self._agent.made_changed())
@@ -473,13 +478,16 @@ def beside_the_service(settings: Settings) -> Renewals | None:
     return LeftToTheService() if settings.shared_settings_path.exists() else None
 
 
+def now_utc() -> datetime:
+    """What devices tell each other is in one time, wherever they are, and what is measured
+    with it isn't an hour off when the clocks change."""
+    return datetime.now(UTC)
+
+
 def build_group(settings: Settings, conn: sqlite3.Connection, env: Path) -> Group:
     """What there is between this device and the user's others."""
     devices = build_devices(settings, conn)
     restarts = Restarts()
-
-    def clock() -> datetime:
-        return datetime.now(settings.tz)
 
     sync = Sync(
         settings,
@@ -489,14 +497,14 @@ def build_group(settings: Settings, conn: sqlite3.Connection, env: Path) -> Grou
         env=env,
         make=partial(make_databases, settings),
         restart=restarts.soon,
-        clock=clock,
+        clock=now_utc,
     )
     master = Master(
         devices,
         MasterStore(conn),
         can_lead=settings.can_be_master,
         catch_up=sync.catch_up,
-        clock=clock,
+        clock=now_utc,
     )
     sign_ins = SignIns(devices, master, share=sync.take_in, fetch=sync.fetch)
     return Group(devices, sync, master, sign_ins, restarts, partial(end_shared_sign_ins, settings))
@@ -558,7 +566,7 @@ def build_devices(settings: Settings, conn: sqlite3.Connection) -> Devices:
         takes_work=settings.takes_work,
         shows=settings.notify_channel != "none",
         open_line=open_line,
-        clock=lambda: datetime.now(settings.tz),
+        clock=now_utc,
     )
 
 

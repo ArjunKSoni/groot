@@ -24,6 +24,7 @@ from groot.domain.redact import redact_text
 from groot.domain.text import truncate
 from groot.storage.database import upgrade
 from groot.storage.ids import next_id, renumbered
+from groot.storage.sync import by_age
 
 SAID_LIMIT = 300
 ANSWERED_LIMIT = 600
@@ -293,7 +294,7 @@ class Journal:
             )
 
     def purge(self, before: datetime) -> int:
-        with self._conn:
+        with self._conn, by_age(self._conn):
             cursor = self._conn.execute("DELETE FROM entries WHERE at < ?", (before.timestamp(),))
         return cursor.rowcount
 
