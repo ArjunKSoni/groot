@@ -458,6 +458,80 @@ async def test_the_last_master_waits_for_those_who_saw_it_go(tmp_path: Path) -> 
         assert sum(box.master.may_renew("chatgpt") for box in boxes) == 1
 
 
+async def test_a_master_that_slept_waits_for_none_that_could_not_take_over(tmp_path: Path) -> None:
+    async with group(tmp_path, "mac", "pi", never=["pi"]) as boxes:
+        # Arrange
+        mac, pi = boxes
+        await sleeps(mac)
+        await go(boxes, 100)
+        await sleeps(pi)
+
+        # Act
+        await wakes(mac)
+        await go(boxes, 60)
+
+        # Assert
+        assert mac.master.may_renew("chatgpt")
+
+
+async def test_a_master_that_slept_goes_by_those_who_could_have_taken_over(tmp_path: Path) -> None:
+    async with group(tmp_path, "mac", "office", "pi", never=["pi"]) as boxes:
+        # Arrange: they all sleep, and the pi stays away.
+        mac, office, _ = boxes
+        for box in boxes:
+            await sleeps(box)
+        mac.network.later(hours=8)
+
+        # Act
+        await wakes(mac)
+        await wakes(office)
+        await go(boxes, 60)
+
+        # Assert
+        assert mac.master.may_renew("chatgpt")
+
+
+async def test_one_that_never_leads_is_waited_for_when_another_may_have_met_it(
+    tmp_path: Path,
+) -> None:
+    async with group(tmp_path, "mac", "office", "pi", never=["pi"]) as boxes:
+        # Arrange: the office gets the newest sign-ins from the pi, and takes over.
+        mac, office, pi = boxes
+        await sleeps(office)
+        await go(boxes, 60)
+        await sleeps(mac)
+        await wakes(office)
+        await go(boxes, 120)
+        renewed_there = office.master.may_renew("chatgpt")
+        await sleeps(office)
+        await sleeps(pi)
+
+        # Act
+        await wakes(mac)
+        await go(boxes, 120)
+
+        # Assert
+        assert renewed_there
+        assert mac.master.leads()
+        assert not mac.master.may_renew("chatgpt")
+        assert mac.master.waits_for() == ["pi"]
+
+
+async def test_one_that_joined_and_lost_the_others_does_not_renew(tmp_path: Path) -> None:
+    async with group(tmp_path, "mac", "pi") as boxes:
+        # Arrange
+        mac, pi = boxes
+        await sleeps(mac)
+        await pi.master.joins()
+
+        # Act
+        await go(boxes, 200)
+
+        # Assert
+        assert pi.master.leads()
+        assert not pi.master.may_renew("chatgpt")
+
+
 async def missed_by_two(boxes: list[Box]) -> None:
     """Only the office saw how things went on; then it sleeps and the others wake."""
     mac, pi, office = boxes

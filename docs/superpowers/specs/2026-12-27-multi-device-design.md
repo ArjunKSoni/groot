@@ -238,8 +238,9 @@ An example, with a laptop, a desktop and a mini PC:
     moving a sign-in to another of the user's machines, which then renews it. It doesn't say
     that both may go on using it: this has yet to be tried. Each device keeps a host id of its own.
   - An access token lasts an hour. A device renews only if it is master and knows it has the newest sign-in. A master
-    remembers which devices were there while it was: only they could have taken over unseen. After a sleep or a restart
-    it renews nothing until it has heard from each of them, or has caught up with one that has the newest.
+    remembers which devices were there while it was: only they had the newest. After a sleep or a restart
+    it renews nothing until it has heard from each of them, or from every device that may become master, or has caught up
+    with one that has the newest.
   - A device that comes back alone with a token that may be spent doesn't try it. Reminders need
     no model and go on. Asked a question, it says which device it can't reach, and that signing in here works too.
   - Signing in on any device fixes all of them.

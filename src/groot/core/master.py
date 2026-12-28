@@ -154,7 +154,7 @@ class Master(Follower):
         if self._state.overtaken:
             missing = frozenset(d.here for d in others) - self._caught
         else:
-            missing = self._state.witnesses - self._reached
+            missing = self._missing()
         return [d.name for d in others if d.here in missing] or [d.name for d in others]
 
     def signed_in(self, kind: str) -> None:
@@ -207,11 +207,6 @@ class Master(Follower):
         if claim.holder == self._state.holder and claim.seen_ago is not None:
             seen = self._clock() - timedelta(seconds=claim.seen_ago)
             self._holder_seen = max(seen, self._holder_seen or seen)
-        state = self._state
-        slept = state.holder == self._here and state.stale and not state.overtaken
-        if slept and self._nobody_missing():
-            # None of those who could have taken over has.
-            self._has_the_newest()
 
     def caught_up(self, device: str) -> None:
         """All that `device` has is here now, its sign-ins too."""
@@ -237,8 +232,8 @@ class Master(Follower):
         self._keep_beating()
 
     async def joins(self) -> None:
-        # Who the master is, the others know.
-        self._keep(MasterState(stale=True))
+        # Who the master is, the others know: it wasn't this device.
+        self._keep(MasterState(stale=True, overtaken=True))
         self._holder_seen = None
 
     async def alone(self) -> None:
@@ -312,19 +307,27 @@ class Master(Follower):
     async def _look_around(self, until: datetime) -> None:
         while True:
             await self._tell()
-            if self._state.holder != self._here or self._nobody_missing():
+            if self._state.holder != self._here or not self._missing():
                 return
             if self._clock() >= until:
                 return
             await self._sleep(BEAT)
 
-    def _nobody_missing(self) -> bool:
-        there = {device.here for device in self._devices.others()}
-        return not (self._state.witnesses & there) - self._reached
+    def _missing(self) -> frozenset[str]:
+        """Who may know of another master, and wasn't in touch since this device woke."""
+        others = self._devices.others()
+        if all(device.here in self._reached for device in others if device.leads):
+            # Only these could have taken over, and each has said whether it did.
+            return frozenset()
+        # One that never leads may have given the newest sign-ins to one that then took over.
+        return (self._state.witnesses & {device.here for device in others}) - self._reached
 
     def _decide(self, now: datetime) -> None:
         state = self._state
         if state.holder == self._here:
+            if state.stale and not state.overtaken and not self._missing():
+                # It slept, and none of those who could have taken over has.
+                self._has_the_newest()
             self._note_witnesses()
             return
         order = self._devices.in_order()
