@@ -14,6 +14,7 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import TypeAlias
 
 from groot.agent.made import SAVE_TOOL, SAVE_TOOL_WITH_ACCESS
 from groot.core.devices import Devices
@@ -50,7 +51,7 @@ class ActionResult:
 
 # What follows a confirmed action that worked: given the action, what its tool said
 # and the time, it says what the user is shown instead.
-type Follow = Callable[[PendingAction, str, datetime], Awaitable[str]]
+Follow: TypeAlias = Callable[[PendingAction, str, datetime], Awaitable[str]]
 
 
 class ActionExecutor:

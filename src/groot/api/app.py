@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import datetime, timedelta
 from functools import partial
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TypeAlias
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
@@ -29,7 +29,7 @@ from groot.core.sync import KeptText
 from groot.core.workspaces import FILE_BYTES
 from groot.errors import DeviceError, GrootError, ToolError
 
-type ServicesFactory = Callable[[Settings], AbstractAsyncContextManager[Services]]
+ServicesFactory: TypeAlias = Callable[[Settings], AbstractAsyncContextManager[Services]]
 
 
 class ActionOutcome(BaseModel):

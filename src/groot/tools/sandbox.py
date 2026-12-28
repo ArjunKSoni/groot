@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, files
 from pathlib import Path
 from types import TracebackType
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Self, TypeAlias
 
 from groot.errors import ConfigError
 
@@ -53,7 +53,7 @@ _JAIL = """\
 _BROKEN = (OSError, RuntimeError)
 
 # What the code may call: each name and what answers it.
-type Functions = Mapping[str, Callable[..., Awaitable[object]]]
+Functions: TypeAlias = Mapping[str, Callable[..., Awaitable[object]]]
 
 
 @dataclass(frozen=True)

@@ -24,7 +24,7 @@ import uuid
 from collections.abc import Coroutine, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, TypeVar
 
 from groot.agent import instant
 from groot.agent.background import Front, Work
@@ -77,6 +77,8 @@ from groot.storage.request_log import (
     RequestRecord,
 )
 from groot.storage.trace import CURRENT, NO_TRACE, Trace
+
+_T = TypeVar("_T")
 
 # What steering answers at once, shown and never read aloud: the screen and
 # the task's own reply say the rest.
@@ -943,7 +945,7 @@ class EventHandler:
         with contextlib.suppress(GrootError):
             await self._board.set(task_id, status)
 
-    def _aside[T](self, work: Coroutine[object, object, T]) -> asyncio.Task[T]:
+    def _aside(self, work: Coroutine[object, object, _T]) -> asyncio.Task[_T]:
         """Bookkeeping that must not delay the answer to a steer."""
         task = asyncio.create_task(work)
         self._pending.add(task)

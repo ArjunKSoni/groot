@@ -17,7 +17,7 @@ import json
 import logging
 from collections.abc import Coroutine
 from dataclasses import dataclass
-from typing import Any, Literal, Self
+from typing import Any, Literal, Self, TypeVar
 
 import iroh
 
@@ -26,6 +26,7 @@ from groot.domain.devices import Admission, Answers, Contact, Message
 from groot.errors import DeviceError, DeviceRemoved, DeviceUnknown, DeviceUnreachable
 
 log = logging.getLogger(__name__)
+_T = TypeVar("_T")
 
 ALPN = b"groot/devices/1"
 # The longest question or answer, in bytes: the longest document there can be fits.
@@ -242,7 +243,7 @@ class IrohLine:
         if self._connections.get(device) is connection:
             del self._connections[device]
 
-    def _spawn[T](self, work: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
+    def _spawn(self, work: Coroutine[Any, Any, _T]) -> asyncio.Task[_T]:
         task = asyncio.create_task(work)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)

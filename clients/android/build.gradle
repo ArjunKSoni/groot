@@ -4,7 +4,6 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose' version '2.2.0'
     id 'com.chaquo.python' version '17.2.0'
 }
-
 android {
     namespace 'dev.groot.android'
     compileSdk 36
@@ -14,25 +13,48 @@ android {
         targetSdk 36
         versionCode 1
         versionName '0.1'
-        ndk { abiFilters 'arm64-v8a' }
+    }
+    flavorDimensions 'runtime'
+    productFlavors {
+        arm64 {
+            dimension 'runtime'
+            ndk { abiFilters 'arm64-v8a' }
+        }
+        armv7 {
+            dimension 'runtime'
+            ndk { abiFilters 'armeabi-v7a' }
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
-    sourceSets.main.jniLibs.srcDir 'generated/jniLibs'
 }
 
 chaquopy {
     defaultConfig {
         version = "3.13"
         buildPython("../../.venv/bin/python")
-        extractPackages("certifi", "groot_config", "jsonschema_specifications")
+        extractPackages("certifi", "iroh", "jsonschema_specifications")
+        pip {
+            install("tzdata==2025.2")
+        }
+    }
+    productFlavors {
+        armv7 {
+            version = "3.11"
+            buildPython("python3.11")
+        }
     }
     sourceSets {
         main {
             srcDir "../../src"
-            srcDir "generated/python"
+        }
+        arm64 {
+            srcDir "generated/arm64/python"
+        }
+        armv7 {
+            srcDir "generated/armv7/python"
         }
     }
 }
@@ -50,12 +72,4 @@ dependencies {
     implementation files('libs/iroh-android-2.0.0.aar')
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20250517'
-}
-
-tasks.named("preBuild") {
-    doFirst {
-        if (!file("generated/python/pydantic_core/_pydantic_core.so").exists()) {
-            throw new GradleException("Run uv run --frozen clients/android/prepare.py first.")
-        }
-    }
 }

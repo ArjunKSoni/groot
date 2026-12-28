@@ -26,7 +26,7 @@ server is marked `untrusted_content`.
 
 import re
 from collections.abc import Sequence
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TypeAlias
 from urllib.parse import urlsplit
 
 from mcp.server.mcpserver import MCPServer
@@ -220,7 +220,7 @@ class QuitAppStep(_Step):
     name: AppName
 
 
-type BatchStep = Annotated[
+BatchStep: TypeAlias = Annotated[
     ClickStep
     | MoveStep
     | TypeStep

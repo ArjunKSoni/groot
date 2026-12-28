@@ -20,6 +20,7 @@ can't be drawn is, with a message the model can act on.
 import re
 from collections.abc import Callable, Sequence
 from itertools import pairwise
+from typing import TypeAlias
 
 from groot.domain.board.blocks import (
     CHART_STYLES,
@@ -257,7 +258,7 @@ def _fenced(info: str, lines: Sequence[str], first: int) -> Block:
         raise BoardError(f"{where}{exc}") from None
 
 
-type _Lines = Sequence[tuple[int, str]]
+_Lines: TypeAlias = Sequence[tuple[int, str]]
 
 
 def _stats(_: str, lines: _Lines) -> Stats:

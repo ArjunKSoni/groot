@@ -4,6 +4,7 @@ import asyncio
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack
+from typing import TypeAlias
 
 import iroh
 import pytest
@@ -39,7 +40,7 @@ class Echo:
         return {"echo": message}
 
 
-type Open = Callable[[Echo], Awaitable[IrohLine]]
+Open: TypeAlias = Callable[[Echo], Awaitable[IrohLine]]
 
 
 @pytest.fixture

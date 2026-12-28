@@ -9,7 +9,7 @@ import os
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
-from typing import overload
+from typing import TypeAlias, overload
 
 import httpx2
 from mcp import Client, StdioServerParameters
@@ -20,13 +20,13 @@ from mcp.server.mcpserver import MCPServer
 from groot.config import REPO_ROOT
 from groot.tools.registry import ServerSpec
 
-type ClientTarget = MCPServer | StdioServerParameters | str
+ClientTarget: TypeAlias = MCPServer | StdioServerParameters | str
 
 # Matches the MCP SDK's defaults: a web server may hold a response stream open.
 READ_TIMEOUT = 300.0
 
 
-type LocalServerFactory = Callable[[ServerSpec], MCPServer]
+LocalServerFactory: TypeAlias = Callable[[ServerSpec], MCPServer]
 
 
 @overload

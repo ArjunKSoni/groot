@@ -3,7 +3,7 @@ import json
 import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeAlias
 
 import pytest
 
@@ -279,7 +279,7 @@ def test_delivered_reminders_are_purged_after_retention() -> None:
     assert [r["id"] for r in rows] == [new.id]
 
 
-type Calls = list[tuple[tuple[Any, ...], bytes | None]]
+Calls: TypeAlias = list[tuple[tuple[Any, ...], bytes | None]]
 
 
 class FakeProcess:

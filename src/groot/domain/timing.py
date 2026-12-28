@@ -15,7 +15,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Literal, TypeAlias
 
 MODEL = "model"
 TOOL = "tool:"
@@ -25,7 +25,7 @@ PAUSED = "paused"
 # What the Mac helper reports for each step, in milliseconds.
 HELPER_STAGES = ("act", "settle", "capture")
 # What the voice client measured before asking, sent with the question.
-type VoiceStage = Literal["pause", "transcribe", "speaker", "helper"]
+VoiceStage: TypeAlias = Literal["pause", "transcribe", "speaker", "helper"]
 
 
 @dataclass

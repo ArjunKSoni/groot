@@ -1,13 +1,14 @@
 package dev.groot.android
 
 import android.Manifest
-import android.app.assist.AssistContent
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,14 +18,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -34,9 +34,6 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import android.graphics.Bitmap
 import android.graphics.Color as PixelColor
-import java.net.HttpURLConnection
-import java.net.URL
-import java.nio.charset.StandardCharsets
 
 private val green = androidx.compose.ui.graphics.Color(0xFF2F7A3D)
 private val page = androidx.compose.ui.graphics.Color(0xFFF5F8F3)
@@ -44,6 +41,7 @@ private val page = androidx.compose.ui.graphics.Color(0xFFF5F8F3)
 class MainActivity : ComponentActivity() {
     private lateinit var speech: AssistantSpeech
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed -> if (allowed) speech.listen() }
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         GrootRuntime.prepare(applicationContext)
@@ -68,7 +66,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun startConnectedService() {
         if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            registerForActivityResult(ActivityResultContracts.RequestPermission()) {}.launch(Manifest.permission.POST_NOTIFICATIONS)
+            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         androidx.core.content.ContextCompat.startForegroundService(this, Intent(this, ConnectedService::class.java))
     }
@@ -99,11 +97,49 @@ class MainActivity : ComponentActivity() {
 }
 
 private object Api {
-    fun call(method: String, path: String, body: JSONObject? = null): JSONObject? {
+    private fun request(method: String, path: String, body: JSONObject? = null): String {
         GrootRuntime.ensure()
         val python = com.chaquo.python.Python.getInstance().getModule("groot_android")
-        val result = python.callAttr("request", method, path, body?.toString() ?: "").toString()
+        return python.callAttr("request", method, path, body?.toString() ?: "").toString()
+    }
+
+    fun rows(path: String) = JSONArray(request("GET", path)).toJsonObjects()
+
+    fun call(method: String, path: String, body: JSONObject? = null): JSONObject? {
+        val result = request(method, path, body)
         return if (result == "null" || result.isBlank()) null else JSONObject(result)
+    }
+}
+
+@Composable
+private fun <T : Any> LoadedPage(
+    title: String,
+    refresh: Int,
+    load: () -> T,
+    content: @Composable (T) -> Unit
+) {
+    var retry by remember { mutableIntStateOf(0) }
+    var result by remember(refresh, retry) { mutableStateOf<Result<T>?>(null) }
+    LaunchedEffect(refresh, retry) {
+        result = try {
+            Result.success(withContext(Dispatchers.IO) { load() })
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+    val loaded = result
+    when {
+        loaded == null -> {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text("Loading $title…", Modifier.padding(vertical = 16.dp))
+        }
+        loaded.isFailure -> {
+            Text("Couldn’t load $title. Try again in a moment.")
+            Button(onClick = { retry++ }) { Text("Try again") }
+        }
+        else -> content(loaded.getOrThrow())
     }
 }
 
@@ -117,6 +153,19 @@ private fun GrootApp(ask: (String) -> Unit, voice: () -> Unit, speak: (String) -
     var code by remember { mutableStateOf("") }
     val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
+    val messages = remember { SnackbarHostState() }
+    fun change(method: String, path: String) {
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { Api.call(method, path) }
+                refresh++
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                messages.showSnackbar("Couldn’t confirm the change. Refresh before trying again.")
+            }
+        }
+    }
     fun submit(text: String = prompt) {
         if (text.isBlank() || busy) return
         busy = true
@@ -134,7 +183,8 @@ private fun GrootApp(ask: (String) -> Unit, voice: () -> Unit, speak: (String) -
         }
     }
     MaterialTheme(colorScheme = lightColorScheme(primary = green, background = page, surface = androidx.compose.ui.graphics.Color.White)) {
-        Scaffold(containerColor = page, topBar = { Surface(color = androidx.compose.ui.graphics.Color.White) { Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) { Text("Groot", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold, color = green); Spacer(Modifier.weight(1f)); Text("●", color = green); Spacer(Modifier.width(8.dp)); Text("On this phone", style = MaterialTheme.typography.labelLarge) } } }, bottomBar = {
+        Scaffold(snackbarHost = { SnackbarHost(messages) }, containerColor = page, topBar = { Surface(color = androidx.compose.ui.graphics.Color.White) { Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) { Text("Groot", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold, color = green); Spacer(Modifier.weight(1f)); Text("●", color = green); Spacer(Modifier.width(8.dp)); Text("On this phone", style = MaterialTheme.typography.labelLarge) } } }, bottomBar = {
+
             NavigationBar(containerColor = androidx.compose.ui.graphics.Color.White) {
                 listOf("Ask", "Today", "Board", "Devices").forEach { label -> NavigationBarItem(selected = tab == label, onClick = { tab = label; refresh++ }, icon = { Text(when (label) { "Ask" -> "✳"; "Today" -> "✓"; "Board" -> "▤"; else -> "◉" }) }, label = { Text(label) }) }
             }
@@ -159,14 +209,21 @@ private fun GrootApp(ask: (String) -> Unit, voice: () -> Unit, speak: (String) -
                             }
                         }
                     }
-                    "Today" -> TodayPage(refresh, { path -> scope.launch(Dispatchers.IO) { Api.call("POST", path); refresh++ } })
-                    "Board" -> BoardPage(refresh) { method, path ->
-                        scope.launch(Dispatchers.IO) {
-                            Api.call(method, path)
-                            withContext(Dispatchers.Main) { refresh++ }
+                    "Today" -> LoadedPage("Today", refresh, {
+                        Triple(Api.rows("/todos"), Api.rows("/reminders"), Api.rows("/actions"))
+                    }) { (todos, reminders, actions) ->
+                        TodayPage(todos, reminders, actions) { path ->
+                            change(if (path.startsWith("/reminders/")) "DELETE" else "POST", path)
                         }
                     }
-                    else -> DevicesPage(refresh, code, { code = it }, { refresh++ }, connected, signIn)
+                    "Board" -> LoadedPage("Board", refresh, {
+                        requireNotNull(Api.call("GET", "/board")).getJSONArray("cards").toJsonObjects()
+                    }) { cards -> BoardPage(cards, ::change) }
+                    else -> LoadedPage("Devices", refresh, {
+                        requireNotNull(Api.call("GET", "/devices")).getJSONArray("devices").toJsonObjects()
+                    }) { devices ->
+                        DevicesPage(devices, code, { code = it }, { refresh++ }, connected, signIn)
+                    }
                 }
             }
         }
@@ -174,11 +231,12 @@ private fun GrootApp(ask: (String) -> Unit, voice: () -> Unit, speak: (String) -
 }
 
 @Composable
-private fun TodayPage(refresh: Int, done: (String) -> Unit) {
-    var todos by remember { mutableStateOf(listOf<JSONObject>()) }
-    var reminders by remember { mutableStateOf(listOf<JSONObject>()) }
-    var actions by remember { mutableStateOf(listOf<JSONObject>()) }
-    LaunchedEffect(refresh) { withContext(Dispatchers.IO) { todos = list("/todos"); reminders = list("/reminders"); actions = list("/actions") } }
+private fun TodayPage(
+    todos: List<JSONObject>,
+    reminders: List<JSONObject>,
+    actions: List<JSONObject>,
+    done: (String) -> Unit
+) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Today", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Medium) }
         item { Text("To-dos", style = MaterialTheme.typography.titleMedium) }
@@ -191,35 +249,68 @@ private fun TodayPage(refresh: Int, done: (String) -> Unit) {
 }
 
 @Composable
-private fun BoardPage(refresh: Int, change: (String, String) -> Unit) {
-    var board by remember { mutableStateOf(JSONObject()) }
-    LaunchedEffect(refresh) { withContext(Dispatchers.IO) { board = Api.call("GET", "/board") ?: JSONObject() } }
+private fun BoardPage(cards: List<JSONObject>, change: (String, String) -> Unit) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Board", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Medium) }
-        items(board.optJSONArray("cards")?.toJsonObjects() ?: emptyList()) { card ->
+        if (cards.isEmpty()) item { Text("Your board is empty.") }
+        items(cards) { card ->
             Card { Column(Modifier.fillMaxWidth().padding(16.dp)) { Text(card.optString("title"), style = MaterialTheme.typography.titleMedium); card.optJSONArray("blocks")?.toJsonObjects()?.forEach { Text(it.optString("text", it.toString()), Modifier.padding(top = 8.dp)) }; Row { TextButton(onClick = { change("POST", "/board/cards/${card.optString("id")}/keep") }) { Text(if (card.optBoolean("kept")) "Kept" else "Keep") }; TextButton(onClick = { change("DELETE", "/board/cards/${card.optString("id")}") }) { Text("Remove") } } } }
         }
     }
 }
 
 @Composable
-private fun DevicesPage(refresh: Int, code: String, setCode: (String) -> Unit, reload: () -> Unit, connected: (Boolean) -> Unit, signIn: () -> Unit) {
+private fun DevicesPage(devices: List<JSONObject>, code: String, setCode: (String) -> Unit, reload: () -> Unit, connected: (Boolean) -> Unit, signIn: () -> Unit) {
     val context = LocalContext.current
-    var devices by remember { mutableStateOf(JSONObject()) }
+    var problem by remember { mutableStateOf("") }
     var invitation by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(refresh) { withContext(Dispatchers.IO) { devices = Api.call("GET", "/devices") ?: JSONObject() } }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    fun submitCode(join: Boolean) {
+        problem = ""
+        scope.launch {
+            try {
+                if (join) {
+                    withContext(Dispatchers.IO) {
+                        Api.call("POST", "/devices/join", JSONObject().put("code", code))
+                    }
+                    setCode("")
+                    reload()
+                } else {
+                    invitation = withContext(Dispatchers.IO) {
+                        requireNotNull(Api.call("POST", "/devices/invitation")).getString("code")
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                problem = if (join) "Couldn’t join. Check the code and try again."
+                    else "Couldn’t create a join code. Try again in a moment."
+            }
+        }
+    }
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Devices", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Medium)
-        devices.optJSONArray("devices")?.toJsonObjects()?.forEach { device -> Card { Column(Modifier.padding(15.dp)) { Text(device.optString("name"), style = MaterialTheme.typography.titleMedium); Text(device.optString("system") + if (device.optBoolean("live")) " · here now" else " · last seen"); Text(device.optString("can")) } } }
-        Row(verticalAlignment = Alignment.CenterVertically) { Button(onClick = { scope.launch(Dispatchers.IO) { val code = Api.call("POST", "/devices/invitation")?.optString("code") ?: ""; withContext(Dispatchers.Main) { invitation = code } } }) { Text("Make join code") } }
+        devices.forEach { device ->
+            Card {
+                Column(Modifier.padding(15.dp)) {
+                    Text(device.optString("name"), style = MaterialTheme.typography.titleMedium)
+                    Text(device.optString("system") + if (device.optBoolean("live")) " · here now" else " · last seen")
+                    val capabilities = device.optJSONArray("can")
+                    if (capabilities != null && capabilities.length() > 0) {
+                        Text((0 until capabilities.length()).joinToString { capabilities.optString(it) })
+                    }
+                }
+            }
+        }
+        Button(onClick = { submitCode(false) }) { Text("Make join code") }
+        if (problem.isNotBlank()) Text(problem, color = MaterialTheme.colorScheme.error)
         if (invitation.isNotBlank()) {
             Text("Scan this code from the other device", style = MaterialTheme.typography.labelLarge)
             QrCode(invitation)
             Text(invitation, style = MaterialTheme.typography.bodySmall)
         }
         OutlinedTextField(code, setCode, Modifier.fillMaxWidth(), label = { Text("Join code from another Groot") })
-        Button(onClick = { scope.launch(Dispatchers.IO) { Api.call("POST", "/devices/join", JSONObject().put("code", code)); withContext(Dispatchers.Main) { reload() } } }, enabled = code.isNotBlank()) { Text("Join devices") }
+        Button(onClick = { submitCode(true) }, enabled = code.isNotBlank()) { Text("Join devices") }
         Text("This phone stays local. Work that needs Claude Code or Codex waits for an available computer.", style = MaterialTheme.typography.bodySmall)
         var stayConnected by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { stayConnected = context.getSharedPreferences("groot", android.content.Context.MODE_PRIVATE).getBoolean("stay_connected", false) }
@@ -242,8 +333,6 @@ private fun DevicesPage(refresh: Int, code: String, setCode: (String) -> Unit, r
     }
 }
 
-private fun list(path: String): List<JSONObject> = runCatching { Api.call("GET", path)?.getJSONArray("_array")?.toJsonObjects() ?: JSONArrayRequest(path).read() }.getOrDefault(emptyList())
-private class JSONArrayRequest(private val path: String) { fun read(): List<JSONObject> { val python = com.chaquo.python.Python.getInstance().getModule("groot_android"); return JSONArray(python.callAttr("request", "GET", path, "").toString()).toJsonObjects() } }
 private fun JSONArray.toJsonObjects(): List<JSONObject> = (0 until length()).mapNotNull { optJSONObject(it) }
 
 

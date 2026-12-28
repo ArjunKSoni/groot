@@ -9,7 +9,7 @@ import ast
 import keyword
 import re
 from collections.abc import Iterator, Mapping, Sequence
-from typing import Any, Literal, Self
+from typing import Any, Literal, Self, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
@@ -45,7 +45,7 @@ _TOP_LEVEL = (
     ast.AnnAssign,
 )
 
-type Scalar = str | bool | int | float
+Scalar: TypeAlias = str | bool | int | float
 Kind = Literal["str", "int", "float", "bool"]
 _KINDS: dict[Kind, tuple[type, ...]] = {
     "str": (str,),

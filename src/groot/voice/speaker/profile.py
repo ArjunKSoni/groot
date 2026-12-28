@@ -3,6 +3,7 @@ ever sees them: the service only passes the file on to the other devices (`file.
 
 from dataclasses import asdict, dataclass, field
 from datetime import date
+from typing import TypeAlias
 
 import numpy as np
 import numpy.typing as npt
@@ -12,7 +13,7 @@ from groot.config import Settings
 from groot.errors import VoiceError
 from groot.voice.speaker.file import BROKEN, SIZE, read_rows, write_rows
 
-type Vector = npt.NDArray[np.float32]
+Vector: TypeAlias = npt.NDArray[np.float32]
 CLEAR = 0.40
 RECENT = 0.30
 MISSING = "No voice is learned. Run groot voice-id learn, or turn Voice ID off."

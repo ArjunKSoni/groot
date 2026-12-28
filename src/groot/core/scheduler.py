@@ -10,6 +10,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
+from typing import TypeAlias
 from zoneinfo import ZoneInfo
 
 from groot.config import Settings
@@ -74,7 +75,7 @@ def schedules_from(settings: Settings) -> list[Schedule]:
     return schedules
 
 
-type Fire = Callable[[TimerEvent], Awaitable[object]]
+Fire: TypeAlias = Callable[[TimerEvent], Awaitable[object]]
 
 
 class Scheduler:

@@ -9,6 +9,7 @@ what kind of thing came.
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from typing import TypeAlias
 
 from groot.tools.hub import RegisteredTool
 
@@ -43,4 +44,4 @@ class Followed:
     untrusted: bool = False
 
 
-type Follow = Callable[[Changed], Awaitable[Followed]]
+Follow: TypeAlias = Callable[[Changed], Awaitable[Followed]]

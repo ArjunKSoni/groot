@@ -9,7 +9,7 @@ before its start runs past midnight. Daily and weekly reminders keep their wall
 import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Literal
+from typing import Literal, TypeAlias
 from zoneinfo import ZoneInfo
 
 from mcp.server.mcpserver.exceptions import ToolError
@@ -24,7 +24,7 @@ _WINDOW = re.compile(r"^(\d{2}):(\d{2})-(\d{2}):(\d{2})$")
 _LOOKBACK = timedelta(days=1)
 _HORIZON = 8
 
-type Kind = Literal["daily", "weekdays", "weekly", "every"]
+Kind: TypeAlias = Literal["daily", "weekdays", "weekly", "every"]
 
 
 @dataclass(frozen=True)

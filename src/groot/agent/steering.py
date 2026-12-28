@@ -14,13 +14,14 @@ helper is told to end it.
 import asyncio
 from collections.abc import Awaitable
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, TypeAlias, TypeVar
 
 # A paused task waits this long for "resume", then stops by itself, so a
 # forgotten pause never leaves the helper's control open.
 PAUSE_LIMIT_SECONDS = 600.0
 
-type Interruption = Literal["stopped", "corrected"]
+Interruption: TypeAlias = Literal["stopped", "corrected"]
+_T = TypeVar("_T")
 
 
 @dataclass
@@ -82,7 +83,7 @@ class Steering:
             self._changed.clear()
         return taken
 
-    async def race[T](self, work: Awaitable[T]) -> T | Interruption:
+    async def race(self, work: Awaitable[_T]) -> _T | Interruption:
         """`work`, unless a stop or a correction comes first: it is then
         cancelled and the reason returned."""
         if self._stopped:
@@ -94,7 +95,7 @@ class Steering:
             return task.result()
         return "stopped" if self._stopped else "corrected"
 
-    async def unless_stopped[T](self, work: Awaitable[T]) -> T | Literal["stopped"]:
+    async def unless_stopped(self, work: Awaitable[_T]) -> _T | Literal["stopped"]:
         """`work`, unless a stop comes first: it is then given up on. A
         correction lets it finish."""
         if self._stopped:
@@ -116,7 +117,7 @@ class Steering:
         return True
 
 
-async def _finishes[T](task: asyncio.Future[T], given_up: asyncio.Event) -> bool:
+async def _finishes(task: asyncio.Future[_T], given_up: asyncio.Event) -> bool:
     """Whether `task` ends before `given_up` is set. It is never left running, also
     when whoever waits for it is cancelled."""
     signal = asyncio.ensure_future(given_up.wait())

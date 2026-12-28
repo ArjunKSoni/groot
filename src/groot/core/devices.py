@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import cache
 from pathlib import Path
+from typing import TypeAlias
 
 from pydantic import BaseModel, ValidationError
 
@@ -74,7 +75,7 @@ CODE_IS_SPENT = "that code no longer works; make a new one on the other device"
 HELLO, JOIN, LEAVE = "hello", "join", "leave"
 
 
-type Answer = Callable[[str, Message], Awaitable[Message]]
+Answer: TypeAlias = Callable[[str, Message], Awaitable[Message]]
 
 
 def this_machine() -> tuple[str, str]:

@@ -5,11 +5,11 @@ and may end it for all. So one device renews them, and the others ask it (core/s
 """
 
 from collections.abc import Awaitable, Callable
-from typing import Protocol
+from typing import Protocol, TypeAlias
 
 from groot.errors import AuthError
 
-type Renew = Callable[[], Awaitable[object]]
+Renew: TypeAlias = Callable[[], Awaitable[object]]
 
 
 class Renewals(Protocol):

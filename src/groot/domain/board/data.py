@@ -9,7 +9,7 @@ import json
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from datetime import date, datetime, tzinfo
-from typing import Literal
+from typing import Literal, TypeAlias
 
 from groot.domain.board.blocks import (
     CHART_STYLES,
@@ -44,7 +44,7 @@ _DAY = re.compile(r"\d{4}-\d\d-\d\d")
 # How far back to go for the last whole value of something cut off.
 _TRIES = 5
 
-type _Row = Mapping[str, object]
+_Row: TypeAlias = Mapping[str, object]
 
 
 def drawn(

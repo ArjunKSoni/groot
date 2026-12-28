@@ -19,7 +19,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypeAlias
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -65,7 +65,7 @@ MADE_SECONDS = 150.0
 LOOK_AGAIN = 60.0
 
 # Runs a made tool by its id and says what came of it (`AgentLoop.run_made`).
-type RunMade = Callable[..., Awaitable[tuple[Ran, AgentRun]]]
+RunMade: TypeAlias = Callable[..., Awaitable[tuple[Ran, AgentRun]]]
 
 _TOOLS: TypeAdapter[tuple[KnownTool, ...]] = TypeAdapter(tuple[KnownTool, ...])
 

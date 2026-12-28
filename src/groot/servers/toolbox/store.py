@@ -11,6 +11,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import TypeVar
 
 from groot.domain.made import Scalar, ToolPlan
 from groot.storage.database import upgrade
@@ -318,7 +319,10 @@ class ToolboxStore:
         ]
 
 
-def _only[T](found: list[T]) -> T | None:
+_T = TypeVar("_T")
+
+
+def _only(found: list[_T]) -> _T | None:
     return found[0] if found else None
 
 

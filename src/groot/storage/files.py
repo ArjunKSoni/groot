@@ -23,9 +23,14 @@ def write_private(path: Path, text: str) -> None:
     written whole, or the power goes, the old one is still there. A link stays one."""
     path = path.resolve()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with NamedTemporaryFile(mode="w", dir=path.parent, delete_on_close=False) as file:
-        file.write(text)
-        file.flush()
-        os.fsync(file.fileno())
-        file.close()
-        Path(file.name).replace(path)
+    with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as file:
+        draft = Path(file.name)
+        try:
+            file.write(text)
+            file.flush()
+            os.fsync(file.fileno())
+            file.close()
+            draft.replace(path)
+        except BaseException:
+            draft.unlink(missing_ok=True)
+            raise
