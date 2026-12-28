@@ -15,7 +15,8 @@ from groot.core.memories import Memories
 from groot.domain.intent import tells_something
 from groot.errors import LLMError
 from groot.llm.base import StructuredResult
-from groot.servers.memory.server import append_fact, build_server, fact_id, learned_facts
+from groot.memory.profile import fact_id
+from groot.servers.memory.server import append_fact, build_server, learned_facts
 from groot.storage.database import connect
 from groot.storage.journal import Journal
 from groot.storage.writes import WriteLog

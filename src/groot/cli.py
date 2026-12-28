@@ -14,9 +14,12 @@ import shutil
 import signal
 import sys
 import textwrap
+import threading
+import time
 from collections.abc import Callable
 from dataclasses import asdict
 from datetime import date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, get_args
 from urllib.parse import quote, urlsplit
@@ -35,6 +38,7 @@ if TYPE_CHECKING:
     from groot.tools.manage import Draft
     from groot.tools.registry import BriefingEntry, Registry
     from groot.voice.models import Progress
+    from groot.voice.runtime import VoiceRuntime
 
 RULEBOOK_EXAMPLE = REPO_ROOT / "config" / "rulebook.example.toml"
 JOBS = get_args(JobName)
@@ -91,17 +95,34 @@ def cmd_serve(settings: Settings, _: argparse.Namespace) -> None:
     import uvicorn
 
     from groot.api.app import create_app
+    from groot.bootstrap import open_services
+    from groot.settings_catalog import env_file
 
     log_to_stderr()
-    # No log config of uvicorn's own: its lines go through the format above.
-    uvicorn.run(
-        create_app(settings),
-        host=settings.host,
-        port=settings.port,
-        log_config=None,
-        # A client waiting to hear of finished work must not hold up a restart.
-        timeout_graceful_shutdown=2,
+    again = False
+
+    def restart() -> None:
+        nonlocal again
+        again = server.should_exit = True
+
+    app = create_app(settings, partial(open_services, env=env_file()), restart=restart)
+    server = uvicorn.Server(
+        uvicorn.Config(
+            app,
+            host=settings.host,
+            port=settings.port,
+            # No log config of uvicorn's own: its lines go through the format above.
+            log_config=None,
+            # A client waiting to hear of finished work must not hold up a restart.
+            timeout_graceful_shutdown=2,
+        )
     )
+    server.run()
+    if again:
+        # The same process as far as whoever started it can tell (launchd, systemd, Docker).
+        os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])
+    if not server.started:
+        raise SystemExit(3)
 
 
 def cmd_google_login(settings: Settings, _: argparse.Namespace) -> None:
@@ -500,7 +521,186 @@ def cmd_privacy(settings: Settings, args: argparse.Namespace) -> None:
     for kept in listing:
         count = "" if kept["count"] is None else f" ({kept['count']})"
         print(f"{kept['title']}{count}: {kept['kept_for']}")
+        if kept["still_on"]:
+            print(f"    Not deleted yet on {', '.join(kept['still_on'])}, until it is back.")
         print(f"    {kept['what']}\n    {kept['where']}")
+
+
+def cmd_devices(settings: Settings, args: argparse.Namespace) -> None:
+    """Your devices and who is there; add one, join from a new one, remove one or leave."""
+    match args.action:
+        case "add":
+            _add_device(settings, only_code=args.json)
+        case "join":
+            _join_devices(settings, args.how)
+        case "order":
+            _order_devices(settings, args.devices)
+        case "replaced":
+            _print_replaced(settings, as_json=args.json)
+        case "put-back":
+            client.request(settings, "POST", f"/replaced/{quote(args.id, safe='')}/back")
+            print("Put back.")
+        case "cancel":
+            client.request(settings, "DELETE", f"/devices/work/{quote(args.id, safe='')}")
+            print("Cancelled.")
+        case "accept" | "refuse":
+            client.request(
+                settings, "POST", f"/devices/{quote(args.device, safe='')}/{args.action}"
+            )
+            print("Let in." if args.action == "accept" else "Not let in.")
+        case "remove":
+            _remove_device(settings, args)
+        case "leave":
+            if not args.yes and not _said_yes("Leave your other devices?"):
+                print("Nothing changed.")
+                return
+            missed = client.request(settings, "POST", "/devices/leave")["not_told"]
+            print("This device is on its own now.")
+            if missed:
+                print(f"Not told, so remove it there too: {', '.join(missed)}.")
+        case _:
+            view: dict[str, Any] = client.request(settings, "GET", "/devices")
+            if args.json:
+                print(json.dumps(view))
+                return
+            for device in view["devices"]:
+                can = f"  {' · '.join(device['can'])}" if device["can"] else ""
+                print(f"{device['name']}  ({device['system']})  {_presence(settings, device)}{can}")
+                if device["needs_update"]:
+                    print("    has another version of Groot: update both to share data again")
+            if view["work"]:
+                print("\nWaiting for a device")
+            for run in view["work"]:
+                asked = datetime.fromisoformat(run["asked"]).astimezone(settings.tz)
+                print(f"[{run['id']}] {run['title']}  needs {run['needs']}, asked {asked:%a %H:%M}")
+            if view["was_removed"]:
+                print("It was removed from your other devices. `groot devices join` adds it again.")
+            if len(view["devices"]) > 1 and not view["always_on"]:
+                print("None of them is always on: reminders wait while all your devices sleep.")
+
+
+def _add_device(settings: Settings, *, only_code: bool) -> None:
+    code = client.request(settings, "POST", "/devices/invitation")["code"]
+    if only_code:
+        # For the helper, which asks who may join by itself.
+        print(json.dumps({"code": code}))
+        return
+    print("On the new device run `groot devices join`, and give it this code:\n")
+    print(code)
+    print("\nIt works once, for 10 minutes. Waiting for the new device…", flush=True)
+    while not (view := client.request(settings, "GET", "/devices"))["waiting"]:
+        if view["inviting_until"] is None:
+            raise GrootError("the code no longer works; `groot devices add` makes a new one")
+        time.sleep(1)
+    newcomer = view["waiting"][0]
+    yes = _said_yes(f"\nLet {newcomer['name']} ({newcomer['system']}) in as one of your devices?")
+    answer = "accept" if yes else "refuse"
+    client.request(settings, "POST", f"/devices/{newcomer['id']}/{answer}")
+    print(f"{newcomer['name']} is one of your devices now." if yes else "Not let in.")
+
+
+def _join_devices(settings: Settings, how: str | None) -> None:
+    asks = how is None and sys.stdin.isatty()
+    if asks and client.request(settings, "GET", "/devices")["has_data"]:
+        print("Groot knows things on this device already. A copy is kept either way.")
+        how = "add" if _said_yes("Bring them along to your other devices?") else "replace"
+    # Read from stdin: the code lets a device in, so it stays out of process lists.
+    if sys.stdin.isatty():
+        print("The code `groot devices add` or Settings → Devices shows on your other device:")
+    code = sys.stdin.readline().strip()
+    if not code:
+        raise GrootError("expected the code on stdin")
+    if sys.stdin.isatty():
+        print("Now say yes on your other device…")
+    client.request(
+        settings,
+        "POST",
+        "/devices/join",
+        {"code": code, "how": how or "add"},
+        timeout=client.JOIN_TIMEOUT,
+    )
+    print("This is one of your devices now, and has all that the others have.")
+
+
+def _order_devices(settings: Settings, wanted: list[str]) -> None:
+    devices = client.request(settings, "GET", "/devices")["devices"]
+    order = [_device_called(devices, which)["here"] for which in wanted]
+    client.request(settings, "PUT", "/devices/order", {"order": order})
+    for device in client.request(settings, "GET", "/devices")["devices"]:
+        print(device["name"])
+
+
+def _print_replaced(settings: Settings, *, as_json: bool) -> None:
+    replaced: list[dict[str, Any]] = client.request(settings, "GET", "/replaced")
+    if as_json:
+        print(json.dumps(replaced))
+        return
+    for one in replaced:
+        at = datetime.fromisoformat(one["at"]).astimezone(settings.tz)
+        print(f"[{one['id']}] {at:%a %-d %b, %H:%M}, {one['of']}, written on {one['by']}")
+        print(textwrap.indent(one["text"], "    "))
+    print(
+        "`groot devices put-back <id>` puts one back."
+        if replaced
+        else "Nothing was replaced by a later change on another device."
+    )
+
+
+def _device_called(devices: list[dict[str, Any]], which: str) -> dict[str, Any]:
+    found = [d for d in devices if which in (d["name"], d["id"])] or [
+        d
+        for d in devices
+        if d["name"].casefold() == which.casefold()
+        or (len(which) >= 6 and d["id"].startswith(which))
+    ]
+    if not found:
+        raise GrootError(f"no other device {which!r}; see `groot devices`")
+    if len(found) > 1:
+        ids = ", ".join(d["id"][:8] for d in found)
+        raise GrootError(f"more than one device is called {which!r}; use an id: {ids}")
+    return found[0]
+
+
+def _remove_device(settings: Settings, args: argparse.Namespace) -> None:
+    devices = client.request(settings, "GET", "/devices")["devices"]
+    device = _device_called([d for d in devices if not d["this"]], args.device)
+    what = "It erases what it shares once it is back." if not args.lost else ""
+    if args.lost:
+        what = (
+            "Your sign-ins end, and you sign in again once. What Groot knows stays on it, how "
+            "your voice sounds included."
+        )
+    if not args.yes and not _said_yes(f"Remove {device['name']} ({device['system']})? {what}"):
+        print("Nothing changed.")
+        return
+    lost = "?lost=true" if args.lost else ""
+    left = client.request(settings, "DELETE", f"/devices/{device['id']}{lost}")
+    if args.json:
+        print(json.dumps(left))
+        return
+    print(f"{device['name']} is no longer one of your devices.")
+    if left["sign_in_again"]:
+        print(f"Signed out everywhere, so sign in again here: {', '.join(left['sign_in_again'])}.")
+    if left["change"]:
+        print("It still knows these, which only you can change where they were made:")
+        for key in left["change"]:
+            print(f"    {key}")
+
+
+def _presence(settings: Settings, device: dict[str, Any]) -> str:
+    master = ", master" if device["master"] else ""
+    if device["this"]:
+        return f"this device{master}"
+    if device["live"]:
+        return f"there now{master}"
+    if not device["seen_at"]:
+        return "not seen yet"
+    seen = datetime.fromisoformat(device["seen_at"]).astimezone(settings.tz)
+    return f"last seen {seen:%a %-d %b, %H:%M}"
+
+
+def _said_yes(question: str) -> bool:
+    return input(f"{question} [y/N] ").strip().lower() in {"y", "yes"}
 
 
 def cmd_workspace(settings: Settings, args: argparse.Namespace) -> None:
@@ -639,7 +839,8 @@ def cmd_tools(settings: Settings, args: argparse.Namespace) -> None:
     for tool in listing["tools"]:
         print(f"[{tool['id']}] {tool['name']}{'' if tool['on'] else ' (off)'}: {tool['purpose']}")
         reach = [*tool["sites"], *tool["folders"], *tool["uses"]]
-        print(f"    may read: {', '.join(reach) or 'nothing'}")
+        there = f", on {tool['folders_on']}" if tool["folders_on"] else ""
+        print(f"    may read: {', '.join(reach) or 'nothing'}{there}")
         runs = f"    {tool['runs']} run(s)"
         if tool["last_run"]:
             runs += f", last {datetime.fromisoformat(tool['last_run']):%a %d %b %H:%M}"
@@ -720,7 +921,10 @@ def cmd_run_job(settings: Settings, args: argparse.Namespace) -> None:
 
 
 def cmd_voice(settings: Settings, args: argparse.Namespace) -> None:
+    from groot.settings_catalog import env_file
+    from groot.shared_settings import checked
     from groot.voice.chimes import build_chimes
+    from groot.voice.follow import follow
     from groot.voice.link import both, log_emitter, serve, stdout_emitter
     from groot.voice.models import setup
     from groot.voice.registry import (
@@ -734,6 +938,8 @@ def cmd_voice(settings: Settings, args: argparse.Namespace) -> None:
     if (args.fill or args.control) and (sys.platform != "darwin" or not args.stdio):
         raise GrootError("voice fill and control require the Mac helper over --stdio")
     log_to_stderr()
+    if args.armed:
+        settings = settings.model_copy(update={"voice_arm_at_start": True})
     emit = both(stdout_emitter(), log_emitter()) if args.stdio else log_emitter()
     synthesizer = build_synthesizer(settings)
     transcriber = build_transcriber(settings)
@@ -755,6 +961,12 @@ def cmd_voice(settings: Settings, args: argparse.Namespace) -> None:
         engines.prepare()
         abilities = ClientAbilities(name=args.client, can_fill=args.fill, can_control=args.control)
         runtime = VoiceRuntime(settings, engines, HttpService(settings), emit, abilities)
+
+        threading.Thread(
+            target=follow,
+            args=(runtime, settings, partial(checked, env_file()), partial(_voice_again, runtime)),
+            daemon=True,
+        ).start()
         asyncio.run(serve(runtime, settings.voice_socket_path, stdio=args.stdio))
     except KeyboardInterrupt:
         pass
@@ -762,6 +974,13 @@ def cmd_voice(settings: Settings, args: argparse.Namespace) -> None:
         signal.signal(signal.SIGTERM, previous_term)
         transcriber.close()
         synthesizer.close()
+
+
+def _voice_again(runtime: "VoiceRuntime", armed: bool) -> None:
+    runtime.close()
+    # The same process as far as the helper or systemd can tell.
+    kept = [arg for arg in sys.orig_argv[1:] if arg != "--armed"]
+    os.execv(sys.executable, [sys.executable, *kept, *(["--armed"] if armed else [])])
 
 
 def cmd_voice_id(settings: Settings, args: argparse.Namespace) -> None:
@@ -855,8 +1074,9 @@ def cmd_settings(settings: Settings, args: argparse.Namespace) -> None:
                 raise GrootError("Use true or false for voice_id.") from None
             print(change_voice(settings, "on" if enabled else "off"))
             return
-        change(path, args.name, value)
-        print(f"Set {args.name} in {path}. Restart Groot for it to take effect.")
+        written = change(path, args.name, value, here=args.here)
+        where = f"in {path}" if written == path else "on all your devices"
+        print(f"Set {args.name} {where}. Restart Groot for it to take effect.")
         _fetch_voice_models(args.name)
         return
     if args.action == "unset":
@@ -899,7 +1119,9 @@ def cmd_settings(settings: Settings, args: argparse.Namespace) -> None:
 
 def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
     """Your MCP servers: the same registry Settings → MCP Servers edits."""
+    from groot.bootstrap import beside_the_service
     from groot.integrations.google.files import GoogleFiles, uses_files
+    from groot.storage.this_device import this_device
     from groot.tools import manage
     from groot.tools.registry import load_registry, save_registry
 
@@ -913,6 +1135,7 @@ def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
             google_signed_in=signed_in,
             auth_dir=settings.mcp_auth_dir,
             google_files=google.signed_in,
+            names=_names_of_devices(settings),
         )
         if getattr(args, "json", False):
             print(json.dumps(servers))
@@ -920,6 +1143,8 @@ def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
         for server in servers:
             notes = ["yours" if server["added"] else "Groot's own"]
             notes.append("on" if server["enabled"] else "off")
+            if server["only_on"]:
+                notes.append(f"only on {server['only_on']}")
             if server["behind"]:
                 notes.append(f"used only by {server['behind']}")
             if server["signed_in"] is not None:
@@ -943,7 +1168,12 @@ def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
         if spec is None:
             raise ConfigError(f"no server named {args.name!r}")
         report = asyncio.run(
-            manage.inspect(spec, auth_dir=settings.mcp_auth_dir, google=google.signer)
+            manage.inspect(
+                spec,
+                auth_dir=settings.mcp_auth_dir,
+                google=google.signer,
+                renewals=beside_the_service(settings),
+            )
         )
         if args.json:
             print(json.dumps(report))
@@ -970,6 +1200,9 @@ def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
             google.sign_out()
     elif action in ("on", "off"):
         registry = registry.turned(args.name, on=action == "on")
+    elif action == "runs-on":
+        here = this_device(settings.data_dir) if args.where == "here" else ""
+        registry = manage.run_on(registry, args.name, here)
     elif action == "level":
         registry = manage.set_level(registry, args.name, args.tool, args.level)
     elif action == "brief":
@@ -978,6 +1211,20 @@ def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
         registry = manage.unbrief(registry, args.name, args.title)
     save_registry(registry, settings.added_servers_path)
     print(f"Saved to {settings.added_servers_path}. Restart Groot for it to take effect.")
+
+
+def _names_of_devices(settings: Settings) -> dict[str, str]:
+    """What the user's devices are called, by the names their data goes by."""
+    from groot.storage.database import connect
+    from groot.storage.devices import DeviceStore
+    from groot.storage.this_device import this_device
+
+    conn = connect(settings.db_path)
+    try:
+        names = {device.here: device.name for device in DeviceStore(conn).listed()}
+    finally:
+        conn.close()
+    return names | {this_device(settings.data_dir): "this device"}
 
 
 def _mcp_save(settings: Settings, registry: "Registry", draft: "Draft") -> "Registry":
@@ -1395,8 +1642,52 @@ def _parser() -> argparse.ArgumentParser:
     privacy.add_argument("--json", action="store_true", help="for the helper")
     privacy_sub = privacy.add_subparsers(dest="action")
     privacy_delete = privacy_sub.add_parser("delete", help="delete all of one kind, for good")
-    privacy_delete.add_argument("kind", choices=["journal", "trace", "voice_id"])
+    privacy_delete.add_argument("kind", choices=["journal", "trace", "backups", "voice_id"])
     privacy_delete.add_argument("--yes", action="store_true", help="don't ask")
+    devices = sub.add_parser("devices", help="your devices: who is there, adding and removing")
+    devices.add_argument("--json", action="store_true", help="machine-readable")
+    devices_sub = devices.add_subparsers(dest="action")
+    devices_sub.add_parser("add", help="show a code for a new device, then ask to let it in")
+    devices_join = devices_sub.add_parser(
+        "join", help="on the new device: asks for that code (or stdin)"
+    )
+    known = devices_join.add_mutually_exclusive_group()
+    known.add_argument(
+        "--add",
+        dest="how",
+        action="store_const",
+        const="add",
+        help="bring along what Groot knows on this device",
+    )
+    known.add_argument(
+        "--replace",
+        dest="how",
+        action="store_const",
+        const="replace",
+        help="use what the others have instead",
+    )
+    devices_order = devices_sub.add_parser(
+        "order", help="which becomes master first: reminders, timers and sign-ins"
+    )
+    devices_order.add_argument("devices", nargs="+", help="their names or ids, the first one first")
+    devices_sub.add_parser(
+        "cancel", help="an agent run that waits for a device needn't happen any more"
+    ).add_argument("id")
+    devices_sub.add_parser("replaced", help="what a later change on another device replaced")
+    devices_sub.add_parser("put-back", help="put one of those back").add_argument("id")
+    for action, about in (
+        ("accept", "let the device that waits in, by its id (the helper)"),
+        ("refuse", "don't let it in (the helper)"),
+    ):
+        devices_sub.add_parser(action, help=about).add_argument("device")
+    devices_remove = devices_sub.add_parser("remove", help="remove one of the others, for good")
+    devices_remove.add_argument("device", help="its name or id")
+    devices_remove.add_argument("--yes", action="store_true", help="don't ask")
+    devices_remove.add_argument(
+        "--lost", action="store_true", help="you no longer have it: also end the sign-ins it has"
+    )
+    devices_leave = devices_sub.add_parser("leave", help="take this device away from the others")
+    devices_leave.add_argument("--yes", action="store_true", help="don't ask")
     workspace = sub.add_parser("workspace", help="your workspaces, and adding files to them")
     workspace.add_argument("--json", action="store_true", help="for the helper")
     workspace_sub = workspace.add_subparsers(dest="action")
@@ -1420,6 +1711,7 @@ def _parser() -> argparse.ArgumentParser:
 
     voice = sub.add_parser("voice", help="hold to talk or listen for a wake phrase")
     voice.add_argument("--stdio", action="store_true", help="commands on stdin (the helper)")
+    voice.add_argument("--armed", action="store_true", help="listen for the wake phrase at once")
     voice.add_argument("--client", default="voice", help="who is asking, for the request log")
     voice.add_argument("--fill", action="store_true", help="the client can type into a field")
     voice.add_argument("--control", action="store_true", help="the client can do steps on a Mac")
@@ -1444,6 +1736,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     setter.add_argument("name")
     setter.add_argument("value", nargs="?")
+    setter.add_argument(
+        "--here", action="store_true", help="on this device only, also when others share it"
+    )
     unsetter = settings_sub.add_parser("unset", help="back to the default")
     unsetter.add_argument("name")
     settings_sub.add_parser(
@@ -1491,6 +1786,11 @@ def _parser() -> argparse.ArgumentParser:
     mcp_level.add_argument(
         "level", choices=["read", "reversible_write", "irreversible_write", "default"]
     )
+    mcp_runs = mcp_sub.add_parser(
+        "runs-on", help="where your server runs: on all your devices, or only on this one"
+    )
+    mcp_runs.add_argument("name")
+    mcp_runs.add_argument("where", choices=["everywhere", "here"])
     mcp_brief = mcp_sub.add_parser(
         "brief", help="have the morning briefing ask your server something"
     )
@@ -1544,6 +1844,7 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "todo-done": cmd_todo_done,
     "memory": cmd_memory,
     "privacy": cmd_privacy,
+    "devices": cmd_devices,
     "workspace": cmd_workspace,
     "tools": cmd_tools,
     "board": cmd_board,

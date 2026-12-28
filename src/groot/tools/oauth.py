@@ -14,12 +14,12 @@ import asyncio
 import json
 import time
 import webbrowser
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+import httpx2
 from mcp.client.auth import OAuthClientProvider
 from mcp.client.auth.oauth2 import OAuthContext
 from mcp.shared.auth import (
@@ -32,7 +32,9 @@ from mcp.shared.auth import (
 )
 from pydantic import AnyUrl
 
+from groot.domain.signins import Renewals
 from groot.errors import AuthError, ConfigError
+from groot.storage.files import exclusively, write_private
 from groot.tools.connect import open_client, reason, root_cause
 from groot.tools.registry import ServerSpec
 
@@ -47,6 +49,11 @@ def token_path(auth_dir: Path, name: str) -> Path:
     return auth_dir / f"{name}.json"
 
 
+def renewed_as(name: str) -> str:
+    """What the sign-in to a server is called among those the user's devices share."""
+    return f"mcp {name}"
+
+
 def signed_in(auth_dir: Path, spec: ServerSpec) -> bool:
     """Whether there is a sign-in to the server at the address it has now."""
     return spec.url is not None and _stored(auth_dir, spec.name, spec.url).signed_in
@@ -58,6 +65,25 @@ def sign_out(auth_dir: Path, name: str) -> bool:
     existed = path.exists()
     path.unlink(missing_ok=True)
     return existed
+
+
+def end_everywhere(auth_dir: Path, spec: ServerSpec) -> None:
+    """Has the server's sign-in service end the sign-in, then forgets it: a lost device has
+    it too. Raises AuthError when the service offers no way to."""
+    data = _read(token_path(auth_dir, spec.name))
+    endpoint = (data.get("service") or {}).get("revocation_endpoint")
+    tokens, client = data.get("tokens") or {}, data.get("client_info") or {}
+    if not endpoint:
+        raise AuthError(f"{spec.name} has no way to end a sign-in from here")
+    given = {
+        "token": tokens.get("refresh_token") or tokens.get("access_token", ""),
+        "client_id": client.get("client_id", ""),
+        "client_secret": client.get("client_secret", ""),
+    }
+    response = httpx2.post(str(endpoint), data={k: v for k, v in given.items() if v})
+    if not response.is_success:
+        raise AuthError(f"{spec.name} didn't end the sign-in ({response.status_code})")
+    sign_out(auth_dir, spec.name)
 
 
 class TokenFile:
@@ -169,6 +195,78 @@ def provider(spec: ServerSpec, auth_dir: Path, *, interactive: bool = False) -> 
     return signer
 
 
+def shared(spec: ServerSpec, auth_dir: Path, renewals: Renewals) -> "SharedSignIn":
+    """Signs with tokens that the user's other devices may use too."""
+    signer = SharedSignIn(spec, auth_dir, renewals)
+    renewals.renews(signer.kind, signer.use)
+    return signer
+
+
+class SharedSignIn(httpx2.Auth):
+    """A server's sign-in that one of the user's devices renews for all of them. When that
+    is this one, or there is no other, the SDK does it as ever."""
+
+    requires_response_body = OAuthClientProvider.requires_response_body
+
+    def __init__(self, spec: ServerSpec, auth_dir: Path, renewals: Renewals) -> None:
+        self.kind = renewed_as(spec.name)
+        self._spec = spec
+        self._path = token_path(auth_dir, spec.name)
+        self._stored = _stored(auth_dir, spec.name, spec.url or "")
+        self._signer = provider(spec, auth_dir)
+        self._renewals = renewals
+        # Nothing yet: the first request reads it, before the SDK would renew by itself.
+        self._read: int | None = None
+        self._turn = asyncio.Lock()
+
+    async def use(self) -> None:
+        """Asks the server for its tools, which renews the sign-in when it is due."""
+        async with open_client(self._spec.url or "", headers=self._spec.headers, auth=self) as http:
+            await http.list_tools()
+
+    async def async_auth_flow(
+        self, request: httpx2.Request
+    ) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
+        async with self._turn:
+            await self._get_ready()
+        flow = self._signer.async_auth_flow(request)
+        try:
+            asks = await anext(flow)
+            while True:
+                answer = yield asks
+                asks = await flow.asend(answer)
+        except StopAsyncIteration:
+            return
+        finally:
+            await flow.aclose()
+
+    async def _get_ready(self) -> None:
+        await self._reread()
+        context = self._signer.context
+        due = not context.is_token_valid() and context.can_refresh_token()
+        if due and await self._renewals.renewed_elsewhere(self.kind):
+            await self._reread()
+            # Never renewed here, even when the two devices' clocks differ.
+            context.token_expiry_time = None
+
+    async def _reread(self) -> None:
+        """Takes up what another device, or another sign-in, has written since."""
+        changed = _changed_at(self._path)
+        if changed != self._read:
+            context = self._signer.context
+            context.current_tokens = await self._stored.get_tokens()
+            context.client_info = await self._stored.get_client_info()
+            self._stored.restore(context)
+            self._read = changed
+
+
+def _changed_at(path: Path) -> int:
+    try:
+        return path.stat().st_mtime_ns
+    except FileNotFoundError:
+        return 0
+
+
 async def sign_in(spec: ServerSpec, auth_dir: Path) -> int:
     """Signs in through the browser, then lists the server's tools as a check.
     Signing in again always asks the browser. Returns how many tools it offers."""
@@ -264,8 +362,5 @@ def _read(path: Path) -> dict[str, Any]:
 
 def _write(path: Path, data: dict[str, Any]) -> None:
     """Owner-only from the first byte, replacing the file in one step."""
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with NamedTemporaryFile(mode="w", dir=path.parent, delete_on_close=False) as file:
-        json.dump(data, file)
-        file.close()
-        Path(file.name).replace(path)
+    with exclusively(path.parent):
+        write_private(path, json.dumps(data))

@@ -10,6 +10,7 @@ import pytest
 from groot.config import Settings
 from groot.errors import LLMError
 from groot.llm.base import (
+    PICTURE_ELSEWHERE,
     SCREENSHOT_LIMIT,
     SCREENSHOT_REMOVED,
     SCREENSHOTS_KEPT,
@@ -367,3 +368,31 @@ async def test_fast_mode_is_only_for_your_own_questions(
 
     # Assert
     assert body(sent[0]).get("service_tier") == tier
+
+
+async def test_another_device_goes_on_with_the_same_transcript(tmp_path: Path) -> None:
+    # Arrange
+    sent: list[httpx2.Request] = []
+    here = provider(tmp_path, [finished([CALL])], sent).open_session(system="s", tools=TOOLS)
+    here.add_user_text("tomorrow?", ImageInput("image/jpeg", "PICTURE"))
+    await here.complete()
+    here.add_tool_outcomes([ToolOutcome("call_1", "[]")])
+    over_the_line = json.loads(json.dumps(here.transcript()))
+    replies = [finished([openai_message("Yes.")])]
+    there = provider(tmp_path, replies, sent).open_session(system="s", tools=TOOLS)
+
+    # Act
+    there.resume(over_the_line)
+    there.add_user_text("and then?")
+    await there.complete()
+
+    # Assert
+    first, call, result, followup = body(sent[1])["input"]
+    assert first["content"] == [
+        {"type": "input_text", "text": "tomorrow?"},
+        {"type": "input_text", "text": PICTURE_ELSEWHERE},
+    ]
+    assert call == CALL
+    assert result == {"type": "function_call_output", "call_id": "call_1", "output": "[]"}
+    assert followup == {"role": "user", "content": "and then?"}
+    assert "PICTURE" not in json.dumps(over_the_line)

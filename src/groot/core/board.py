@@ -220,7 +220,19 @@ class Board:
                 # or closed, in `follow`.
                 self._publish()
             return
-        asking = f"{tool.server.name}{SEPARATOR}"
+        self._read_again(tool.server.name)
+
+    def synced(self, server: str) -> None:
+        """What a server keeps changed on another device."""
+        if server == BOARD:
+            self._cards = None
+            self._edition += 1
+            self._publish()
+        else:
+            self._read_again(server)
+
+    def _read_again(self, server: str) -> None:
+        asking = f"{server}{SEPARATOR}"
         for card in self._cards or ():
             if card["live"].startswith(asking):
                 task = asyncio.ensure_future(self._again(card))

@@ -8,6 +8,8 @@ import SwiftUI
 
 private struct Catalog: Decodable {
     let service_here: Bool
+    /// Whether the user's devices share their settings.
+    let shared: Bool
     /// Whether the ChatGPT plan is signed in to, for the Model page.
     let chatgpt_signed_in: Bool
     let quiet_hours: QuietPreview
@@ -53,6 +55,8 @@ private struct Setting: Identifiable, Decodable {
     let examples: [String]
     let restarts: String
     let in_env_file, from_environment: Bool
+    /// The same on all of the user's devices, and whether this Mac has its own of it.
+    let everywhere, only_here: Bool
     let `default`: JSONValue?
 
     var id: String { name }
@@ -106,6 +110,14 @@ private struct Setting: Identifiable, Decodable {
         "trace_retention_days": "Days the timeline is kept",
         "retention_days": "Days mail records are kept",
         "task_retention_days": "Days finished tasks are kept",
+        "device_name": "Name of this device",
+        "can_be_master": "Can be the master",
+        "takes_work": "Takes work from the others",
+        "notify_where": "Which device speaks up",
+        "notify_devices": "The devices that speak up",
+        "device_relay": "Connecting away from home",
+        "device_relay_url": "Address of your relay",
+        "device_relay_token": "Word your relay asks for",
     ]
 
     /// Whether every word typed in the search field is somewhere in this setting.
@@ -142,6 +154,7 @@ private struct Section: Identifiable {
         Section(title: "Schedule", symbol: "clock", about: "When briefings and mail alerts happen."),
         Section(title: "Notifications", symbol: "bell", about: "Where briefings, alerts and reminders reach you."),
         Section(title: ChatApp.page, symbol: "bubble.left.and.bubble.right", about: "Talk to Groot from an app on your phone, and get every notification there."),
+        Section(title: DevicesPane.title, symbol: "laptopcomputer.and.iphone", about: DevicesPane.about),
         Section(title: "Voice", symbol: "waveform", about: "How Groot listens and speaks."),
         Section(title: MCPPane.title, symbol: "puzzlepiece.extension", about: MCPPane.about),
         Section(title: PrivacyPane.title, symbol: "hand.raised", about: PrivacyPane.about),
@@ -283,16 +296,17 @@ private final class Preferences: ObservableObject {
         }
     }
 
-    /// Saves one setting (nil restores its default); false if the CLI refused it.
+    /// Saves one setting (nil restores its default); false if the CLI refused it. `here`: for
+    /// this device alone, whatever the others have.
     @discardableResult
-    func save(_ entry: Setting, _ value: String?) async -> Bool {
+    func save(_ entry: Setting, _ value: String?, here: Bool = false) async -> Bool {
         busy = true
         failed = false
         progress = nil
         message = "Saving \(entry.title)…"
         defer { busy = false }
         let output = await Groot.run(
-            ["settings", value == nil ? "unset" : "set", entry.name], input: value)
+            ["settings", value == nil ? "unset" : "set", entry.name] + (here ? ["--here"] : []), input: value)
         guard output.status == 0 else {
             failed = true
             message = output.error
@@ -340,6 +354,7 @@ private struct SettingRow: View {
                 HStack(spacing: 6) {
                     Text(entry.title).font(Typeface.body)
                     if entry.from_environment { Tag("Set in the environment") }
+                    if entry.only_here { Tag("Only on this device") }
                 }
                 Text(entry.help)
                     .font(Typeface.detail)
@@ -360,6 +375,19 @@ private struct SettingRow: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
+        .contentShape(Rectangle())
+        .contextMenu {
+            // A secret isn't known here, so it can't be copied.
+            if preferences.catalog?.shared == true, entry.everywhere, !entry.from_environment, entry.kind != "secret" {
+                if entry.only_here {
+                    Button("Same as on Your Other Devices") { Task { await preferences.save(entry, nil) } }
+                } else {
+                    Button("Only on This Device") {
+                        Task { await preferences.save(entry, entry.value.text, here: true) }
+                    }
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -434,7 +462,7 @@ private struct SettingRow: View {
         } else if entry.resettable && !entry.from_environment {
             IconButton(
                 symbol: "arrow.uturn.backward",
-                help: entry.kind == "secret" ? "Clear the saved value" : "Restore \(entry.default?.text ?? "")"
+                help: entry.only_here ? "Same as on your other devices" : entry.kind == "secret" ? "Clear the saved value" : "Restore \(entry.default?.text ?? "")"
             ) { Task { await preferences.save(entry, nil) } }
         }
     }
@@ -950,6 +978,7 @@ private struct SettingsView: View {
     @ObservedObject var preferences: Preferences
     @ObservedObject var servers: MCPModel
     @ObservedObject var privacy: PrivacyModel
+    @ObservedObject var devices: DevicesModel
     let openBoard: (BoardPlace) -> Void
     @State private var group = "General"
     @State private var query = ""
@@ -1005,10 +1034,13 @@ private struct SettingsView: View {
                     }
                 }
                 if group == MCPPane.title {
-                    MCPPane(model: servers).disabled(!catalog.service_here)
+                    MCPPane(model: servers, shared: catalog.shared).disabled(!catalog.service_here)
                 } else if group == PrivacyPane.title {
                     settings(catalog)
                     PrivacyPane(model: privacy, openBoard: openBoard)
+                } else if group == DevicesPane.title {
+                    DevicesPane(model: devices).disabled(!catalog.service_here)
+                    settings(catalog)
                 } else if group == Section.toolWriting {
                     settings(catalog)
                     HStack {
@@ -1170,6 +1202,8 @@ private struct SettingsView: View {
             StatusBar(busy: servers.busy || servers.testing != nil, failed: servers.failed, message: servers.message)
         } else if group == PrivacyPane.title, !privacy.message.isEmpty, !preferences.busy {
             StatusBar(busy: privacy.busy, failed: privacy.failed, message: privacy.message)
+        } else if group == DevicesPane.title, !devices.message.isEmpty, !preferences.busy {
+            StatusBar(busy: devices.busy, failed: devices.failed, message: devices.message)
         } else {
             StatusBar(busy: preferences.busy, failed: preferences.failed, message: preferences.message,
                       progress: preferences.progress)
@@ -1183,13 +1217,15 @@ final class SettingsWindow {
     private let preferences: Preferences
     private let servers: MCPModel
     private let privacy = PrivacyModel()
+    private let devices = DevicesModel()
 
     init(apply: @escaping (String, String) async -> Void, openBoard: @escaping (BoardPlace) -> Void) {
         preferences = Preferences(apply: apply)
         // A server change is a service change: the same restart as a service setting.
         servers = MCPModel { await apply("service", "mcp_servers") }
         window = NSWindow(contentViewController: NSHostingController(
-            rootView: SettingsView(preferences: preferences, servers: servers, privacy: privacy, openBoard: openBoard)))
+            rootView: SettingsView(
+                preferences: preferences, servers: servers, privacy: privacy, devices: devices, openBoard: openBoard)))
         window.title = "Groot Settings"
         // The sidebar runs up under the window's buttons.
         window.styleMask.insert(.fullSizeContentView)

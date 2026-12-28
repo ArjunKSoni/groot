@@ -225,6 +225,11 @@ The local client keeps one owner-only file, `~/.groot/voice-id.json`, with
 the microphone identities, dates and numerical averages. Setup never saves
 audio. **Settings → Privacy → How your voice sounds** deletes the file and
 turns protection off on this device, including when the service is remote.
+With [several devices](devices.md) the file is on all of them, sent only from one of yours to another, so learn your
+voice once. Each device has a switch of its own and fetches the model when you turn it on there. Settings says
+which device each microphone was learned on. A microphone that sounds like somebody else than the voice known on
+a device isn't used there. Forgetting your voice forgets it everywhere: a device with Voice ID on then keeps
+conversation mode closed until you learn it again or turn Voice ID off.
 A recording or cloned voice can pass. Nearby voices and TV audio can cause
 errors. If someone speaks right before or after you, without a pause of half a
 second, their words can pass as part of your request. Review important steps before clicking.

@@ -6,13 +6,17 @@ kept apart: it gets only its own environment, a time limit to answer, and if
 it fails to start or offers a tool name model APIs refuse, that server or tool
 is skipped and reported in `problems` instead of stopping Groot. One that fails
 later costs only its own calls (`tools/link.py`).
+
+One that doesn't start here but works on another of the user's devices, or that they keep
+to one, is listed all the same, in the words that device gave (`tools/known.py`). A call to
+it goes there (`elsewhere`); nothing but this hub knows that it does.
 """
 
 import json
 import re
 from collections.abc import Callable, Sequence
 from contextlib import AsyncExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
@@ -22,10 +26,13 @@ from mcp import Client, MCPError
 from mcp.types import ImageContent, TextContent
 
 from groot.domain.permissions import PermissionLevel
+from groot.domain.signins import Renewals
 from groot.errors import AuthError, ConfigError, ToolError
 from groot.llm.base import ImageInput, ToolSpec
 from groot.tools import oauth
 from groot.tools.connect import ClientTarget, client_target, open_client, reason
+from groot.tools.elsewhere import Elsewhere
+from groot.tools.known import KnownTool, KnownTools
 from groot.tools.link import Link
 from groot.tools.registry import ServerSpec
 
@@ -53,6 +60,8 @@ class RegisteredTool:
     says_read_only: bool = False
     # What it says it returns, if it does: for code that calls it (agent/code.py).
     output_schema: dict[str, Any] | None = None
+    # Its server works only on another of the user's devices.
+    away: bool = False
 
 
 @dataclass(frozen=True)
@@ -85,18 +94,30 @@ class ToolHub:
         *,
         auth_dir: Path | None = None,
         google: GoogleSigner | None = None,
+        renewals: Renewals | None = None,
+        here: str = "",
+        known: KnownTools | None = None,
     ) -> None:
-        """`auth_dir` holds the browser sign-ins of servers you added; `google` signs
-        the requests to the ones that use your Google sign-in."""
+        """`auth_dir` holds the browser sign-ins of servers you added, which `renewals`
+        renews when several devices share them; `google` signs the requests to the ones
+        that use your Google sign-in. `here` is the name this device's data goes by, and
+        `known` what the others said of servers that don't work on it."""
         self._servers = servers
         self._auth_dir = auth_dir
         self._google = google
+        self._renewals = renewals
+        self._here = here
+        self._known = known
         self._clients: dict[str, Client] = {}
         self._links: dict[str, Link] = {}
         self._tools: dict[str, RegisteredTool] = {}
         self._stack = AsyncExitStack()
         # Server or tool name to why it was skipped: only servers you added.
         self.problems: dict[str, str] = {}
+        # Servers whose tools another device runs, to why they don't run here.
+        self.away: dict[str, str] = {}
+        # Who takes calls to them. Without it they fail, saying so.
+        self.elsewhere: Elsewhere | None = None
         # Told of each change a tool made, whoever asked for it: the board then reads
         # again what it shows of that server (core/board.py).
         self.on_change: Callable[[RegisteredTool], None] | None = None
@@ -108,15 +129,23 @@ class ToolHub:
         *,
         auth_dir: Path | None = None,
         google: GoogleSigner | None = None,
+        renewals: Renewals | None = None,
+        here: str = "",
+        known: KnownTools | None = None,
     ) -> Self:
         servers = [(spec, client_target(spec)) for spec in specs]
-        return cls(servers, auth_dir=auth_dir, google=google)
+        return cls(
+            servers, auth_dir=auth_dir, google=google, renewals=renewals, here=here, known=known
+        )
 
     async def __aenter__(self) -> Self:
         try:
             for spec, target in self._servers:
                 if spec.behind is not None:
                     raise ConfigError(f"{spec.name!r} is reached only by {spec.behind!r}")
+                if spec.only_on and spec.only_on != self._here:
+                    self._list_away(spec, "it runs on another of your devices")
+                    continue
                 if spec.added:
                     await self._connect_added(spec, target)
                     continue
@@ -145,10 +174,22 @@ class ToolHub:
         except Exception as exc:
             await link.close()
             self._tools = {n: t for n, t in self._tools.items() if t.server.name != spec.name}
-            self.problems[spec.name] = reason(exc)
+            if not self._list_away(spec, reason(exc)):
+                self.problems[spec.name] = reason(exc)
             return
         self._links[spec.name] = link
         self._stack.push_async_callback(link.close)
+
+    def _list_away(self, spec: ServerSpec, why: str) -> bool:
+        """Lists the tools of a server that works only on another device. False when no
+        device has said what they are."""
+        known = self._known.of(spec.name) if self._known else None
+        if known is None:
+            return False
+        self.away[spec.name] = why
+        for tool in known.tools:
+            self._register(spec, tool, away=True)
+        return True
 
     def _signer(self, spec: ServerSpec) -> httpx2.Auth | None:
         """A browser sign-in's tokens for the server, if it uses one. Not signed
@@ -161,7 +202,9 @@ class ToolHub:
             return self._google(spec)
         if self._auth_dir is None or not oauth.signed_in(self._auth_dir, spec):
             raise AuthError(f"not signed in to {spec.name}: sign in from Settings → MCP Servers")
-        return oauth.provider(spec, self._auth_dir)
+        if self._renewals is None:
+            return oauth.provider(spec, self._auth_dir)
+        return oauth.shared(spec, self._auth_dir, self._renewals)
 
     async def __aexit__(
         self,
@@ -176,33 +219,60 @@ class ToolHub:
         while True:
             page = await client.list_tools(cursor=cursor)
             for tool in page.tools:
-                qualified = f"{spec.name}{SEPARATOR}{tool.name}"
-                if not TOOL_NAME.fullmatch(qualified):
-                    if spec.added:
-                        self.problems[qualified] = "name not accepted by model APIs"
-                        continue
-                    raise ConfigError(f"tool name {qualified!r} is not accepted by model APIs")
-                permission = spec.permission_for(tool.name)
-                description = tool.description or ""
-                if spec.added:
-                    description = description[:ADDED_DESCRIPTION_LIMIT]
-                self._tools[qualified] = RegisteredTool(
-                    spec=ToolSpec(
-                        name=qualified,
-                        description=description,
-                        input_schema=dict(tool.input_schema),
-                        mac_step=permission is PermissionLevel.LOCAL_CONTROL,
-                    ),
-                    server=spec,
-                    tool_name=tool.name,
-                    permission=permission,
-                    internal=tool.name in spec.internal_tools,
-                    says_read_only=bool(tool.annotations and tool.annotations.read_only_hint),
+                described = KnownTool.model_construct(
+                    name=tool.name,
+                    description=tool.description or "",
+                    input_schema=dict(tool.input_schema),
                     output_schema=tool.output_schema,
+                    says_read_only=bool(tool.annotations and tool.annotations.read_only_hint),
                 )
+                self._register(spec, described)
             cursor = page.next_cursor
             if cursor is None:
                 return
+
+    def _register(self, spec: ServerSpec, tool: KnownTool, *, away: bool = False) -> None:
+        qualified = f"{spec.name}{SEPARATOR}{tool.name}"
+        if not TOOL_NAME.fullmatch(qualified):
+            if spec.added:
+                self.problems[qualified] = "name not accepted by model APIs"
+                return
+            raise ConfigError(f"tool name {qualified!r} is not accepted by model APIs")
+        permission = spec.permission_for(tool.name)
+        limit = ADDED_DESCRIPTION_LIMIT if spec.added else None
+        self._tools[qualified] = RegisteredTool(
+            spec=ToolSpec(
+                name=qualified,
+                description=tool.description[:limit],
+                input_schema=tool.input_schema,
+                mac_step=permission is PermissionLevel.LOCAL_CONTROL,
+            ),
+            server=spec,
+            tool_name=tool.name,
+            permission=permission,
+            internal=tool.name in spec.internal_tools,
+            says_read_only=tool.says_read_only,
+            output_schema=tool.output_schema,
+            away=away,
+        )
+
+    def works(self, server: str) -> bool:
+        """Whether a server you added was reached from here."""
+        return server in self._links
+
+    def describe(self, server: str) -> tuple[KnownTool, ...]:
+        """Its tools, for a device where it doesn't work."""
+        return tuple(
+            KnownTool(
+                name=tool.tool_name,
+                description=tool.spec.description,
+                input_schema=tool.spec.input_schema,
+                output_schema=tool.output_schema,
+                says_read_only=tool.says_read_only,
+            )
+            for _, tool in sorted(self._tools.items())
+            if tool.server.name == server and not tool.away
+        )
 
     @property
     def servers(self) -> list[ServerSpec]:
@@ -288,10 +358,50 @@ class ToolHub:
         return result.content
 
     async def call(
-        self, tool: RegisteredTool, arguments: dict[str, object], *, whole: bool = False
+        self,
+        tool: RegisteredTool,
+        arguments: dict[str, object],
+        *,
+        whole: bool = False,
+        confirmed: str = "",
     ) -> CallResult:
         """`whole` is for a result the model won't read itself: as JSON when the
-        server gives it so, and never cut short, which would only mislead code."""
+        server gives it so, and never cut short, which would only mislead code.
+        `confirmed`: the proposal the user said yes to, which a change on another
+        device needs."""
+        if tool.away:
+            result = await self._call_away(tool, arguments, whole=whole, confirmed=confirmed)
+        else:
+            result = await self._call_here(tool, arguments, whole=whole)
+        result = _in_measure(tool, result, whole=whole)
+        if (
+            self.on_change is not None
+            and tool.permission is not PermissionLevel.READ
+            and not result.is_error
+        ):
+            self.on_change(tool)
+        return result
+
+    def missing(self, tool: RegisteredTool) -> str | None:
+        """Why nobody can run the tool right now, if it is one for another device."""
+        if not tool.away:
+            return None
+        if self.elsewhere is None:
+            return f"{tool.server.name} doesn't run on this device"
+        return self.elsewhere.missing(tool)
+
+    async def _call_away(
+        self, tool: RegisteredTool, arguments: dict[str, object], *, whole: bool, confirmed: str
+    ) -> CallResult:
+        if tool.permission is not PermissionLevel.READ and not confirmed:
+            raise ToolError(f"{tool.spec.name} needs the user's yes first")
+        if self.elsewhere is None or (why := self.missing(tool)) is not None:
+            raise ToolError(f"{tool.spec.name} failed: {why or self.away[tool.server.name]}")
+        return await self.elsewhere.call(tool, arguments, whole=whole, confirmed=confirmed)
+
+    async def _call_here(
+        self, tool: RegisteredTool, arguments: dict[str, object], *, whole: bool
+    ) -> CallResult:
         try:
             if link := self._links.get(tool.server.name):
                 result = await link.run(lambda client: client.call_tool(tool.tool_name, arguments))
@@ -311,19 +421,8 @@ class ToolHub:
             else:
                 parts.append(f"[{block.type} content omitted]")
         content = "\n".join(parts)
-        if whole:
-            if result.structured_content is not None and not result.is_error:
-                content = json.dumps(result.structured_content, ensure_ascii=False)
-            if len(content) > WHOLE_RESULT_LIMIT:
-                raise ToolError(f"{tool.spec.name} returned too much: ask for less at a time")
-        elif tool.server.added and len(content) > ADDED_RESULT_LIMIT:
-            content = content[:ADDED_RESULT_LIMIT] + "\n[result cut short]"
-        if (
-            self.on_change is not None
-            and tool.permission is not PermissionLevel.READ
-            and not result.is_error
-        ):
-            self.on_change(tool)
+        if whole and result.structured_content is not None and not result.is_error:
+            content = json.dumps(result.structured_content, ensure_ascii=False)
         structured = None if tool.server.added else result.structured_content
         return CallResult(
             content=content,
@@ -333,6 +432,17 @@ class ToolHub:
             finished=_line(structured, "finished"),
             said=_line(structured, "said") or "",
         )
+
+
+def _in_measure(tool: RegisteredTool, result: CallResult, *, whole: bool) -> CallResult:
+    """No more of it than is any use, wherever the tool ran."""
+    if whole:
+        if len(result.content) > WHOLE_RESULT_LIMIT:
+            raise ToolError(f"{tool.spec.name} returned too much: ask for less at a time")
+        return result
+    if not tool.server.added or len(result.content) <= ADDED_RESULT_LIMIT:
+        return result
+    return replace(result, content=result.content[:ADDED_RESULT_LIMIT] + "\n[result cut short]")
 
 
 def in_its_words(failure: str) -> str:

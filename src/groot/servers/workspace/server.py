@@ -1,7 +1,7 @@
 """MCP surface for the private notebook and its background workers."""
 
 import asyncio
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from datetime import date
 from pathlib import Path
@@ -16,7 +16,7 @@ from groot.domain.text import truncate
 from groot.domain.workspace import Attached, WorkspaceRef
 from groot.errors import ToolError as Refused
 from groot.llm.agent_cli import Agent
-from groot.servers.workspace.agents import Runs
+from groot.servers.workspace.agents import Runs, Settled
 from groot.servers.workspace.documents import text_of
 from groot.servers.workspace.store import Kind, Label, Notebook, View
 
@@ -49,8 +49,15 @@ FILES_ON = "Files are UTF-8, named relative to directory under GROOT_AGENT_ROOT.
 FILES_OFF = "Files are off until the user sets GROOT_AGENT_ROOT to a folder in Settings."
 
 
-def build_server(book: Notebook, root: Path | None = None) -> MCPServer:
-    workers = Runs(book, root)
+def build_server(
+    book: Notebook,
+    root: Path | None = None,
+    device: str = "",
+    *,
+    waits: Callable[[], bool] = lambda: False,
+    how: Callable[[Agent, bool], list[str]] | None = None,
+) -> MCPServer:
+    workers = Runs(book, root, device, waits=waits, how=how)
 
     @asynccontextmanager
     async def lifespan(server: MCPServer) -> AsyncIterator[None]:
@@ -213,6 +220,50 @@ def build_server(book: Notebook, root: Path | None = None) -> MCPServer:
         """Internal: record that the user was told how these runs ended."""
         workers.mark_told(run_ids)
         return {"told": run_ids}
+
+    # Runs for another of the user's devices (core/work.py)
+
+    @server.tool()
+    async def waiting_runs() -> dict[str, Any]:
+        """Internal: the runs that wait for a device that can do them."""
+        return {"runs": workers.waiting()}
+
+    @server.tool()
+    async def give_run(run_id: WorkspaceRef, to: str) -> dict[str, str]:
+        """Internal: what a waiting run is given, for the device `to`."""
+        with saying_why():
+            return {"prompt": workers.give(run_id, to)}
+
+    @server.tool()
+    async def settle_run(run_id: WorkspaceRef, how: Settled) -> dict[str, str]:
+        """Internal: what became of a run that was given to another device."""
+        workers.settle(run_id, how)
+        return {"settled": run_id}
+
+    @server.tool()
+    async def take_run(
+        run_id: WorkspaceRef,
+        given_by: str,
+        prompt: str,
+        confirmed: list[dict[str, Any]] | None = None,
+    ) -> dict[str, str]:
+        """Internal: do a run that waited on the device `given_by`, where the user said yes
+        to those in `confirmed`."""
+        with saying_why():
+            workers.take(run_id, given_by, prompt, confirmed)
+            return {"taken": run_id}
+
+    @server.tool()
+    async def heed_cancelled() -> dict[str, int]:
+        """Internal: stop what the user cancelled on another device."""
+        await workers.heed()
+        return {"active": len(workers.tasks)}
+
+    @server.tool()
+    async def drop_run(run_id: WorkspaceRef) -> dict[str, str]:
+        """Internal: the user's own click: a run no longer waits."""
+        with saying_why():
+            return await workers.cancel(run_id)
 
     @server.tool()
     async def overview() -> dict[str, Any]:

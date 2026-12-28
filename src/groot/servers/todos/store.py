@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from groot.storage.database import upgrade
+
 MIGRATIONS: tuple[str, ...] = (
     # 1: to-dos. Times are UTC, so text order is time order.
     """
@@ -41,11 +43,10 @@ class TodoStore:
             path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(path or ":memory:", check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
-        (version,) = self._conn.execute("PRAGMA user_version").fetchone()
-        for number, script in enumerate(MIGRATIONS[version:], start=version + 1):
-            with self._conn:
-                self._conn.executescript(script)
-                self._conn.execute(f"PRAGMA user_version = {number}")
+        upgrade(self._conn, MIGRATIONS)
+
+    def close(self) -> None:
+        self._conn.close()
 
     def add(
         self, text: str, due_at: datetime | None, now: datetime, *, workspace_ref: str | None = None

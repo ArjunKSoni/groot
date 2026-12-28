@@ -449,17 +449,14 @@ def test_quiet_hours_must_be_two_clock_times(value: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("channel", "per_day", "scheduled"),
-    [("macos", 3, True), ("macos", 0, False), ("none", 3, False)],
+    ("per_day", "scheduled"),
+    [(3, True), (0, False)],
 )
-def test_heads_ups_need_a_channel_and_a_daily_number(
-    tmp_path: Path, channel: str, per_day: int, scheduled: bool
-) -> None:
+def test_heads_ups_need_a_daily_number(tmp_path: Path, per_day: int, scheduled: bool) -> None:
     # Arrange
     settings = Settings(
         timezone="Asia/Kolkata",
         data_dir=tmp_path,
-        notify_channel=channel,
         heads_ups_per_day=per_day,
         _env_file=None,
     )

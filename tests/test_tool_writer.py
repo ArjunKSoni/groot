@@ -98,7 +98,7 @@ def test_one_chatgpt_sign_in_is_shared(settings: Settings) -> None:
 
     # Assert
     assert isinstance(writer, ChatGPTProvider)
-    assert writer._tokens is answering._tokens
+    assert writer.tokens is answering.tokens
 
 
 def test_a_writer_that_is_not_set_up_says_so_only_when_asked_for(settings: Settings) -> None:

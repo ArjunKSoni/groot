@@ -1,5 +1,6 @@
 """Pending actions: writes the model proposed, waiting for your confirmation."""
 
+import hashlib
 import json
 import secrets
 import sqlite3
@@ -9,6 +10,7 @@ from enum import StrEnum
 from typing import Any
 
 from groot.domain.permissions import PermissionLevel
+from groot.storage.sync import by_age
 
 
 class ActionStatus(StrEnum):
@@ -32,6 +34,8 @@ class PendingAction:
     status: ActionStatus
     result: str | None = None
     decided_at: datetime | None = None
+    # The user's device that proposed it, by the name its data goes by.
+    device: str = ""
 
     def describe(self) -> str:
         """The exact action, shown in full."""
@@ -40,8 +44,13 @@ class PendingAction:
 
 
 class ActionStore:
-    def __init__(self, conn: sqlite3.Connection) -> None:
+    def __init__(self, conn: sqlite3.Connection, *, device: str = "") -> None:
         self._conn = conn
+        self.device = device
+        if device:
+            with conn:
+                # From before proposals said so.
+                conn.execute("UPDATE pending_actions SET device = ? WHERE device = ''", (device,))
 
     def propose(
         self,
@@ -62,11 +71,12 @@ class ActionStore:
             permission=permission,
             tainted=tainted,
             status=ActionStatus.PENDING,
+            device=self.device,
         )
         with self._conn:
             self._conn.execute(
                 "INSERT INTO pending_actions (id, created_at, request_id, tool, arguments, "
-                "permission, tainted, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "permission, tainted, status, device) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     action.id,
                     now.isoformat(),
@@ -76,9 +86,21 @@ class ActionStore:
                     permission.value,
                     int(tainted),
                     action.status.value,
+                    action.device,
                 ),
             )
+            self._conn.execute(
+                "INSERT INTO proposed_here (action, digest) VALUES (?, ?)",
+                (action.id, _digest(action)),
+            )
         return action
+
+    def was_proposed(self, action: PendingAction) -> bool:
+        """Whether exactly this was proposed here."""
+        row = self._conn.execute(
+            "SELECT digest FROM proposed_here WHERE action = ?", (action.id,)
+        ).fetchone()
+        return row is not None and row["digest"] in ("", _digest(action))
 
     def get(self, action_id: str) -> PendingAction | None:
         row = self._conn.execute(
@@ -102,6 +124,15 @@ class ActionStore:
         ).fetchall()
         return [_from_row(r) for r in rows]
 
+    def runs_confirmed(self, tool: str, device: str) -> list[dict[str, Any]]:
+        """What the user said yes to on a device, of one tool: its arguments."""
+        rows = self._conn.execute(
+            "SELECT arguments FROM pending_actions "
+            "WHERE tool = ? AND device = ? AND status IN (?, ?)",
+            (tool, device, ActionStatus.EXECUTING.value, ActionStatus.EXECUTED.value),
+        ).fetchall()
+        return [json.loads(row["arguments"]) for row in rows]
+
     def decide(
         self,
         action_id: str,
@@ -120,12 +151,30 @@ class ActionStore:
             )
         return cursor.rowcount == 1
 
-    def purge(self, before: datetime) -> int:
+    def claim(self, action_id: str, now: datetime) -> bool:
+        """Takes on what was confirmed on another device. False when it was before."""
         with self._conn:
+            cursor = self._conn.execute(
+                "INSERT OR IGNORE INTO begun_for_others (action, at) VALUES (?, ?)",
+                (action_id, now.isoformat()),
+            )
+        return cursor.rowcount == 1
+
+    def purge(self, before: datetime) -> int:
+        with self._conn, by_age(self._conn):
             cursor = self._conn.execute(
                 "DELETE FROM pending_actions WHERE created_at < ?", (before.isoformat(),)
             )
+            for beside in ("begun_for_others", "proposed_here"):
+                self._conn.execute(
+                    f"DELETE FROM {beside} WHERE action NOT IN (SELECT id FROM pending_actions)"
+                )
         return cursor.rowcount
+
+
+def _digest(action: PendingAction) -> str:
+    what = json.dumps([action.tool, action.arguments, action.permission.value], sort_keys=True)
+    return hashlib.sha256(what.encode()).hexdigest()
 
 
 def _from_row(row: sqlite3.Row) -> PendingAction:
@@ -140,4 +189,5 @@ def _from_row(row: sqlite3.Row) -> PendingAction:
         status=ActionStatus(row["status"]),
         result=row["result"],
         decided_at=datetime.fromisoformat(row["decided_at"]) if row["decided_at"] else None,
+        device=row["device"],
     )

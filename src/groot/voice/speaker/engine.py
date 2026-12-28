@@ -13,7 +13,7 @@ from groot.voice.base import Speaker, VoiceCheck
 from groot.voice.endpoint import VOICE_OVER_QUIET
 from groot.voice.models import speaker_path
 from groot.voice.speaker.model import History, Model, foreign, speaks
-from groot.voice.speaker.profile import Mic, load
+from groot.voice.speaker.profile import MISSING, Mic, load
 
 # Matches the minimum energy kept by speech(), scaled as audio.loudness.
 MIN_LEVEL = 90 * 8 / 32768
@@ -33,30 +33,41 @@ def sounds(level: float, quietest: float) -> bool:
     return level >= max(MIN_LEVEL, quietest * VOICE_OVER_QUIET)
 
 
-def stamp(path: Path) -> tuple[int, int, int]:
+def stamp(
+    path: Path, missing: str = "Voice ID file unavailable. Run groot voice-id learn."
+) -> tuple[int, int, int]:
     try:
         info = path.lstat()
         return info.st_ino, info.st_ctime_ns, info.st_size
     except OSError:
-        raise VoiceError("Voice ID file unavailable. Run groot voice-id learn.") from None
+        raise VoiceError(missing) from None
 
 
 class Verifier(Speaker):
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self.version = (stamp(settings.voice_id_path), stamp(speaker_path(settings)))
-        profile = load(settings)
-        self.profile = profile.average
-        self.learned = {e.mic for e in profile.entries}
         self.device = client.device_id(settings)
+        self._follow()
+        self.version = stamp(speaker_path(settings))
         self.model = Model(speaker_path(settings))
         self.history = History()
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="groot-speaker")
         self.validate()
 
     def validate(self) -> None:
-        if self.version != (stamp(self.settings.voice_id_path), stamp(speaker_path(self.settings))):
+        if self.version != stamp(speaker_path(self.settings)):
             raise VoiceError("Voice ID files changed. Run groot voice-id learn or rearm Groot.")
+        if self.heard_as != stamp(self.settings.voice_id_path, MISSING):
+            self._follow()
+
+    def _follow(self) -> None:
+        """Goes by the voiceprint as it is now. Another of the user's devices may have
+        learned or removed a microphone while this one listens."""
+        path = self.settings.voice_id_path
+        self.heard_as = stamp(path, MISSING)
+        profile = load(self.settings)
+        self.profile = profile.average
+        self.learned = {e.mic for e in profile.entries}
 
     def begin(self, source: FrameSource) -> VoiceCheck:
         return Check(self, source)

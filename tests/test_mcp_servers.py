@@ -20,6 +20,7 @@ from groot.integrations.google.gmail import GmailSource
 from groot.servers.rules.sources import build_sources
 from groot.storage.actions import ActionStore
 from groot.storage.database import connect
+from groot.storage.this_device import this_device
 from groot.storage.writes import WriteLog
 from groot.tools import manage
 from groot.tools.connect import client_target
@@ -588,3 +589,54 @@ def test_turning_gmail_off_turns_mail_off(tmp_path: Path, source: str) -> None:
 
     # Assert
     assert sources.mail is None
+
+
+# Where it runs, with several devices
+
+
+def test_a_server_kept_to_one_device_stays_so_when_edited(tmp_path: Path) -> None:
+    # Arrange
+    path = tmp_path / "servers.toml"
+    registry = manage.run_on(Registry((), (added(),)), "tickets", "mac-data")
+    save_registry(registry, path)
+    kept = Registry((), tuple(load_servers(path, added=True)))
+
+    # Act
+    edited = manage.save(kept, manage.Draft(name="tickets", command="other-mcp"))
+
+    # Assert
+    assert found(edited, "tickets").only_on == "mac-data"
+    assert found(manage.run_on(edited, "tickets", ""), "tickets").only_on == ""
+
+
+def test_groots_own_servers_run_on_every_device() -> None:
+    # Act & Assert
+    with pytest.raises(ValidationError, match="every device"):
+        ServerSpec(name="todos", module="groot.servers.todos", only_on="mac-data")
+
+
+def test_a_listing_names_the_device_a_server_is_kept_to() -> None:
+    # Arrange
+    registry = Registry((), (added("one", only_on="mac-data"), added("two", only_on="old-data")))
+
+    # Act
+    listed = manage.listing(registry, names={"mac-data": "MacBook"})
+
+    # Assert
+    assert [server["only_on"] for server in listed] == ["MacBook", "a device you removed"]
+
+
+def test_the_command_line_keeps_a_server_to_this_device(
+    settings: Settings, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Arrange
+    save_registry(Registry((), (added(),)), settings.added_servers_path)
+
+    # Act
+    cmd_mcp(settings, argparse.Namespace(action="runs-on", name="tickets", where="here"))
+    cmd_mcp(settings, argparse.Namespace(action="list", json=False))
+
+    # Assert
+    (spec,) = load_servers(settings.added_servers_path, added=True)
+    assert spec.only_on == this_device(settings.data_dir)
+    assert "only on this device" in capsys.readouterr().out

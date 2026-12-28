@@ -691,7 +691,7 @@ async def test_runs_from_before_the_upgrade_are_kept_and_not_announced(
 ) -> None:
     # Arrange
     old = sqlite3.connect(settings.workspace_path)
-    old.executescript(SCHEMA)
+    old.executescript(f"{SCHEMA} PRAGMA user_version=1;")
     with old:
         old.execute(
             "INSERT INTO entries VALUES (1,'aaaaaaaaaaaa','space',NULL,'Lab','','','note','open',"

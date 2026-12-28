@@ -43,6 +43,8 @@ MAX_FAILURES = 3
 RETRY = timedelta(minutes=5)
 ERROR_CHARS = 80
 
+ELSEWHERE = "another of the user's devices"
+
 Tell = Literal["every_time", "when_changed", "when_found"]
 
 
@@ -68,6 +70,10 @@ def build_server(
             raise ToolError(f"there is no made tool {tool_id!r}")
         return tool
 
+    def elsewhere(tool: MadeTool) -> str:
+        """The other device whose folders it reads. Empty: it runs here."""
+        return tool.folders_on if tool.plan.folders and tool.folders_on != store.device else ""
+
     def shown(tool: MadeTool) -> dict[str, Any]:
         plan = tool.plan
         return {
@@ -78,6 +84,7 @@ def build_server(
             "on": tool.on,
             "sites": list(plan.sites),
             "folders": list(plan.folders),
+            "folders_on": elsewhere(tool),
             "uses": list(plan.uses),
             "script": plan.script,
             "made": _local(tool.created_at, tz),
@@ -138,11 +145,13 @@ def build_server(
 
     def checked(fields: dict[str, Any], tool_id: str | None) -> tuple[ToolPlan, MadeTool | None]:
         """The plan with its folders as they are on disk, and the tool it changes."""
+        old = kept(tool_id) if tool_id else None
+        if old is not None and elsewhere(old):
+            raise ToolError(f"its folder is on {ELSEWHERE}: they can ask for the change there")
         with _told():
             plan = plan_from(fields)
             folders = tuple(dict.fromkeys(str(gate.folder(f)) for f in plan.folders))
         plan = plan.model_copy(update={"folders": folders})
-        old = kept(tool_id) if tool_id else None
         same = store.named(plan.name)
         if old is None:
             if same is not None:
@@ -269,7 +278,12 @@ def build_server(
     def made_tool(name: str = "", tool_id: str = "") -> dict[str, Any]:
         """Internal: one tool as it is kept, by its name or id, to run it."""
         tool = kept(tool_id) if tool_id else named(name)
-        return {"id": tool.id, "on": tool.on, "plan": tool.plan.model_dump(mode="json")}
+        return {
+            "id": tool.id,
+            "on": tool.on,
+            "plan": tool.plan.model_dump(mode="json"),
+            "runs_on": elsewhere(tool),
+        }
 
     @server.tool()
     def turn_off_tool(name: str) -> dict[str, Any]:
@@ -315,7 +329,7 @@ def build_server(
         if tool.previous is None or not _can_go_back(tool):
             raise ToolError("there is no older version that needs no new access")
         fits_timers(tool, tool.previous)
-        store.change(tool, tool.previous, now(), previous=tool.plan)
+        store.change(tool, tool.previous, now(), previous=tool.plan, folders_on=tool.folders_on)
         resume(tool.id)
         return {"id": tool.id}
 
@@ -438,6 +452,7 @@ def build_server(
                     "wording": timer.wording,
                     "seen": timer.seen,
                     "told_today": timer.told if timer.told_on == today else 0,
+                    "runs_on": elsewhere(kept(timer.tool_id)),
                 }
                 for timer in store.due(now())
             ]
@@ -483,6 +498,12 @@ def build_server(
             raise ToolError(f"{tool.plan.name} is turned off")
         return tool.plan
 
+    def folders_of(tool_id: str) -> Sequence[str]:
+        if elsewhere(kept(tool_id)):
+            # The same path here is another folder, which nobody approved.
+            raise ToolError(f"the folder approved for it is on {ELSEWHERE}")
+        return reaching(tool_id).folders
+
     @server.tool()
     async def fetch(
         tool_id: str, url: str, params: dict[str, Scalar] | None = None
@@ -495,13 +516,13 @@ def build_server(
     def list_files(tool_id: str, folder: str) -> dict[str, Any]:
         """Internal: the text files in a folder approved for this tool."""
         with _told():
-            return gate.list_files(reaching(tool_id).folders, folder)
+            return gate.list_files(folders_of(tool_id), folder)
 
     @server.tool()
     def read_file(tool_id: str, path: str) -> dict[str, Any]:
         """Internal: a text file in a folder approved for this tool."""
         with _told():
-            return gate.read_file(reaching(tool_id).folders, path)
+            return gate.read_file(folders_of(tool_id), path)
 
     return server
 

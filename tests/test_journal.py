@@ -77,7 +77,7 @@ def test_turning_memory_off_deletes_what_was_kept(settings: Settings) -> None:
     off = settings.model_copy(update={"journal_days": 0})
 
     # Act
-    with open_journal(off) as nothing:
+    with open_journal(off, off.data_dir / ".env") as nothing:
         left = list(settings.data_dir.glob("journal.db*"))
 
     # Assert

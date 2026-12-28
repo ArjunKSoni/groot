@@ -1,7 +1,13 @@
+import asyncio
 import json
+import subprocess
+import sys
+import time
 from collections.abc import AsyncIterator, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -12,7 +18,7 @@ from pydantic import SecretStr
 from groot.agent.loop import AgentLoop
 from groot.api.app import create_app
 from groot.api.auth import create_token
-from groot.bootstrap import Services
+from groot.bootstrap import Services, build_group
 from groot.config import Effort, Settings
 from groot.core.actions import ActionExecutor
 from groot.core.board import Board
@@ -22,17 +28,22 @@ from groot.core.handler import EventHandler
 from groot.core.history import History
 from groot.core.jobs.base import Job, JobResult
 from groot.core.memories import Memories
+from groot.core.nearest import Nearest
+from groot.core.presence import Presence
 from groot.core.privacy import Privacy
 from groot.core.reminders import ReminderList
 from groot.core.tasks import TaskBoard
+from groot.core.telling import Telling
 from groot.core.todos import TodoList
 from groot.core.toolbox import Toolbox
+from groot.core.work import Work
 from groot.core.workspaces import Workspaces
 from groot.domain.made import plan_from
 from groot.domain.permissions import PermissionLevel
-from groot.errors import ChatError, LLMError
+from groot.errors import ChatError, LLMError, ToolError
 from groot.integrations.discord.bot import DiscordBot
 from groot.llm.base import LLMSession, ModelTurn, TextSink
+from groot.notify.base import NullNotifier
 from groot.servers.desk.server import build_server as build_desk_server
 from groot.servers.memory.server import build_server as build_memory_server
 from groot.servers.reminders.server import build_server as build_reminders_server
@@ -42,6 +53,7 @@ from groot.servers.todos.store import TodoStore
 from groot.servers.toolbox.store import ToolboxStore
 from groot.servers.whiteboard.server import build_server as build_whiteboard_server
 from groot.servers.whiteboard.store import BoardStore
+from groot.servers.workspace.agents import Runs
 from groot.servers.workspace.server import build_server as build_workspace_server
 from groot.servers.workspace.store import Notebook
 from groot.storage.actions import ActionStore
@@ -50,6 +62,7 @@ from groot.storage.request_log import RequestLog
 from groot.storage.trace import NO_TRACE
 from groot.storage.writes import WriteLog
 from groot.tools.hub import ToolHub
+from groot.tools.known import KnownTools
 from groot.tools.registry import ServerSpec
 from tests.conftest import (
     IST,
@@ -102,6 +115,8 @@ class EchoJob:
 def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
     @asynccontextmanager
     async def services(s: Settings) -> AsyncIterator[Services]:
+        env = s.data_dir / ".env"
+        env.write_text(f"GROOT_TIMEZONE=Asia/Kolkata\nGROOT_DATA_DIR={s.data_dir}\n")
         conn = connect(s.db_path)
         log = RequestLog(conn)
         store = ActionStore(conn)
@@ -135,9 +150,18 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
             workspaces = Workspaces(hub, s.workspace_files)
             agent = AgentLoop(provider, hub, store, writes=writes, max_rounds=4)
             finished = Finished()
+            group = build_group(s, conn, env)
             board = Board(hub, agent.read_live, IST)
             hub.on_change, agent.follow = board.changed, board.follow
             jobs: dict[JobName, Job] = {"morning_briefing": EchoJob()}
+            work = Work(
+                group.devices,
+                hub,
+                store,
+                KnownTools(s.known_tools_path),
+                fetch=group.sync.fetch,
+                restart=lambda: None,
+            )
             yield Services(
                 handler=EventHandler(s, agent, log, jobs, finished=finished),
                 request_log=log,
@@ -151,7 +175,19 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
                 privacy=Privacy(s, hub, workspaces, None, NO_TRACE, lambda: None),
                 workspaces=workspaces,
                 finished=finished,
+                telling=Telling(
+                    group.devices,
+                    Presence(group.devices, clock=lambda: datetime.now(IST)),
+                    finished,
+                    here=NullNotifier(),
+                    once=NullNotifier(),
+                    where=s.notify_where,
+                    chosen=(),
+                ),
+                nearest=Nearest(group.devices, listens=lambda: True),
                 board=board,
+                group=group,
+                work=work,
             )
 
     create_token(settings.api_token_path)
@@ -819,3 +855,194 @@ def test_a_chat_that_fails_leaves_the_rest_of_groot_working(
     assert response.json()["answer"] == "pong!"
     assert "Discord is off" in caplog.text
     assert logged in caplog.text
+
+
+# Devices: two services on this machine, over the real connection between them
+
+
+@pytest.fixture
+def desk(settings: Settings, tmp_path: Path) -> Iterator[tuple[TestClient, dict[str, str]]]:
+    """Another machine with a Groot of its own."""
+    own = settings.model_copy(update={"data_dir": tmp_path / "desk", "device_name": "Desk"})
+    with build_client(own, ScriptedProvider(own, [])) as test_client:
+        yield test_client, auth(own)
+
+
+def let_in(host: TestClient, headers: dict[str, str], answer: str) -> None:
+    """The user answers on `host` once somebody waits."""
+    for _ in range(200):
+        if waiting := host.get("/devices", headers=headers).json()["waiting"]:
+            path = f"/devices/{waiting[0]['id']}/{answer}"
+            assert host.post(path, headers=headers).status_code == 204
+            return
+        time.sleep(0.05)
+    raise AssertionError("nobody asked to join")
+
+
+def test_a_device_joins_with_a_code_and_a_yes_and_is_removed(
+    client: TestClient, settings: Settings, desk: tuple[TestClient, dict[str, str]]
+) -> None:
+    # Arrange
+    here = auth(settings)
+    newcomer, there = desk
+    code = client.post("/devices/invitation", headers=here).json()["code"]
+
+    # Act
+    with ThreadPoolExecutor() as pool:
+        yes = pool.submit(let_in, client, here, "accept")
+        joined = newcomer.post("/devices/join", json={"code": code}, headers=there)
+        yes.result()
+    known = client.get("/devices", headers=here).json()["devices"]
+    seen_there = newcomer.get("/devices", headers=there).json()["devices"]
+    ordered = client.put(
+        "/devices/order", json={"order": [known[1]["here"], known[0]["here"]]}, headers=here
+    )
+    in_order = client.get("/devices", headers=here).json()["devices"]
+    removed = client.delete(f"/devices/{known[1]['id']}", headers=here)
+
+    # Assert
+    assert joined.status_code == 204
+    assert [device["master"] for device in known] == [True, False]
+    assert ordered.status_code == 204
+    assert [device["name"] for device in in_order] == ["Desk", known[0]["name"]]
+    assert [device["this"] for device in known] == [True, False]
+    assert known[1]["name"] == "Desk"
+    assert [device["live"] for device in seen_there] == [True, True]
+    assert removed.json() == {"sign_in_again": [], "change": []}
+    assert len(client.get("/devices", headers=here).json()["devices"]) == 1
+
+
+def test_a_device_the_user_refuses_stays_outside(
+    client: TestClient, settings: Settings, desk: tuple[TestClient, dict[str, str]]
+) -> None:
+    # Arrange
+    here = auth(settings)
+    newcomer, there = desk
+    code = client.post("/devices/invitation", headers=here).json()["code"]
+
+    # Act
+    with ThreadPoolExecutor() as pool:
+        no = pool.submit(let_in, client, here, "refuse")
+        joined = newcomer.post("/devices/join", json={"code": code}, headers=there)
+        no.result()
+
+    # Assert
+    assert joined.status_code == 409
+    assert joined.json()["detail"] == "the user said no on the other device"
+    assert len(client.get("/devices", headers=here).json()["devices"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "status"),
+    [
+        ("POST", "/devices/leave", 409),
+        ("POST", f"/devices/{'ab' * 32}/accept", 404),
+        ("DELETE", f"/devices/{'ab' * 32}", 404),
+        ("DELETE", f"/devices/{'ab' * 32}?lost=true", 404),
+        ("POST", "/replaced/abc/back", 404),
+    ],
+)
+def test_devices_say_what_cannot_be_done(
+    client: TestClient, settings: Settings, method: str, path: str, status: int
+) -> None:
+    # Act
+    response = client.request(method, path, headers=auth(settings))
+
+    # Assert
+    assert response.status_code == status
+
+
+def test_a_wrong_code_is_said_to_be_one_without_repeating_it(
+    client: TestClient, settings: Settings
+) -> None:
+    # Act
+    response = client.post("/devices/join", json={"code": "hunter2"}, headers=auth(settings))
+
+    # Assert
+    assert response.status_code == 409
+    assert "isn't a code" in response.json()["detail"]
+    assert "hunter2" not in response.text
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/devices"),
+        ("POST", "/devices/invitation"),
+        ("POST", "/devices/join"),
+        ("POST", "/devices/leave"),
+        ("POST", f"/devices/{'ab' * 32}/accept"),
+        ("DELETE", f"/devices/{'ab' * 32}"),
+        ("DELETE", "/devices/work/abcdefabcdef"),
+        ("PUT", "/devices/order"),
+        ("GET", "/replaced"),
+        ("POST", "/replaced/abc/back"),
+    ],
+)
+def test_devices_need_the_token(client: TestClient, method: str, path: str) -> None:
+    # Act
+    response = client.request(method, path)
+
+    # Assert
+    assert response.status_code == 401
+
+
+def test_a_device_on_its_own_loads_no_connection(settings: Settings) -> None:
+    # Arrange
+    program = (
+        "import sys\n"
+        "from tests.test_api import ScriptedProvider, Settings, build_client\n"
+        f"s = Settings(timezone='UTC', data_dir={str(settings.data_dir)!r}, _env_file=None)\n"
+        "with build_client(s, ScriptedProvider(s, [])) as c: c.get('/health')\n"
+        "print('iroh' in sys.modules)"
+    )
+
+    # Act
+    ran = subprocess.run(
+        [sys.executable, "-c", program], capture_output=True, text=True, check=True
+    )
+
+    # Assert
+    assert ran.stdout.strip() == "False"
+
+
+@pytest.mark.parametrize("how", ["called", "speaking", "spoken", "recognized"])
+def test_a_device_alone_answers_whatever_it_hears(
+    settings: Settings, client: TestClient, how: str
+) -> None:
+    # Act
+    told = {"how": how, "level": 0.1, "within": 3}
+    response = client.post("/voice/heard", headers=auth(settings), json=told)
+
+    # Assert
+    assert response.json() == {"answer": True, "others": False}
+
+
+def test_a_run_that_waits_for_a_device_is_listed_and_cancelled(
+    client: TestClient, settings: Settings
+) -> None:
+    # Arrange
+    headers = auth(settings)
+    book = Notebook(settings.workspace_path, IST, settings.workspace_files)
+    space = str(book.edit({"kind": "space", "title": "Lab"})["id"])
+
+    def missing(agent: str, web: bool) -> list[str]:
+        raise ToolError("Install it first")
+
+    async def propose() -> str:
+        runs = Runs(book, None, waits=lambda: True, how=missing)
+        return (await runs.start("codex", "Prices", space, "prices", False, ".", []))["id"]
+
+    run_id = asyncio.run(propose())
+
+    # Act
+    listed = client.get("/devices", headers=headers).json()["work"]
+    cancelled = client.delete(f"/devices/work/{run_id}", headers=headers)
+    again = client.delete(f"/devices/work/{run_id}", headers=headers)
+
+    # Assert
+    assert [(run["id"], run["title"], run["needs"]) for run in listed] == [
+        (run_id, "Prices", "Codex")
+    ]
+    assert (cancelled.status_code, again.status_code) == (204, 404)
+    assert client.get("/devices", headers=headers).json()["work"] == []

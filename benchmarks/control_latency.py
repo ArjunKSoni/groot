@@ -68,6 +68,7 @@ def has(module: str, name: str) -> bool:
 STEERING = has("groot.agent.steering", "Steering")
 BATCHING = has("groot.servers.computer.server", "batch_command")
 ONE_ROUND = has("groot.servers.computer.server", "WaitForStep")
+DEVICES = has("groot.core.talks", "Talks")
 ADAPTIVE_PAUSE = has("groot.domain.intent", "pause_scale")
 
 
@@ -258,6 +259,102 @@ async def parallel_reads(settings: Settings, each_s: float) -> dict[str, Any]:
     return {"simulated_read_s": each_s, "reads": 3, "tool_time_s": round(total, 3)}
 
 
+class Peer:
+    """Another of the user's devices at the far end: there, slow to answer, or gone."""
+
+    id = "b" * 64
+
+    def __init__(self, how: str) -> None:
+        self._how = how
+        self.asked = 0
+
+    async def contact(self) -> Any:
+        from groot.domain.devices import Contact
+
+        return Contact()
+
+    async def ask(self, _: str, __: Any, message: dict[str, Any], *, wait: float) -> dict[str, Any]:
+        from groot.errors import DeviceUnreachable
+
+        self.asked += 1
+        if self._how == "gone":
+            await asyncio.sleep(wait)
+            raise DeviceUnreachable("gone")
+        if self._how == "slow":
+            await asyncio.sleep(1)
+        if message["ask"] != "hello":
+            return {}
+        # It says of itself what this one does, but for its names.
+        theirs = json.loads(json.dumps(message["me"])) | {"here": "peer", "name": "Peer"}
+        return {"me": theirs, "devices": [], "removed": []}
+
+    def hang_up(self, _: str) -> None:
+        return None
+
+    async def close(self) -> None:
+        return None
+
+
+async def with_other_devices(settings: Settings, questions: int) -> dict[str, Any]:
+    """A question's whole way through the service, with an instant model: alone, and with
+    another device that is there, takes a second for everything, or never answers."""
+    from groot.core.devices import Devices
+    from groot.core.events import UserMessage
+    from groot.core.handler import EventHandler
+    from groot.core.talks import Talks
+    from groot.domain.devices import Contact, Device
+    from groot.storage.devices import DeviceStore
+    from groot.storage.request_log import RequestLog
+
+    def clock() -> datetime:
+        return datetime.now(UTC)
+
+    found: dict[str, Any] = {}
+    for how in ("alone", "there", "slow", "gone"):
+        conn, peer = connect(None), Peer(how)
+        store = DeviceStore(conn)
+        if how != "alone":
+            about = {"name": "Peer", "system": "Linux", "here": "peer", "contact": Contact()}
+            store.put(Device(**about, id=peer.id, added_at=clock()))
+
+        async def line(_: bytes, __: Any, peer: Peer = peer) -> Any:
+            return peer
+
+        devices = Devices(
+            store,
+            key_path=settings.data_dir / f"key-{how}",
+            name="Here",
+            system="Linux",
+            here="here",
+            open_line=line,
+            clock=clock,
+        )
+        async with ToolHub([]) as hub:
+            r = rig(settings, hub, [turn(text="An answer.") for _ in range(questions + 1)], 0.0)
+            handler = EventHandler(settings, r.loop, RequestLog(conn), {})
+            handler.talks = Talks(
+                devices, handler.conversations, profile_path=settings.profile_path, clock=clock
+            )
+            await devices.start()
+            await asyncio.sleep(1.2)
+            samples = []
+            # The first one opens what later ones only use.
+            for n in range(questions + 1):
+                started = time.perf_counter()
+                await handler.handle(UserMessage(text=f"Question {n}?", client="bench"))
+                samples.append((time.perf_counter() - started) * 1000)
+                await asyncio.sleep(0.01)
+            await handler.talks.close()
+            await handler.close()
+            await devices.close()
+        found[how] = {
+            "median_ms": round(statistics.median(samples[1:]), 2),
+            "worst_ms": round(max(samples[1:]), 2),
+            "asked_of_it": peer.asked,
+        }
+    return found
+
+
 async def stop_latency(settings: Settings, model_s: float, said_at: float) -> dict[str, Any]:
     """The user says stop while the model works on the next step. Before
     steering, a stop could only refuse the helper's next step (Esc): the run
@@ -335,6 +432,7 @@ async def measure(settings: Settings, args: argparse.Namespace) -> dict[str, Any
         "parallel_reads": await parallel_reads(settings, 0.3),
         "stop": await stop_latency(settings, args.model_seconds, 0.2),
         "voice": voice_turn_ends(settings.voice_pause_seconds),
+        **({"other_devices": await with_other_devices(settings, args.steps)} if DEVICES else {}),
     }
 
 

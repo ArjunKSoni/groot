@@ -72,6 +72,12 @@ They need `GROOT_SCHEDULER_ENABLED` and a notification channel. They run at most
 minutes. "Tell me when" is silent in your quiet hours and sends at most 6 messages a day.
 A tool on a timer can only read. After three failures in a row it stops and tells you once.
 
+## On several devices
+
+A tool Groot made is on all [your devices](devices.md). A folder is approved on one of them, so a tool that reads one runs
+there, wherever you ask, and can only be changed there. From another device it can only read, as on a timer. While that device is
+away, the tool can't run and its timers wait.
+
 ## Seeing and changing them
 
 **Tools** on [Groot's board](board.md) (⌥⇧W), or:

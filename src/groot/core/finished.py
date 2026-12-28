@@ -10,7 +10,7 @@ left without a way to the user. Kept in memory only, like the conversation.
 import asyncio
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from pydantic import BaseModel
@@ -43,6 +43,9 @@ class Finished:
         self._heard: dict[str, float] = {}
         self._waiting: dict[str, int] = {}
         self._changed = asyncio.Event()
+        # Has another of the user's devices tell an answer, when they are there now, given
+        # the device that asked. False: it is told here (core/telling.py).
+        self.hand_over: Callable[[FinishedWork, str], Awaitable[bool]] | None = None
 
     def listening(self, device: str | None) -> bool:
         """Whether a client on `device` is there to tell the user."""
@@ -53,8 +56,17 @@ class Finished:
             heard is not None and self._clock() - heard < BETWEEN_SECONDS
         )
 
-    def put(self, result: EventResult, *, device: str | None, question: str, client: str) -> None:
+    async def tell(
+        self, result: EventResult, *, device: str | None, question: str, client: str
+    ) -> None:
+        """Has the user told: by a client on `device`, or where they are by now."""
         work = FinishedWork(id=uuid.uuid4().hex, question=question, client=client, result=result)
+        elsewhere = self.hand_over
+        if device is not None and elsewhere is not None and await elsewhere(work, device):
+            return
+        self.keep(work, device=device)
+
+    def keep(self, work: FinishedWork, *, device: str | None) -> None:
         self._kept.append(_Kept(device, work))
         self._changed.set()
 

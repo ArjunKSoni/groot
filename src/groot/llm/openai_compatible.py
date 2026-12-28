@@ -10,7 +10,7 @@ old tool results are cleared before each request to stay under it.
 
 import json
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, cast
 
 import httpx2
 import openai
@@ -43,6 +43,7 @@ from groot.llm.base import (
     ToolOutcome,
     ToolSpec,
     Usage,
+    without_pictures,
 )
 from groot.llm.openai import mapped_errors
 
@@ -254,6 +255,15 @@ class OpenAICompatibleSession(LLMSession):
         )
         self._messages.append(_assistant_replay(completion.choices[0].message))
         return to_model_turn(completion)
+
+    def transcript(self) -> list[dict[str, Any]]:
+        # Without the instructions, which each device has.
+        said: list[dict[str, Any]] = without_pictures(self._messages[1:])
+        return said
+
+    def resume(self, transcript: Sequence[dict[str, Any]]) -> None:
+        self._messages.extend(cast(ChatCompletionMessageParam, message) for message in transcript)
+        self._tool_messages = [message for message in self._messages if message["role"] == "tool"]
 
 
 def _assistant_replay(message: ChatCompletionMessage) -> ChatCompletionAssistantMessageParam:

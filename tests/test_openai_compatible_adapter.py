@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from groot.config import Settings
 from groot.errors import LLMError
 from groot.llm.base import (
+    PICTURE_ELSEWHERE,
     SCREENSHOT_LIMIT,
     SCREENSHOT_REMOVED,
     SCREENSHOTS_KEPT,
@@ -474,3 +475,36 @@ async def test_a_request_that_cannot_fit_is_not_sent(tmp_path: Path) -> None:
     with pytest.raises(LLMError, match="new question"):
         await llm.complete()
     assert sent == []
+
+
+async def test_another_device_goes_on_with_the_same_transcript(tmp_path: Path) -> None:
+    # Arrange
+    sent: list[dict[str, Any]] = []
+    call = {"id": "c", "type": "function", "function": {"name": "f", "arguments": "{}"}}
+    asks = completion({"role": "assistant", "content": None, "tool_calls": [call]}, "tool_calls")
+    here = provider(tmp_path, [httpx2.Response(200, json=asks)], sent).open_session(
+        system="here", tools=TOOLS
+    )
+    here.add_user_text("tomorrow?", ImageInput("image/jpeg", "PICTURE"))
+    await here.complete()
+    here.add_tool_outcomes([ToolOutcome("c", "x" * 100_000)])
+    over_the_line = json.loads(json.dumps(here.transcript()))
+    done = completion({"role": "assistant", "content": "Yes."})
+    there = provider(
+        tmp_path, [httpx2.Response(200, json=done)], sent, compat_max_request_chars=100_000
+    ).open_session(system="there", tools=[])
+
+    # Act
+    there.resume(over_the_line)
+    there.add_user_text("and then?")
+    await there.complete()
+
+    # Assert
+    system, first, asked, result, followup = sent[1]["body"]["messages"]
+    assert system == {"role": "system", "content": "there"}
+    assert first["content"][1] == {"type": "text", "text": PICTURE_ELSEWHERE}
+    assert asked["tool_calls"] == [call]
+    # Still known to be an old result, so it can go to keep the request short enough.
+    assert result["content"] == TOOL_RESULT_REMOVED
+    assert followup["content"] == "and then?"
+    assert "PICTURE" not in json.dumps(over_the_line)

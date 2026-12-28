@@ -162,3 +162,28 @@ def test_a_quick_model_answers_and_the_strongest_writes_tools_by_default(tmp_pat
     assert (settings.llm_provider, settings.chatgpt_model) == ("chatgpt", "gpt-6.1-terra")
     assert (settings.chatgpt_fast_mode, settings.effort) == (True, "low")
     assert writer_model(settings) == "gpt-6.3-astra"
+
+
+def test_own_relay_loses_its_trailing_slash(tmp_path: Path) -> None:
+    # Act
+    settings = Settings(
+        data_dir=tmp_path,
+        timezone="Asia/Kolkata",
+        device_relay_url="https://relay.example.com/",
+        _env_file=None,
+    )
+
+    # Assert
+    assert settings.device_relay_url == "https://relay.example.com"
+
+
+@pytest.mark.parametrize("address", ["http://relay.example.com", "relay.example.com", "https://"])
+def test_own_relay_must_be_an_https_address(tmp_path: Path, address: str) -> None:
+    # Act & Assert
+    with pytest.raises(ValidationError, match="https"):
+        Settings(
+            data_dir=tmp_path,
+            timezone="Asia/Kolkata",
+            device_relay_url=address,
+            _env_file=None,
+        )

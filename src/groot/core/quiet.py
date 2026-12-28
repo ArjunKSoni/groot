@@ -40,7 +40,8 @@ def preview(settings: Settings) -> Preview:
         return Preview("No quiet hours are set: everything arrives at any time.")
     if not settings.scheduler_enabled:
         return Preview("Nothing is sent at any time: Scheduler is off in Settings → Schedule.")
-    if not settings.notify_destinations:
+    if not (settings.notify_destinations or settings.shared_settings_path.exists()):
+        # With other devices, any of them may show it.
         return Preview("Nothing is sent at any time: no notification channel is selected.")
     begin, end = window
     jobs = {schedule.job for schedule in schedules_from(settings)}

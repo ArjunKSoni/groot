@@ -25,6 +25,14 @@ HEADS_UP_CHECK = timedelta(minutes=15)
 MADE_TOOLS_CHECK = timedelta(minutes=1)
 # How often to look for something to learn: most looks find nothing and cost nothing.
 LEARN_CHECK = timedelta(minutes=5)
+# What each device does for its own copy. All else only the master does (core/master.py).
+ON_EVERY_DEVICE = frozenset({"purge"})
+# How long a daily job stays due on a device that may yet become the master, and how often
+# that is looked at.
+OWED_FOR = timedelta(minutes=30)
+OWED_CHECK = timedelta(seconds=20)
+# What there is no use in looking for while nothing can show it.
+SHOWN = frozenset({"reminders", "heads_up", "made_tools"})
 
 
 @dataclass(frozen=True)
@@ -56,13 +64,11 @@ def schedules_from(settings: Settings) -> list[Schedule]:
         schedules.append(
             Schedule("mail_alerts", every=timedelta(minutes=settings.alert_interval_minutes))
         )
-    if settings.notify_destinations:
-        # Reminders and heads-ups need somewhere to arrive.
-        schedules.append(Schedule("reminders", every=REMINDER_CHECK))
-        if settings.heads_ups_per_day > 0:
-            schedules.append(Schedule("heads_up", every=HEADS_UP_CHECK))
-        if settings.make_tools:
-            schedules.append(Schedule("made_tools", every=MADE_TOOLS_CHECK))
+    schedules.append(Schedule("reminders", every=REMINDER_CHECK))
+    if settings.heads_ups_per_day > 0:
+        schedules.append(Schedule("heads_up", every=HEADS_UP_CHECK))
+    if settings.make_tools:
+        schedules.append(Schedule("made_tools", every=MADE_TOOLS_CHECK))
     if settings.learns:
         schedules.append(Schedule("learn", every=LEARN_CHECK))
     return schedules
@@ -78,23 +84,40 @@ class Scheduler:
         schedules: list[Schedule],
         tz: ZoneInfo,
         *,
+        leads: Callable[[], bool] = lambda: True,
+        shows: Callable[[], bool] = lambda: True,
+        ran: Callable[[JobName, datetime], bool] = lambda job, since: False,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         clock: Callable[[ZoneInfo], datetime] = datetime.now,
     ) -> None:
+        """`leads` says whether this device does what must happen once, `shows` whether a
+        notification can arrive anywhere right now, and `ran` whether any of the user's
+        devices has done a job since a time."""
         self._fire = fire
         self._schedules = schedules
         self._tz = tz
+        self._leads = leads
+        self._shows = shows
+        self._ran = ran
+        self._running: dict[JobName, asyncio.Task[None]] = {}
+        # Daily jobs this device couldn't do when they were due: since when they were, and
+        # when that was first seen.
+        self._owed: dict[Schedule, tuple[datetime, datetime]] = {}
         self._sleep = sleep
         self._clock = clock
 
     def now(self) -> datetime:
         return self._clock(self._tz)
 
+    @property
+    def busy(self) -> bool:
+        return any(not task.done() for task in self._running.values())
+
     async def run(self) -> None:
         due = {s: s.next_after(self.now()) for s in self._schedules}
         for schedule, when in due.items():
             log.info("timer: %s next at %s", schedule.job, when.isoformat(timespec="minutes"))
-        running: dict[JobName, asyncio.Task[None]] = {}
+        running = self._running
         try:
             while due:
                 schedule, when = min(due.items(), key=lambda item: item[1])
@@ -102,14 +125,34 @@ class Scheduler:
                 if wait > 0:
                     await self._sleep(min(wait, MAX_NAP.total_seconds()))
                     continue
+                due[schedule] = schedule.next_after(self.now())
+                if schedule.job in SHOWN and not self._shows():
+                    continue
+                if schedule.job not in ON_EVERY_DEVICE and not self._leads():
+                    if self._still_owed(schedule, when):
+                        due[schedule] = self.now() + OWED_CHECK
+                    continue
+                owed = self._owed.pop(schedule, None)
+                if owed is not None and self._ran(schedule.job, owed[0]):
+                    continue
                 before = running.get(schedule.job)
                 if before is None or before.done():
                     running[schedule.job] = asyncio.create_task(self._run_job(schedule.job))
-                due[schedule] = schedule.next_after(self.now())
         finally:
             for task in running.values():
                 task.cancel()
             await asyncio.gather(*running.values(), return_exceptions=True)
+
+    def _still_owed(self, schedule: Schedule, when: datetime) -> bool:
+        """Whether this device should look again whether a daily job is its to do: the
+        master may just have gone."""
+        if schedule.daily_at is None:
+            return False
+        _, seen = self._owed.setdefault(schedule, (when, self.now()))
+        if self.now() - seen < OWED_FOR:
+            return True
+        del self._owed[schedule]
+        return False
 
     async def _run_job(self, job: JobName) -> None:
         try:

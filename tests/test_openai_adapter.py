@@ -5,6 +5,7 @@ from typing import Any
 import httpx2
 import openai
 import pytest
+from pydantic import SecretStr
 
 from groot.config import Settings
 from groot.errors import ConfigError, LLMError
@@ -251,3 +252,22 @@ async def test_a_step_screenshot_is_part_of_the_tool_output(tmp_path: Path) -> N
             ],
         }
     ]
+
+
+@pytest.mark.parametrize(("environment", "used"), [(None, "kept"), ("exported", "exported")])
+def test_the_key_kept_in_groot_is_used_unless_the_environment_has_one(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, environment: str | None, used: str
+) -> None:
+    # Arrange
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    if environment:
+        monkeypatch.setenv("OPENAI_API_KEY", environment)
+    kept = settings.model_copy(
+        update={"openai_api_key": SecretStr("kept"), "openai_model": "gpt-test"}
+    )
+
+    # Act
+    client = OpenAIProvider(kept).client()
+
+    # Assert
+    assert client.api_key == used

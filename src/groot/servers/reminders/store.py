@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+from groot.storage.database import upgrade
+
 MIGRATIONS: tuple[str, ...] = (
     # 1: one-off reminders. IF NOT EXISTS: files made before migrations existed
     # already have this table and a user_version of 0.
@@ -55,14 +57,10 @@ class ReminderStore:
             path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(path or ":memory:", check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
-        self._migrate()
+        upgrade(self._conn, MIGRATIONS)
 
-    def _migrate(self) -> None:
-        (version,) = self._conn.execute("PRAGMA user_version").fetchone()
-        for number, script in enumerate(MIGRATIONS[version:], start=version + 1):
-            with self._conn:
-                self._conn.executescript(script)
-                self._conn.execute(f"PRAGMA user_version = {number}")
+    def close(self) -> None:
+        self._conn.close()
 
     def add(
         self,

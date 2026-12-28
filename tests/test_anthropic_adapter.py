@@ -6,6 +6,7 @@ from typing import Any
 import anthropic
 import httpx2
 import pytest
+from pydantic import SecretStr
 
 from groot.config import Settings
 from groot.errors import LLMError
@@ -16,6 +17,7 @@ from groot.llm.anthropic import (
     AnthropicSession,
 )
 from groot.llm.base import (
+    PICTURE_ELSEWHERE,
     SCREENSHOT_LIMIT,
     SCREENSHOTS_KEPT,
     ImageInput,
@@ -327,3 +329,52 @@ async def test_listing_models_with_bad_credentials_is_an_llm_error(
     # Act & Assert
     with pytest.raises(LLMError, match="rejected the credentials"):
         await AnthropicProvider.list_models(settings)
+
+
+@pytest.mark.parametrize(("environment", "used"), [(None, "kept"), ("exported", "exported")])
+def test_the_key_kept_in_groot_is_used_unless_the_environment_has_one(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, environment: str | None, used: str
+) -> None:
+    # Arrange
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    if environment:
+        monkeypatch.setenv("ANTHROPIC_API_KEY", environment)
+    kept = settings.model_copy(update={"anthropic_api_key": SecretStr("kept")})
+
+    # Act
+    client = AnthropicProvider(kept).client()
+
+    # Assert
+    assert client.api_key == used
+
+
+async def test_another_device_goes_on_with_the_same_transcript(settings: Settings) -> None:
+    # Arrange
+    sent: list[dict[str, Any]] = []
+    blocks: list[dict[str, Any]] = [
+        {"type": "thinking", "thinking": "Hm.", "signature": "sig"},
+        {"type": "tool_use", "id": "tu_1", "name": "rules__schedule", "input": {"a": 1}},
+    ]
+    here = session(settings, [httpx2.Response(200, json=message(blocks, "tool_use"))], sent)
+    here.add_user_text("am I free?", ImageInput("image/jpeg", "PICTURE"))
+    await here.complete()
+    here.add_tool_outcomes([ToolOutcome("tu_1", "[]")])
+    over_the_line = json.loads(json.dumps(here.transcript()))
+    reply = message([{"type": "text", "text": "Yes."}], "end_turn")
+    there = session(settings, [httpx2.Response(200, json=reply)], sent)
+
+    # Act
+    there.resume(over_the_line)
+    there.add_user_text("and tomorrow?")
+    await there.complete()
+
+    # Assert
+    first, asked, result, followup = sent[1]["body"]["messages"]
+    assert first["content"] == [
+        {"type": "text", "text": PICTURE_ELSEWHERE},
+        {"type": "text", "text": "am I free?"},
+    ]
+    assert asked == {"role": "assistant", "content": blocks}
+    assert result["content"][0]["tool_use_id"] == "tu_1"
+    assert followup["content"] == "and tomorrow?"
+    assert "PICTURE" not in json.dumps(over_the_line)

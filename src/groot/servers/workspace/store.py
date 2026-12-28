@@ -14,6 +14,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from groot.domain.text import truncate
 from groot.errors import ToolError
+from groot.storage.database import upgrade
+from groot.storage.synced import keep_revision
 
 Kind = Literal["space", "document", "section", "item"]
 View = Literal["open", "blocked", "ready", "overdue", "all"]
@@ -40,7 +42,6 @@ class Entry(BaseModel):
 
 
 SCHEMA = """
-BEGIN;
 CREATE TABLE entries (
     rowid INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,
     container TEXT REFERENCES entries(id),
@@ -76,27 +77,21 @@ CREATE TABLE runs (
     started TEXT NOT NULL, ended TEXT, report TEXT REFERENCES entries(id), error TEXT
 );
 CREATE INDEX recent_runs ON runs(started DESC);
-PRAGMA user_version=1;
-COMMIT;
 """
-# Append-only: each sets the version it brings the database to.
+# Append-only, as in storage/database.py.
 MIGRATIONS = (
     SCHEMA,
     # What a run was given, to start it again; which run it takes up; the server
     # process working on it; and whether the user has been told how it ended.
     """
-BEGIN;
 ALTER TABLE runs ADD COLUMN inputs TEXT;
 ALTER TABLE runs ADD COLUMN resumes TEXT;
 ALTER TABLE runs ADD COLUMN owner INTEGER;
 ALTER TABLE runs ADD COLUMN told INTEGER NOT NULL DEFAULT 0;
 UPDATE runs SET told=1 WHERE state!='running';
-PRAGMA user_version=2;
-COMMIT;
 """,
     # The user's own files: the document each one is, and where its copy is kept.
     """
-BEGIN;
 CREATE TABLE files (
     entry TEXT PRIMARY KEY REFERENCES entries(id),
     folder TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL
@@ -105,8 +100,15 @@ CREATE TRIGGER remove_search AFTER DELETE ON entries BEGIN
     INSERT INTO search(search,rowid,title,summary,body,tags)
     VALUES('delete',old.rowid,old.title,old.summary,old.body,old.tags);
 END;
-PRAGMA user_version=3;
-COMMIT;
+""",
+    # Which of the user's devices a run is on. Before there were several: this one.
+    "ALTER TABLE runs ADD COLUMN device TEXT;",
+    # What a run is to be given that waits for a device that can do it, exactly as
+    # confirmed, and which device was asked. Only on the device where it was proposed.
+    """
+CREATE TABLE waiting (
+    run TEXT PRIMARY KEY, prompt TEXT NOT NULL, given_to TEXT NOT NULL DEFAULT ''
+);
 """,
 )
 
@@ -140,36 +142,43 @@ class Notebook:
                 path.touch(mode=0o600)
         self.db = sqlite3.connect(path or ":memory:")
         self.db.row_factory = sqlite3.Row
-        (version,) = self.db.execute("PRAGMA user_version").fetchone()
-        for script in MIGRATIONS[version:]:
-            self.db.executescript(script)
+        upgrade(self.db, MIGRATIONS)
         self.db.execute("PRAGMA foreign_keys=ON")
         # What the user deletes is gone from the disk too.
         self.db.execute("PRAGMA secure_delete=ON")
+
+    def close(self) -> None:
+        self.db.close()
 
     def now(self) -> str:
         return datetime.now(self.tz).isoformat()
 
     def require(self, ref: str, kind: str) -> None:
-        if not self.db.execute(
-            "SELECT 1 FROM entries WHERE id=? AND kind=?", (ref, kind)
-        ).fetchone():
+        if not self._is(ref, kind):
             raise ToolError(f"Expected an existing {kind} id")
 
-    def _validate(self, ref: str, entry: Entry) -> None:
+    def _is(self, ref: str, kind: str) -> bool:
+        found = self.db.execute("SELECT 1 FROM entries WHERE id=? AND kind=?", (ref, kind))
+        return found.fetchone() is not None
+
+    def _validate(self, ref: str, entry: Entry, before: dict[str, Any]) -> None:
+        """Only what it names anew. The rest was in order when it was written, and may not be
+        since: two devices can each have made one half of a circle."""
         if entry.kind == "space":
             if entry.container is not None:
                 raise ToolError("Spaces have no container")
         else:
             self.require(entry.container or "", PARENT[entry.kind])
         for link in entry.links:
-            self.require(link, "document")
+            if link not in before.get("links", ()):
+                self.require(link, "document")
         if not entry.parent and not entry.dependencies:
             return
         if entry.kind != "item":
             raise ToolError("Only items can have parents or dependencies")
+        known = (*before.get("dependencies", ()), before.get("parent"))
         for target in [*entry.dependencies, entry.parent]:
-            if target is None:
+            if target is None or target in known:
                 continue
             self.require(target, "item")
             cycle = self.db.execute(
@@ -207,6 +216,7 @@ class Notebook:
         expected_revision: int | None = None,
     ) -> dict[str, Any]:
         data: dict[str, Any] = {}
+        previous: dict[str, Any] = {}
         revision = 1
         if ref is None:
             if restore is not None or expected_revision is not None:
@@ -220,14 +230,13 @@ class Notebook:
                 raise ToolError("Revision changed. Read again before editing")
             if "kind" in changes and changes["kind"] != row["kind"]:
                 raise ToolError("Cannot change kind")
-            revision = row["revision"] + 1
             previous = unpack(row)
             data = {key: previous[key] for key in Entry.model_fields}
-            self.db.execute(
-                "INSERT INTO history VALUES(?,?,?)", (ref, revision - 1, json.dumps(data))
-            )
+            kept = keep_revision(self.db, ref, json.dumps(data, ensure_ascii=False))
+            assert kept is not None
+            revision = kept + 1
             if restore is not None:
-                if changes or append is not None or restore >= revision - 1:
+                if changes or append is not None or restore >= kept:
                     raise ToolError("Restore a previous revision alone")
                 saved = self.db.execute(
                     "SELECT snapshot FROM history WHERE id=? AND revision=?", (ref, restore)
@@ -235,6 +244,11 @@ class Notebook:
                 if not saved:
                     raise ToolError("Unknown revision")
                 data = json.loads(saved[0])
+                # What it named may have been deleted since.
+                data["links"] = [link for link in data["links"] if self._is(link, "document")]
+                data["dependencies"] = [i for i in data["dependencies"] if self._is(i, "item")]
+                if data["parent"] and not self._is(data["parent"], "item"):
+                    data["parent"] = None
         if append is not None:
             if "body" in changes or not append.strip():
                 raise ToolError("Append nonempty text without body")
@@ -243,7 +257,7 @@ class Notebook:
             entry = Entry.model_validate(data | changes)
         except ValidationError as exc:
             raise ToolError("Check fields, lengths, kind, title and ISO dates") from exc
-        self._validate(ref, entry)
+        self._validate(ref, entry, previous)
         values = entry.model_dump(mode="json")
         for key in ("tags", "links", "dependencies"):
             values[key] = json.dumps(values[key], ensure_ascii=False)
@@ -404,8 +418,8 @@ class Notebook:
             self.db.execute("BEGIN IMMEDIATE")
             old = self.db.execute(
                 """SELECT id, folder FROM entries JOIN files ON files.entry=entries.id
-                   WHERE container=? AND name=?""",
-                (space, name),
+                   WHERE container=? AND name=? ORDER BY title!=?""",
+                (space, name, title),
             ).fetchone()
             changes = {"summary": summary, "body": text, "status": "open"}
             if old:
@@ -476,6 +490,9 @@ class Notebook:
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             run = self.db.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
+            if run is None:
+                # Its space was deleted on another device meanwhile.
+                raise ToolError("The space for the report is gone")
             report = self._save(
                 {
                     "kind": "document",

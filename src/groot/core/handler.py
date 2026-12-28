@@ -33,10 +33,10 @@ from groot.agent.made import SAVE_TOOL, SAVE_TOOL_WITH_ACCESS
 from groot.agent.routing import Scope, covers, scope_for
 from groot.agent.speech import Say
 from groot.agent.steering import Steering
-from groot.config import Settings
+from groot.config import Effort, Settings
 from groot.core.actions import ActionResult
 from groot.core.context import relevant_profile
-from groot.core.conversations import Conversations, fresh_start
+from groot.core.conversations import Carried, Conversations, fresh_start
 from groot.core.events import (
     ClientAction,
     Event,
@@ -48,7 +48,9 @@ from groot.core.events import (
 )
 from groot.core.finished import Finished
 from groot.core.jobs.base import Job, JobResult
+from groot.core.presence import Presence
 from groot.core.recap import recap_for
+from groot.core.talks import Talks
 from groot.core.tasks import TaskBoard
 from groot.domain.intent import (
     Intent,
@@ -195,10 +197,20 @@ class EventHandler:
         provider.on_prepared = prepared
         self._jobs = jobs
         self._trace = trace
-        self._conversations = Conversations(timedelta(minutes=settings.conversation_minutes))
+        self._model = f"{provider.name} {provider.model}"
+        # Of one conversation on all of the user's devices, this one's (core/talks.py).
+        self.conversations = Conversations(
+            timedelta(minutes=settings.conversation_minutes),
+            model=self._model,
+            take_up=self._take_up,
+        )
+        # What passes the conversation on, and knows which device the user is on.
+        self.talks: Talks | None = None
+        self.presence: Presence | None = None
+        # A conversation from another device that the model hasn't been asked in here yet.
+        self._brought: Conversation | None = None
         # A new conversation got ready while the user was speaking.
         self._ready: Conversation | None = None
-        self._latest_question: str | None = None
         # The last instant command that worked, and when, for "again".
         self._last_instant: instant.Instant | None = None
         self._last_instant_at = 0.0
@@ -215,6 +227,8 @@ class EventHandler:
         time while the model writes it (agent/speech.py)."""
         match event:
             case UserMessage():
+                if self.presence is not None:
+                    self.presence.asked(event)
                 return await self._traced(event, say)
             case TimerEvent():
                 return await self._on_timer(event)
@@ -293,12 +307,16 @@ class EventHandler:
         if shown := made and result.status is not ActionStatus.REJECTED:
             gave = html.escape(redact_text(result.output, FIRST_RUN_CHARS))
             said = f"{said} They were shown: “{gave}”"
-        self._conversations.note(said, now, tainted=shown)
+        self.conversations.note(said, now, tainted=shown)
+
+    @property
+    def idle(self) -> bool:
+        """Whether nothing goes on: no question, no work in the background."""
+        return not (self._active or self._going or self._pending)
 
     def forget_conversation(self) -> None:
         """Make the next question start fresh."""
-        self._latest_question = None
-        self._conversations.forget()
+        self.conversations.forget(datetime.now(self._settings.tz))
 
     def prepare(self, *, in_session: bool) -> None:
         """The user has started speaking: get the model ready for the question,
@@ -306,7 +324,7 @@ class EventHandler:
         their screen isn't looked at: that waits for the question."""
         if self._active:
             return
-        conversation = self._conversations.current(
+        conversation = self.conversations.current(
             datetime.now(self._settings.tz), in_session=in_session
         )
         if conversation is not None and not self._over_budget(conversation):
@@ -325,8 +343,7 @@ class EventHandler:
     def _start(self, *, in_session: bool, scope: Scope = Scope.ALL) -> Conversation:
         """A new conversation: the one got ready for this, if there is one and it
         has every tool `scope` needs."""
-        # Read for every new conversation, so edits to profile.md apply at once.
-        profile = load_profile(self._settings.profile_path)
+        profile = self._profile()
         effort = self._settings.session_effort if in_session else None
         ready, self._ready = self._ready, None
         if (
@@ -336,6 +353,15 @@ class EventHandler:
             and covers(ready.scope, scope)
         ):
             return ready
+        return self._start_with(scope, effort)
+
+    def _profile(self) -> str:
+        """Read for every new conversation, so edits to profile.md apply at once."""
+        profile = load_profile(self._settings.profile_path)
+        return self.talks.general(profile) if self.talks else profile
+
+    def _start_with(self, scope: Scope, effort: Effort | None) -> Conversation:
+        profile = self._profile()
         context = relevant_profile(profile, scope)
         conversation = self._agent.start(context, effort=effort, scope=scope)
         conversation.profile = profile
@@ -485,10 +511,10 @@ class EventHandler:
     def _stand_in(self, active: _Active, event: UserMessage) -> Conversation | None:
         """What the next question follows up on while `active` works: everything said
         before it. Its own transcript is still being written."""
-        if active.conversation is None or self._latest_question != active.request_id:
+        if active.conversation is None or not self.conversations.is_latest(active.request_id):
             return None
         before = self._compact(active.conversation, event, active.conversation.scope)
-        self._conversations.keep(
+        self.conversations.keep(
             before, datetime.now(self._settings.tz), in_session=event.in_session
         )
         return before
@@ -519,7 +545,7 @@ class EventHandler:
         self._trace_result(trace, result)
         self._bring_back(active, stand_in, event, result)
         if self._finished is not None and result.outcome != Outcome.STOPPED:
-            self._finished.put(
+            await self._finished.tell(
                 result, device=event.device, question=active.title, client=event.client
             )
 
@@ -538,11 +564,11 @@ class EventHandler:
             and stand_in is not None
             and stand_in.questions == 0
             and result.outcome in _GOES_ON
-            and self._conversations.replace(stand_in, conversation, now)
+            and self.conversations.replace(stand_in, conversation, now)
         ):
             return
         if result.outcome != Outcome.STOPPED:
-            self._conversations.note(
+            self.conversations.note(
                 f"Finished in the background, and the user was told. They had asked: "
                 f"“{html.escape(active.title)}”. Your answer: "
                 f"“{html.escape(redact_text(result.answer, NOTE_CHARS))}”",
@@ -561,7 +587,7 @@ class EventHandler:
         for title in await self._board.cut_off():
             answer = f"“{title}” was cut off when Groot restarted. Ask again if you still need it."
             result = EventResult(request_id=uuid.uuid4().hex, answer=answer, outcome="error")
-            self._finished.put(result, device=None, question=title, client="")
+            await self._finished.tell(result, device=None, question=title, client="")
 
     async def close(self) -> None:
         """Groot goes away: what still works in the background ends here."""
@@ -655,8 +681,8 @@ class EventHandler:
         say: Say | None,
     ) -> EventResult:
         """The question, then anything the user queued while it ran, in one conversation."""
-        self._latest_question = trace.id
-        conversation = self._conversations.take(trace.now, in_session=event.in_session)
+        self.conversations.asks(trace.id, trace.now)
+        conversation = self.conversations.take(trace.now, in_session=event.in_session)
         trace.followup = conversation is not None
         scope = (
             scope_for(
@@ -672,13 +698,19 @@ class EventHandler:
         elif self._over_budget(conversation) or scope != conversation.scope:
             conversation = self._compact(conversation, event, scope)
         active.conversation = conversation
-        if conversation.questions == 0 and not conversation.recent and not trace.fresh:
+        if conversation.questions == 0 and not conversation.past and not trace.fresh:
             self._look_back(trace, conversation, question)
-        notes, tainted = self._conversations.take_notes(trace.now, in_session=event.in_session)
-        conversation.notes.extend([*notes, *self._background.notes(), *_circumstances(event)])
+        self.conversations.tell(conversation, trace.now, in_session=event.in_session)
+        conversation.notes.extend(
+            [
+                *(self.talks.place(conversation) if self.talks else ()),
+                *self._background.notes(),
+                *_circumstances(event),
+            ]
+        )
         # What they answer may quote others, as an alert about mail does.
-        tainted = tainted or event.about is not None
-        conversation.state.read_untrusted = conversation.state.read_untrusted or tainted
+        quotes = event.about is not None
+        conversation.state.read_untrusted = conversation.state.read_untrusted or quotes
         self._trace.step(trace.id, "conversation", "follow-up" if trace.followup else "new")
         await self._set_task(active.task_id, "active")
         total = AgentRun()
@@ -719,13 +751,14 @@ class EventHandler:
                 f"The user stopped you while you were doing “{truncate(asked, TITLE_LIMIT)}”. "
                 "It may be half done. Don't go on with it unless they ask."
             )
-        # A reset or newer question can arrive while the provider is answering.
-        # A late reply must never replace the user's current conversation.
-        # Nor may one that went on in the background (`_bring_back`).
+        # What went on in the background is brought back by itself (`_bring_back`).
         away = active.front.left
-        if _goes_on(total) and self._latest_question == trace.id and not away:
-            self._conversations.keep(
-                conversation, datetime.now(self._settings.tz), in_session=event.in_session
+        if _goes_on(total) and not away:
+            self.conversations.finish(
+                conversation,
+                trace.id,
+                datetime.now(self._settings.tz),
+                in_session=event.in_session,
             )
         return EventResult(
             request_id=trace.id,
@@ -747,13 +780,35 @@ class EventHandler:
         self._reacted = now
         return reaction
 
+    def _take_up(self, carried: Carried) -> Conversation:
+        """A conversation from another of the user's devices, as if it had been here: word
+        for word where this device's model can, else from its last exchanges. It is no less
+        careful than it was there."""
+        conversation = self._start_with(carried.scope, carried.effort)
+        state = conversation.state
+        state.read_untrusted, state.now_from = carried.read_untrusted, carried.now_from
+        state.said = list(carried.said)
+        conversation.notes, conversation.past = list(carried.notes), list(carried.past)
+        if carried.transcript is not None and carried.model == self._model:
+            try:
+                conversation.session.resume(carried.transcript)
+            except LLMError as exc:
+                log.warning("a conversation goes on from its last exchanges: %s", exc)
+            else:
+                conversation.questions, conversation.tokens = carried.questions, carried.tokens
+                conversation.on = carried.on
+                self._brought = conversation
+                return conversation
+        conversation.recap = conversation.history()
+        return conversation
+
     def _compact(self, previous: Conversation, event: UserMessage, scope: Scope) -> Conversation:
         """At a question boundary only. Retain the permission state even without a journal.
         `previous` can go on by itself: the two share nothing."""
         current = self._start(in_session=event.in_session, scope=scope)
         current.state = replace(previous.state, said=list(previous.state.said))
         current.notes = list(previous.notes)
-        current.recent = list(previous.recent)
+        current.past = list(previous.past)
         current.recap = current.history()
         return current
 
@@ -773,8 +828,9 @@ class EventHandler:
         run = AgentRun()
         queued = previous is not None
         can_control = event.can_control and not active.front.left
-        try:
-            run = await self._agent.run(
+
+        async def ask() -> AgentRun:
+            return await self._agent.run(
                 question,
                 conversation,
                 now=trace.now,
@@ -794,6 +850,22 @@ class EventHandler:
                 front=active.front,
                 away=event.away,
             )
+
+        brought, self._brought = self._brought is conversation, None
+        notes, said = list(conversation.notes), list(conversation.state.said)
+        try:
+            try:
+                run = await ask()
+            except LLMError as exc:
+                if not brought or run.tools_called:
+                    raise
+                log.warning("a conversation from another device was refused: %s", exc)
+                fresh = self._start_with(conversation.scope, conversation.effort)
+                conversation.session, conversation.questions = fresh.session, 0
+                conversation.notes, conversation.state.said = notes, said
+                conversation.recap = conversation.history()
+                run = AgentRun()
+                run = await ask()
         except GrootError:
             # The transcript may be half-written: the conversation is dropped.
             await self._set_task(active.task_id, "failed")
@@ -802,11 +874,7 @@ class EventHandler:
         if run.outcome is Outcome.OVERHEARD:
             await self._drop_overheard_task(active.task_id)
         else:
-            exchange = (
-                f"Asked: {html.escape(redact_text(question, 240))} "
-                f"Answered: {html.escape(redact_text(run.answer, 400))}"
-            )
-            conversation.recent = [*conversation.recent, exchange][-3:]
+            self.conversations.add(conversation, question, run.answer, trace.now)
             await self._set_task(active.task_id, _task_status(run))
         return run
 
@@ -909,7 +977,7 @@ class EventHandler:
         worked = not run.must_speak
         self._last_instant = command if worked else None
         self._last_instant_at = time.monotonic()
-        self._conversations.note(
+        self.conversations.note(
             f"The user said “{question}”; Groot did it without you "
             f"({command.describe()}): {run.answer}",
             trace.now,

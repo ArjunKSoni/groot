@@ -1,4 +1,5 @@
-"""Settings, read from GROOT_* environment variables and the repo's .env file."""
+"""Settings, read from GROOT_* environment variables, the repo's .env file and, with more
+than one device, the settings they share (`shared_settings_path`), in that order."""
 
 import sys
 from collections.abc import Callable
@@ -11,9 +12,18 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic.config import JsonDict
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic.fields import FieldInfo
+from pydantic_settings import (
+    BaseSettings,
+    DotEnvSettingsSource,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+DATA_DIR = Path.home() / ".groot"
+SHARED_SETTINGS = "settings.env"
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 
@@ -38,6 +48,7 @@ def setting(
     section: str | None = None,
     when: dict[str, tuple[str, ...]] | None = None,
     examples: tuple[str, ...] = (),
+    here: bool = False,
     default_factory: Callable[[], Any] | None = None,
     **constraints: Any,
 ) -> Any:
@@ -47,7 +58,8 @@ def setting(
     for one model provider names it, and Settings shows it only while that
     provider is chosen. `section` groups rows into cards on a page, and `when`
     shows a row only while another setting matches one of the listed values.
-    `examples` show what to type where the default doesn't."""
+    `examples` show what to type where the default doesn't. `here`: it is about this
+    device, its files, engines or ports, and never goes to the user's other ones."""
     extra: JsonDict = {
         "group": group,
         "scope": scope,
@@ -55,6 +67,7 @@ def setting(
         "section": section,
         "when": {key: list(values) for key, values in when.items()} if when else None,
         "examples": list(examples),
+        "here": here,
     }
     if default_factory is not None:
         return Field(
@@ -82,12 +95,56 @@ def _clock_window(text: str) -> tuple[time, time]:
     return window
 
 
+def is_everywhere(name: str) -> bool:
+    """Whether a setting is the same on all of the user's devices."""
+    extra = Settings.model_fields[name].json_schema_extra
+    return isinstance(extra, dict) and not extra.get("here")
+
+
+def is_service(name: str) -> bool:
+    """Whether Groot's service reads a setting, and not only its clients."""
+    extra = Settings.model_fields[name].json_schema_extra
+    return not (isinstance(extra, dict) and extra.get("scope") == "client")
+
+
+def is_client(name: str) -> bool:
+    """Whether the clients on this machine read a setting, the voice above all."""
+    extra = Settings.model_fields[name].json_schema_extra
+    return isinstance(extra, dict) and extra.get("scope") in ("client", "both")
+
+
+class _Shared(PydanticBaseSettingsSource):
+    """What the user's devices share, for whatever this one doesn't set itself."""
+
+    def get_field_value(self, field: FieldInfo, field_name: str) -> tuple[Any, str, bool]:
+        return None, field_name, False
+
+    def __call__(self) -> dict[str, Any]:
+        folder = Path(self.current_state.get("data_dir") or DATA_DIR)
+        path = folder.expanduser() / SHARED_SETTINGS
+        if not path.is_file():
+            return {}
+        found = DotEnvSettingsSource(self.settings_cls, env_file=path)()
+        return {name: value for name, value in found.items() if is_everywhere(name)}
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="GROOT_",
         env_file=REPO_ROOT / ".env",
         extra="ignore",
     )
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        return init_settings, env_settings, dotenv_settings, _Shared(settings_cls)
 
     timezone: str = setting(
         group="General",
@@ -101,6 +158,7 @@ class Settings(BaseSettings):
         section="Connection",
         help="Loopback address the service binds to.",
         scope="both",
+        here=True,
     )
     port: int = setting(
         8765,
@@ -110,6 +168,7 @@ class Settings(BaseSettings):
         scope="both",
         ge=1,
         le=65535,
+        here=True,
     )
     # Client side only: where `groot ask` and the other client commands send
     # requests. Empty means this machine. Set it on the laptop once the service
@@ -121,6 +180,7 @@ class Settings(BaseSettings):
         help="The service on another machine (its https address). Empty: this one.",
         examples=("https://groot.example.ts.net",),
         scope="client",
+        here=True,
     )
 
     llm_provider: str = setting(
@@ -129,10 +189,23 @@ class Settings(BaseSettings):
     anthropic_model: str = setting(
         "claude-opus-5-5", group="Model", help="Anthropic model.", provider="anthropic"
     )
+    # The environment's own ANTHROPIC_API_KEY and OPENAI_API_KEY win over these.
+    anthropic_api_key: SecretStr = setting(
+        SecretStr(""),
+        group="Model",
+        help="Your Anthropic API key. Empty: ANTHROPIC_API_KEY, or `ant auth login`.",
+        provider="anthropic",
+    )
     openai_model: str = setting(
         "",
         group="Model",
         help="OpenAI model, to use or compare OpenAI models.",
+        provider="openai",
+    )
+    openai_api_key: SecretStr = setting(
+        SecretStr(""),
+        group="Model",
+        help="Your OpenAI API key. Empty: OPENAI_API_KEY.",
         provider="openai",
     )
     chatgpt_model: str = setting(
@@ -161,6 +234,7 @@ class Settings(BaseSettings):
         help="OpenAI-compatible server (OCP): https, or http to this machine.",
         scope="both",
         provider="openai_compatible",
+        here=True,
     )
     compat_model: str = setting(
         "claude-opus-5-5",
@@ -233,6 +307,7 @@ class Settings(BaseSettings):
         "",
         group="Model",
         help="Local model for short text edits. Leave blank to use the main model.",
+        here=True,
     )
     local_text_port: int = setting(
         11434,
@@ -241,6 +316,7 @@ class Settings(BaseSettings):
         group="Advanced",
         section="Connection",
         help="Local Chat Completions port on 127.0.0.1 for text edits.",
+        here=True,
     )
     # Work that isn't on the Mac by then goes on by itself (agent/background.py). Nearly
     # every answer is there sooner, and every task on the Mac has begun.
@@ -260,11 +336,12 @@ class Settings(BaseSettings):
     )
 
     data_dir: Path = setting(
-        Path.home() / ".groot",
+        DATA_DIR,
         group="Advanced",
         section="Files and tools",
         help="Groot's data: token, profile, rulebook, databases, logs, voice models.",
         scope="both",
+        here=True,
     )
     agent_root: str = setting(
         "",
@@ -272,12 +349,14 @@ class Settings(BaseSettings):
         section="Files and tools",
         help="Absolute folder for files shared with confirmed agent runs. Empty disables files.",
         examples=("/Users/you/Documents/Groot",),
+        here=True,
     )
     servers_file: Path = setting(
         REPO_ROOT / "config" / "servers.toml",
         group="Advanced",
         section="Files and tools",
         help="The tool server registry.",
+        here=True,
     )
     code_mode: bool = setting(
         True,
@@ -345,6 +424,7 @@ class Settings(BaseSettings):
         group="Advanced",
         section="Files and tools",
         help="Sample calendar and mail.",
+        here=True,
     )
 
     # Holds on the assistant's own calendar. Needs the calendar.events
@@ -414,6 +494,7 @@ class Settings(BaseSettings):
         "Models download when first selected.",
         scope="client",
         default_factory=_on_mac("apple_dictation", "whisper"),
+        here=True,
     )
     voice_tts: str = setting(
         group="Voice",
@@ -422,6 +503,7 @@ class Settings(BaseSettings):
         "completely when you switch.",
         scope="both",
         default_factory=_on_mac("say", "piper"),
+        here=True,
     )
     voice_tts_voice: str = setting(
         "",
@@ -429,6 +511,7 @@ class Settings(BaseSettings):
         section="Speaking",
         help="Voice for the selected speech engine. Empty uses its default for your language.",
         scope="both",
+        here=True,
     )
     voice_wake: str = setting(
         group="Voice",
@@ -436,6 +519,7 @@ class Settings(BaseSettings):
         help="Use the question recognizer, Apple Speech on Mac, or a lightweight Vosk listener.",
         scope="client",
         default_factory=_on_mac("apple", "vosk"),
+        here=True,
     )
     voice_wake_phrases: str = setting(
         "hey groot, groot",
@@ -494,6 +578,7 @@ class Settings(BaseSettings):
         section="Voice ID",
         scope="client",
         help="Only answer your voice in conversation mode. Set up with groot voice-id learn.",
+        here=True,
     )
     voice_arm_at_start: bool = setting(
         False,
@@ -501,6 +586,7 @@ class Settings(BaseSettings):
         section="Conversation",
         help="Listen for wake phrases as soon as the voice runtime starts (a Pi, say).",
         scope="client",
+        here=True,
     )
     voice_chimes: Literal["system", "tones", "off"] = setting(
         group="Voice",
@@ -508,6 +594,7 @@ class Settings(BaseSettings):
         help="Listening sounds: system (macOS sounds), tones, or off.",
         scope="client",
         default_factory=_on_mac("system", "tones"),
+        here=True,
     )
     voice_whisper_model: str = setting(
         "base",
@@ -517,6 +604,7 @@ class Settings(BaseSettings):
         help="CPU Whisper model. Try small, large-v3-turbo or large-v3. "
         "Models ending in .en are English only.",
         scope="client",
+        here=True,
     )
     voice_kokoro_model: Literal["fp32", "fp16", "int8"] = setting(
         group="Voice",
@@ -526,6 +614,7 @@ class Settings(BaseSettings):
         "on a Pi (114 MB).",
         scope="client",
         default_factory=_on_mac("fp32", "int8"),
+        here=True,
     )
     voice_vosk_model: str = setting(
         "",
@@ -535,6 +624,7 @@ class Settings(BaseSettings):
         help="Vosk model folder name in the models directory. Empty: the small one for your "
         "language.",
         scope="client",
+        here=True,
     )
     voice_mic: str = setting(
         "portaudio",
@@ -543,6 +633,7 @@ class Settings(BaseSettings):
         help="Microphone: portaudio (records as is) or apple (Mac; takes out what the Mac "
         "plays, so music doesn't drown you out or get heard as a question).",
         scope="client",
+        here=True,
     )
     voice_input_device: str = setting(
         "",
@@ -551,6 +642,7 @@ class Settings(BaseSettings):
         help="Input device, by name (`groot voice-devices`); by number only with the portaudio "
         "microphone. Empty: the default.",
         scope="client",
+        here=True,
     )
     voice_output_device: str = setting(
         "",
@@ -558,6 +650,7 @@ class Settings(BaseSettings):
         section="Audio",
         help="Speaker, by name or number (`groot voice-devices`). Empty: the default.",
         scope="both",
+        here=True,
     )
 
     notify_channel: str = setting(
@@ -565,12 +658,70 @@ class Settings(BaseSettings):
         group="Notifications",
         help="Banners here for briefings, mail alerts, reminders and to-do nudges. "
         "Discord gets them all too once you connect it.",
+        here=True,
+    )
+    notify_where: Literal["used", "everywhere", "chosen"] = setting(
+        "used",
+        group="Notifications",
+        help="With several devices, where Groot speaks up. used: on the one you used last, or on "
+        "all when that was over 10 minutes ago. everywhere: always on all. chosen: on those you "
+        "name.",
+    )
+    notify_devices: str = setting(
+        "",
+        group="Notifications",
+        help="The devices, by name (`groot devices`), comma separated. When none of them is on, "
+        "the others speak up.",
+        examples=("Kitchen Pi, Office Mac",),
+        when={"notify_where": ("chosen",)},
     )
     discord_bot_token: SecretStr = setting(
         SecretStr(""),
         group="Chat Apps",
         help="The token of a bot you make at discord.com/developers (docs/discord.md). Groot "
         "answers only whoever made it, in direct messages, and sends them every notification.",
+    )
+
+    device_name: str = setting(
+        "",
+        group="Devices",
+        help="What your other devices call this one. Empty: the name it has on the network.",
+        examples=("Kitchen Pi",),
+        max_length=60,
+        here=True,
+    )
+    can_be_master: bool = setting(
+        True,
+        group="Devices",
+        help="Let this device look after timers and sign-ins when it is this one's turn.",
+        here=True,
+    )
+    takes_work: bool = setting(
+        True,
+        group="Devices",
+        help="Let your other devices hand this one what they can't do themselves.",
+        here=True,
+    )
+    # A relay introduces devices on different networks, and passes their encrypted traffic
+    # on when they can't reach each other directly. It never sees what is said.
+    device_relay: Literal["public", "own", "none"] = setting(
+        "public",
+        group="Devices",
+        help="How your devices find each other on different networks. A device on its own "
+        "connects to nothing.",
+    )
+    device_relay_url: str = setting(
+        "",
+        group="Devices",
+        help="The https address of a relay you or a friend runs (docs/devices.md).",
+        examples=("https://relay.example.com",),
+        when={"device_relay": ("own",)},
+    )
+    device_relay_token: SecretStr = setting(
+        SecretStr(""),
+        group="Devices",
+        help="The word your relay asks for, if it does.",
+        when={"device_relay": ("own",)},
     )
 
     # The calendars to read, comma separated: your own address once it is
@@ -604,6 +755,7 @@ class Settings(BaseSettings):
         scope="client",
         ge=1,
         le=65535,
+        here=True,
     )
 
     @field_validator("notify_channel")
@@ -670,6 +822,14 @@ class Settings(BaseSettings):
             raise ValueError(f"service_url must be an https:// address, got {value!r}")
         return value.rstrip("/")
 
+    @field_validator("device_relay_url")
+    @classmethod
+    def _https_relay(cls, value: str) -> str:
+        url = urlsplit(value)
+        if value and not (url.scheme == "https" and url.hostname):
+            raise ValueError(f"device_relay_url must be an https:// address, got {value!r}")
+        return value.rstrip("/")
+
     @field_validator("briefing_time")
     @classmethod
     def _clock_time(cls, value: str) -> str:
@@ -699,12 +859,36 @@ class Settings(BaseSettings):
         return (*banners, "discord") if self.discord_bot_token.get_secret_value() else banners
 
     @property
+    def notify_device_names(self) -> tuple[str, ...]:
+        return tuple(part.strip() for part in self.notify_devices.split(",") if part.strip())
+
+    @property
     def google_calendar_ids(self) -> list[str]:
         return [part.strip() for part in self.google_calendar_id.split(",") if part.strip()]
 
     @property
     def db_path(self) -> Path:
         return self.data_dir / "groot.db"
+
+    @property
+    def device_key_path(self) -> Path:
+        """This device's private key, by which your other devices know it (owner-only)."""
+        return self.data_dir / "device-key"
+
+    @property
+    def sync_path(self) -> Path:
+        """The files that are the same on every device, as rows (owner-only)."""
+        return self.data_dir / "sync.db"
+
+    @property
+    def known_tools_path(self) -> Path:
+        """The tools of your servers that run on another of your devices."""
+        return self.data_dir / "known-tools.json"
+
+    @property
+    def shared_settings_path(self) -> Path:
+        """The settings that are the same on every device (owner-only)."""
+        return self.data_dir / SHARED_SETTINGS
 
     @property
     def discord_seen_path(self) -> Path:

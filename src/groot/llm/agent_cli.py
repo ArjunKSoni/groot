@@ -24,6 +24,7 @@ from groot.errors import LLMError, ToolError
 from groot.llm.base import StructuredModel, StructuredResult, Usage
 
 Agent = Literal["claude", "codex"]
+NAMES: dict[Agent, str] = {"claude": "Claude Code", "codex": "Codex"}
 REPLY_BYTES = 1_000_000
 SCHEMA_FILE = "schema.json"
 # What Codex may not do, by its own names for them.

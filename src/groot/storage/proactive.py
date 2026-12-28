@@ -5,6 +5,9 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
+from groot.storage.ids import next_id
+from groot.storage.sync import by_age
+
 
 @dataclass(frozen=True)
 class BriefingRecord:
@@ -40,9 +43,10 @@ class ProactiveLog:
     def record_briefing(self, record: BriefingRecord) -> None:
         with self._conn:
             self._conn.execute(
-                "INSERT INTO briefings (created_at, local_date, events, rulebook_surfaced, "
-                "judged_surfaced, sent) VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO briefings (id, created_at, local_date, events, rulebook_surfaced, "
+                "judged_surfaced, sent) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
+                    next_id(),
                     record.created_at.isoformat(),
                     record.local_date.isoformat(),
                     record.events,
@@ -83,11 +87,11 @@ class ProactiveLog:
         return [datetime.fromisoformat(r["told_at"]) for r in rows]
 
     def purge_told(self, before: datetime) -> None:
-        with self._conn:
+        with self._conn, by_age(self._conn):
             self._conn.execute("DELETE FROM told WHERE told_at < ?", (_utc(before),))
 
     def purge_mail_derived(self, before: datetime) -> int:
-        with self._conn:
+        with self._conn, by_age(self._conn):
             cursor = self._conn.execute(
                 "DELETE FROM alerted_messages WHERE alerted_at < ?", (before.isoformat(),)
             )

@@ -107,6 +107,8 @@ def settings(tmp_path: Path) -> Settings:
         timezone="Asia/Kolkata",
         data_dir=tmp_path,
         google_source="fixture",
+        # Never a relay on the internet.
+        device_relay="none",
         _env_file=None,
     )
 
@@ -179,8 +181,18 @@ STREAM_PIECE = 7
 class ScriptedSession(LLMSession):
     def __init__(self, provider: "ScriptedProvider") -> None:
         self._provider = provider
+        self.messages: list[dict[str, Any]] = []
+
+    def transcript(self) -> list[dict[str, Any]] | None:
+        self._provider.exported += 1
+        return list(self.messages) if self._provider.travels else None
+
+    def resume(self, transcript: Sequence[dict[str, Any]]) -> None:
+        self.messages = list(transcript)
 
     def add_user_text(self, text: str, image: ImageInput | None = None) -> None:
+        self.messages.append({"user": text})
+        self._provider.asked_in.append(self)
         self._provider.user_texts.append(text)
         self._provider.user_images.append(image)
 
@@ -189,6 +201,9 @@ class ScriptedSession(LLMSession):
 
     async def complete(self, on_text: TextSink | None = None) -> ModelTurn:
         turn = self._provider.turns.pop(0)
+        if isinstance(turn, LLMError):
+            raise turn
+        self.messages.append({"groot": turn.text})
         if self._provider.streams and on_text is not None:
             # As a streaming model would: a few characters at a time.
             for start in range(0, len(turn.text), STREAM_PIECE):
@@ -208,11 +223,12 @@ class ScriptedProvider(BaseLLMProvider):
     def __init__(
         self,
         settings: Settings,
-        turns: list[ModelTurn],
+        turns: Sequence[ModelTurn | LLMError],
         structured: Sequence[dict[str, Any] | LLMError] = (),
     ) -> None:
         super().__init__(settings)
-        self.turns = turns
+        # What the model answers with, one after the other; an error in the list is raised.
+        self.turns = turns if isinstance(turns, list) else list(turns)
         # Answers to structured requests; an error in the list is raised.
         self.structured = list(structured)
         # Whether turns stream their text to the loop, as the ChatGPT adapter does.
@@ -226,6 +242,11 @@ class ScriptedProvider(BaseLLMProvider):
         self.efforts: list[Effort | None] = []
         # The sessions told that a question is on its way.
         self.prepared: list[LLMSession] = []
+        # Whether another device can go on with its transcripts, and how many were asked for.
+        self.travels = True
+        self.exported = 0
+        # The session of each user text.
+        self.asked_in: list[ScriptedSession] = []
 
     def open_session(
         self, *, system: str, tools: Sequence[ToolSpec], effort: Effort | None = None

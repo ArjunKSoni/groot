@@ -1,0 +1,263 @@
+# Your devices
+
+Groot can run on more than one of your machines. Any mix works: a Mac and a Raspberry Pi, two
+Macs, a Linux box and a laptop. It is the same Groot on each: it knows the same things, goes on with
+the same conversation and is set up once. No device is special, and you need no account and no VPN.
+
+Each device thinks for itself, on its own full copy of everything. So Groot is as fast on each as on
+one alone, and works on when the others are off.
+
+## Add a device
+
+1. Install Groot on the new machine ([Mac](voice.md#set-it-up), [Linux](linux.md)).
+2. On a device you already have, choose **Settings → Devices → Add a Device**, or run:
+
+   ```
+   groot devices add
+   ```
+
+   It shows a code, which works once and for 10 minutes. Send it to the new machine any way you
+   like, but only to yourself: whoever has it can ask to join.
+3. On the new machine, paste it under **Settings → Devices → Join**, or run `groot devices join`
+   and paste it there.
+4. The first device asks: *Let Office Mac (macOS 26.5) in?* Say yes.
+
+The new device then fetches everything, and you can use it: there is nothing to sign in to and nothing to set up.
+
+If Groot already knows things on the new machine, it asks what to do with them: **Bring Them Along** adds them to
+what your others have, and **Use What the Others Have** leaves them out. A copy goes to `backups/` in its data folder either
+way, and stays there for `GROOT_RETENTION_DAYS`. In a terminal: `groot devices join --add` or `--replace`.
+
+```
+$ groot devices
+Living-room-Pi  (Debian GNU/Linux 13 (trixie))  there now, master
+MacBook  (macOS 26.6)  this device  Claude Code
+Office-Mac  (macOS 26.5)  last seen Mon 28 Dec, 14:10  Codex
+```
+
+A device is called what it is called on your network. `GROOT_DEVICE_NAME` gives it another name.
+Add the third device from either of the first two: they tell each other about it.
+
+## What is the same everywhere
+
+| On every device | Only on its own |
+| --- | --- |
+| Memory, reminders, to-dos, tasks, the notebook and its files, the whiteboard | The device's own key, and the token its apps use |
+| Tools Groot made, MCP servers you added, mail rules | Voice engines, models, microphone and speaker |
+| Past conversations, the timeline, activity, usage | Logs, eval labels and bakeoff reports |
+| Settings, model keys and sign-ins | Settings about one machine, and how the Mac app looks |
+| How your voice sounds ([Voice ID](voice.md#voice-id)) | Whether Voice ID is on, and the model it needs |
+
+A change is on the others within a second or two. One that was off catches up as soon as it meets any of the others.
+
+**Changed on two devices at once.** Changes to different things are both kept, and so are changes to different parts of
+one thing: its text here, its date there. When both changed the same part, **the later change stays**. The earlier
+one isn't lost: see it on the board under **Activity → Replaced**, or with `groot devices replaced`, and put it back there or with
+`groot devices put-back <id>`. It is kept for `GROOT_RETENTION_DAYS`. A deletion wins over an edit.
+In the notebook every draft from either device stays in the entry's history. When two devices replaced the same file, the
+earlier one stays beside it as *… (other version)*.
+
+**Deleting past conversations or the timeline** deletes them on every device. **Settings → Privacy** names those that haven't
+heard of it yet. What grows old goes on each device by that device's own settings: one that keeps past conversations for a week
+deletes none from another that keeps them for a year.
+
+**Memories about one device.** Say "the Living-room-Pi has the big speaker", and Groot thinks of it when you are on
+that device. On the others it can still look it up.
+
+## Set up once
+
+Settings, model keys and sign-ins are the same on all your devices. Change one anywhere and the
+others take it up by themselves; Groot starts again there for a second or two, once it has nothing to do.
+
+- **Settings** move from `.env` to `settings.env` in the data folder once you have a second device. What is about one
+  machine stays in its `.env`: its name, ports, folders, voice engines and banners. The names in `.env` that aren't Groot's
+  never leave the machine.
+- **Something different on one device.** Right-click a setting and choose **Only on This Device**, or use
+  `groot settings set --here <name> <value>`. It is then marked *Only on this device*. **Same as on Your Other Devices** undoes it.
+- **Model keys.** Put them under **Settings → Model** (`GROOT_ANTHROPIC_API_KEY`, `GROOT_OPENAI_API_KEY`) and every device has
+  them. A key in one machine's environment wins there. A model that runs on one machine, such as
+  [OCP](ocp.md), stays there: give the others another provider, only on them.
+- **Sign-ins** to ChatGPT, Google and MCP servers reach every device. Sign in again on any one of them, and all are signed in.
+  Claude Code and Codex have sign-ins of their own, which Groot never touches: sign in to them on each machine.
+
+## The master
+
+Some things must happen once: ringing a reminder, the morning briefing, the timers of made tools, answering
+on Discord, renewing a sign-in. One of your devices does them, and is the **master** for the time being. It
+is no different from the others, and it isn't needed for a question, a change or a job elsewhere.
+
+When it goes to sleep or goes down, the next one takes over within a minute, and a reminder that was due meanwhile
+comes then. When the first is back for two minutes, it takes the role again.
+
+Choose who comes first by dragging them in **Settings → Devices**, or with `groot devices order "Living-room-Pi" "MacBook"`.
+Until you do, those without a battery come first. `GROOT_CAN_BE_MASTER=false` on a device keeps it from ever being
+master. If none of your devices is always on, reminders wait while all of them sleep.
+
+A master without banners, such as a box without a screen, still looks after reminders: a device that can show them does.
+
+When two devices are cut off from each other, neither can tell whether the other is gone, and a reminder may ring on
+both.
+
+## One conversation
+
+Ask on the Mac, close it, and ask "which one is cheapest?" on the Pi: it knows what you mean. A conversation goes on
+wherever you ask next, for `GROOT_CONVERSATION_MINUTES`, as if you had never moved. Two devices can answer at the same time; what
+you say next follows the question you asked last.
+
+- **Where Groot speaks up.** Reminders, briefings and answers that took long go to the device you used last, and to all of them if that
+  was over 10 minutes ago. **Settings → Notifications** (`GROOT_NOTIFY_WHERE`) can make it all of them always, or those you name. On
+  a Mac, moving the mouse or typing counts as using it: the other devices learn when, never what.
+- **One yes.** A card can be answered on any of your devices, and runs once, on the device that made it. If that one is away, Groot
+  shows you the same thing as a new card.
+- **"Hey Groot" in a room with several.** The one that heard you loudest answers. They tell each other how loud it was,
+  never what you said.
+- **With [Voice ID](voice.md#voice-id)** a voice learned on one device is known on all, and each device has its own switch. If the one that heard
+  you loudest doesn't recognize you, the next one that does answers, when you said Groot's name and the question in one breath. They
+  tell each other yes or no, and nothing else about the voice. A device with Voice ID off answers anybody.
+
+## Work for another device
+
+When a device can't do something, one that can does it: the one there now that comes first in your order. You notice
+nothing but the answer.
+
+- **Claude Code and Codex.** A device without them hands the work over. Is none there that has it? Then it waits, is listed under
+  **Settings → Devices**, and starts by itself once one is. **Cancel** it there or with `groot devices cancel <id>`.
+  After a week it is dropped, and you are told. Give an agent files that are on the device where you ask.
+- **MCP servers.** Each of yours runs on every device where it starts. If its program is missing on one, the others do its
+  calls. For a server that reads one machine's files, choose **Runs on: This Mac only** in **Settings → MCP Servers**, or
+  `groot mcp runs-on <name> here`.
+- **Made tools** run anywhere. One that reads a folder runs on the device where you approved the folder.
+
+What is handed over is one call, never a conversation. The card with **Run** appears where you are, and the other device checks for
+itself that you said yes to exactly that. If no answer comes back from a change, Groot asks no other device to do it too: it
+tells you that it may have happened.
+
+Your Mac is controlled only from that Mac. No device can click, type or look at the screen of another.
+`GROOT_TAKES_WORK=false` keeps a device from doing work for the others.
+
+## Remove one
+
+- `groot devices remove "Office-Mac"`, or **Remove…** in Settings, on any other device. Those that
+  are on hear of it within seconds, and the rest when they are next on. The removed device erases what it shared
+  once it hears of it, and is on its own from then on.
+- **You no longer have it?** Choose **It's Lost**, or add `--lost`. Groot then also ends the sign-ins it holds, so you sign in once more on
+  any device, and names the keys only you can change, such as a Discord bot's token. It can't erase a device that never connects again:
+  what Groot knows stays on it, how your voice sounds included, as safe as that device's own disk. Turn on disk encryption.
+- `groot devices leave` takes away the device you are on. It keeps a copy of everything but the sign-ins, so sign in there
+  again if you go on using it.
+
+A removed device can come back only with a new code.
+
+**Moving to a new machine.** Add it as a device, wait until it has everything, and remove the old one. Don't run a copy of the data
+folder on a second machine: two devices would go by one name. One that was copied before it had others gets a name of its own when it joins,
+and asks you to use the code once more.
+
+## How they find each other
+
+Devices connect straight to each other with [iroh](https://github.com/n0-computer/iroh), which is
+open source. What they say is encrypted from one device to the other. A device's address is its
+public key, so nobody can pretend to be one of yours.
+
+On the same network they talk directly. On different networks, two devices behind home routers
+can't find each other alone: a **relay** introduces them. Mostly they talk directly after that;
+when no direct way is found, the relay passes the encrypted traffic on. It sees your devices'
+keys and internet addresses, when they talk and how much, never what they say.
+
+Choose under **Settings → Devices**, the same on each device:
+
+| `GROOT_DEVICE_RELAY` | |
+| --- | --- |
+| `public` (default) | The free relays the makers of iroh run. They say these are for development and hobby use, and promise nothing about uptime. Your devices' keys and relay are also listed in iroh's public directory. |
+| `own` | A relay you or a friend runs, at `GROOT_DEVICE_RELAY_URL`, with the word it asks for in `GROOT_DEVICE_RELAY_TOKEN`. Nobody else is contacted. |
+| `none` | No relay. Devices find each other only on the same network. |
+
+A device on its own connects to nobody, whatever is chosen.
+
+Things to know:
+
+- macOS may ask whether Groot may find devices on your local network. Say yes. A firewall on Linux
+  must let UDP in for a direct connection; without it a relay still works.
+- With no relay, a device is looked for where it was last seen. If your router gives both a new
+  address at the same time, they can lose each other. Then leave and join again, or use a relay.
+
+## Run a relay of your own
+
+A relay is one small program that needs little power: a Raspberry Pi is plenty, for you and for
+friends. It must be reachable from the internet:
+
+- **A public address.** Your router must forward TCP 80 and 443 and UDP 7842 to the Pi. Some
+  providers share one address among many homes (carrier-grade NAT); a relay can't run behind
+  that. Rent a small server instead.
+- **A name** that points to that address, such as `relay.example.com`. If your address changes,
+  use a dynamic DNS service.
+
+On the Pi:
+
+1. Download `iroh-relay-…-aarch64-unknown-linux-gnu.tar.gz` from
+   [iroh's releases](https://github.com/n0-computer/iroh/releases), and put the program inside at
+   `/usr/local/bin/iroh-relay`.
+2. Make up a long word, so that only you and your friends can use the relay:
+
+   ```bash
+   echo "IROH_RELAY_ACCESS_TOKEN=$(openssl rand -hex 24)" | sudo tee /etc/iroh-relay.env >/dev/null
+   sudo chmod 600 /etc/iroh-relay.env
+   ```
+3. Write `/etc/iroh-relay.toml`. The certificate is fetched and renewed by itself:
+
+   ```toml
+   enable_quic_addr_discovery = true
+   enable_metrics = false
+   # The word itself is in /etc/iroh-relay.env.
+   access.shared_token = []
+
+   [tls]
+   hostname = "relay.example.com"
+   cert_mode = "LetsEncrypt"
+   contact = "you@example.com"
+   cert_dir = "/var/lib/iroh-relay"
+   ```
+4. Write `/etc/systemd/system/iroh-relay.service`:
+
+   ```ini
+   [Unit]
+   Description=iroh relay
+   After=network-online.target
+   Wants=network-online.target
+
+   [Service]
+   ExecStart=/usr/local/bin/iroh-relay --config-path /etc/iroh-relay.toml
+   EnvironmentFile=/etc/iroh-relay.env
+   DynamicUser=yes
+   StateDirectory=iroh-relay
+   AmbientCapabilities=CAP_NET_BIND_SERVICE
+   Restart=always
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+5. Start it: `sudo systemctl enable --now iroh-relay`. `journalctl -u iroh-relay` says how it goes.
+
+Then on each device set *Connecting away from home* to **Through a relay of your own**, with
+`https://relay.example.com` and the word. A friend's Groot does the same: a relay only
+introduces devices, so theirs and yours never see each other.
+
+## What keeps it safe
+
+- The service itself still listens on this machine only. The connection between devices is a door
+  of its own, open only once you have another device or are adding one.
+- Only keys on your list are heard, and that is checked before anything they send is read, for
+  every question. The one exception is a newcomer with a code that still works: it is heard only
+  as far as asking to join, and gets in only when you say yes.
+- Each device's private key is in `device-key` in its data folder, readable only by you, and never
+  leaves it.
+- A removed key never counts again, whoever still lists it. A device that is off when you remove
+  another hears of it when it is next on, and until then would still talk to the removed one.
+- A device can't ask as you, say yes for you or reach another's screen, mouse or keyboard.
+- **Every device holds everything**, your sign-ins too. Turn on disk encryption on each (FileVault on a Mac, LUKS on Linux),
+  and add only machines that are yours alone.
+
+## When versions differ
+
+Two devices with different versions of Groot may not understand each other's data. They then stop sharing it rather than guess, and
+**Settings → Devices** says which has another version. Both still answer, and still agree on who is master. Update both, and
+they catch up.

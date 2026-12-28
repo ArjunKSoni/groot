@@ -13,6 +13,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 from groot.domain.made import Scalar, ToolPlan
+from groot.storage.database import upgrade
 
 MIGRATIONS: tuple[str, ...] = (
     """
@@ -51,6 +52,8 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX timers_due ON timers (due_at) WHERE paused = 0;
     """,
+    # On which of the user's devices they approved its folders. Empty: it has none.
+    "ALTER TABLE tools ADD COLUMN folders_on TEXT NOT NULL DEFAULT '';",
 )
 
 
@@ -66,6 +69,7 @@ class MadeTool:
     last_run_at: datetime | None
     last_error: str
     deleted_at: datetime | None = None
+    folders_on: str = ""
 
 
 @dataclass(frozen=True)
@@ -90,7 +94,10 @@ class Timer:
 
 
 class ToolboxStore:
-    def __init__(self, path: Path | None) -> None:
+    def __init__(self, path: Path | None, *, device: str = "") -> None:
+        """`device`: the name this device's data goes by, whose folders those of a tool
+        saved here are."""
+        self.device = device
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch(mode=0o600)
@@ -98,16 +105,20 @@ class ToolboxStore:
         self._conn = sqlite3.connect(path or ":memory:", check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
-        self._migrate()
-
-    def _migrate(self) -> None:
-        (version,) = self._conn.execute("PRAGMA user_version").fetchone()
-        for number, script in enumerate(MIGRATIONS[version:], start=version + 1):
+        upgrade(self._conn, MIGRATIONS)
+        if device:
             with self._conn:
-                self._conn.executescript(script)
-                self._conn.execute(f"PRAGMA user_version = {number}")
+                # From before tools said so.
+                self._conn.execute(
+                    "UPDATE tools SET folders_on = ? WHERE folders_on = ''"
+                    " AND json_array_length(plan, '$.folders') > 0",
+                    (device,),
+                )
 
     # Tools
+
+    def close(self) -> None:
+        self._conn.close()
 
     def tools(self, *, deleted: bool = False) -> list[MadeTool]:
         where = "IS NOT NULL" if deleted else "IS NULL"
@@ -124,23 +135,31 @@ class ToolboxStore:
         tool_id = secrets.token_hex(4)
         with self._conn:
             self._conn.execute(
-                "INSERT INTO tools (id, name, plan, created_at) VALUES (?, ?, ?, ?)",
-                (tool_id, plan.name, plan.model_dump_json(), _utc(now)),
+                "INSERT INTO tools (id, name, plan, created_at, folders_on) VALUES (?, ?, ?, ?, ?)",
+                (tool_id, plan.name, plan.model_dump_json(), _utc(now), self._folders_on(plan)),
             )
         return self._kept(tool_id)
 
     def change(
-        self, tool: MadeTool, plan: ToolPlan, now: datetime, *, previous: ToolPlan | None
+        self,
+        tool: MadeTool,
+        plan: ToolPlan,
+        now: datetime,
+        *,
+        previous: ToolPlan | None,
+        folders_on: str | None = None,
     ) -> MadeTool:
-        """Gives the tool a new plan and turns it on."""
+        """Gives the tool a new plan and turns it on. `folders_on`: the device its folders
+        are on, if the user did not just approve them here."""
         with self._conn:
             self._conn.execute(
                 "UPDATE tools SET plan = ?, previous = ?, changed_at = ?, is_on = 1,"
-                " last_error = '' WHERE id = ?",
+                " last_error = '', folders_on = ? WHERE id = ?",
                 (
                     plan.model_dump_json(),
                     previous.model_dump_json() if previous else None,
                     _utc(now),
+                    self._folders_on(plan) if folders_on is None else folders_on,
                     tool.id,
                 ),
             )
@@ -245,6 +264,9 @@ class ToolboxStore:
 
     # Rows
 
+    def _folders_on(self, plan: ToolPlan) -> str:
+        return self.device if plan.folders else ""
+
     def _kept(self, tool_id: str) -> MadeTool:
         return self._tools("WHERE id = ?", tool_id)[0]
 
@@ -253,7 +275,8 @@ class ToolboxStore:
         return [
             MadeTool(
                 id=r["id"],
-                plan=ToolPlan.model_validate_json(r["plan"]),
+                # A plan changed on one device while another gave the tool its name.
+                plan=ToolPlan.model_validate_json(r["plan"]).model_copy(update={"name": r["name"]}),
                 previous=ToolPlan.model_validate_json(r["previous"]) if r["previous"] else None,
                 on=bool(r["is_on"]),
                 created_at=datetime.fromisoformat(r["created_at"]),
@@ -262,6 +285,7 @@ class ToolboxStore:
                 last_run_at=_moment(r["last_run_at"]),
                 last_error=r["last_error"],
                 deleted_at=_moment(r["deleted_at"]),
+                folders_on=r["folders_on"],
             )
             for r in rows
         ]

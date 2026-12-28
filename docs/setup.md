@@ -19,15 +19,15 @@ in the feature reference.
 | Use | `GROOT_LLM_PROVIDER` | Then |
 | --- | --- | --- |
 | ChatGPT Plus or Pro plan | `chatgpt` (default) | Run `uv run groot chatgpt-login` once. No API key. |
-| Anthropic API | `anthropic` | Set `ANTHROPIC_API_KEY`, or install the [Anthropic CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart) and run `ant auth login`. |
+| Anthropic API | `anthropic` | Set `GROOT_ANTHROPIC_API_KEY`, or install the [Anthropic CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart) and run `ant auth login`. |
 | Claude Pro or Max plan | `openai_compatible` | Follow the [OCP guide](ocp.md). No API key. |
-| OpenAI API | `openai` | Set `GROOT_OPENAI_MODEL` in `.env`, and `OPENAI_API_KEY`. |
+| OpenAI API | `openai` | Set `GROOT_OPENAI_MODEL` and `GROOT_OPENAI_API_KEY` in `.env`. |
 | Another Chat Completions server (LM Studio, Ollama, vLLM, llama.cpp) | `openai_compatible` | Set `GROOT_COMPAT_BASE_URL` and `GROOT_COMPAT_MODEL`, and `GROOT_COMPAT_API_KEY` if it needs one. Use https, or plain http on this machine. |
 
 > [!IMPORTANT]
-> `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` are read from the environment of the
-> service, not from `.env`. A service started at login doesn't see keys you export
-> in a terminal. For Claude, `ant auth login` avoids this.
+> A service started at login doesn't see keys you export in a terminal. Put the key in
+> **Settings → Model** instead (`GROOT_ANTHROPIC_API_KEY`, `GROOT_OPENAI_API_KEY`). A key in the service's
+> environment wins.
 
 Answers are tuned to come fast: `effort` is `low`, and on a ChatGPT plan
 `chatgpt_fast_mode` is on, which uses up the plan's allowance faster. The tools Groot
@@ -79,6 +79,7 @@ To get them on your phone too, and to talk to Groot from there,
 | Mac, with the helper | Set up by the [Mac installer](voice.md#set-it-up). The helper starts the service and restarts it if it stops. Turn on **Open at Login** in its menu. See [Voice and the Mac helper](voice.md#set-it-up). |
 | Mac, without the helper | A [launchd service](#launchd). |
 | Ubuntu or a Raspberry Pi | systemd user services, set up by the [Linux installer](linux.md#install). |
+| Several machines | Install Groot on each and [add them to each other](devices.md). Reminders then ring while any of them is on. |
 | Always-on box | Docker: see [the always-on box](always-on.md). |
 
 `~/.groot` holds your sign-in tokens, so keep disk encryption on (FileVault on a Mac).

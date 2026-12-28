@@ -22,6 +22,9 @@ from pathlib import Path
 
 from groot.domain.redact import redact_text
 from groot.domain.text import truncate
+from groot.storage.database import upgrade
+from groot.storage.ids import next_id, renumbered
+from groot.storage.sync import by_age
 
 SAID_LIMIT = 300
 ANSWERED_LIMIT = 600
@@ -51,6 +54,16 @@ CREATE TRIGGER IF NOT EXISTS delete_search AFTER DELETE ON entries BEGIN
     VALUES ('delete', old.id, old.said, old.answered);
 END;
 """
+# Append-only, as in storage/database.py. Journals from before there were versions have the
+# first one's tables already.
+MIGRATIONS = (
+    _SCHEMA,
+    # Ids no other device gives, instead of a counter.
+    f"""
+UPDATE entries SET id = {renumbered("at * 1000")};
+INSERT INTO search(search) VALUES ('rebuild');
+""",
+)
 
 _WORD = re.compile(r"\w+")
 # Words that say nothing about what a question is about.
@@ -211,16 +224,17 @@ class Journal:
         self._conn.execute("PRAGMA busy_timeout=2000")
         # What is deleted is overwritten, not only unlinked from its page.
         self._conn.execute("PRAGMA secure_delete=ON")
-        self._conn.executescript(_SCHEMA)
+        upgrade(self._conn, MIGRATIONS)
 
     def add(
         self, at: datetime, said: str, answered: str, *, tainted: bool, remember: bool = False
     ) -> None:
         with self._conn:
             self._conn.execute(
-                "INSERT INTO entries (at, said, answered, tainted, remember) "
-                "VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO entries (id, at, said, answered, tainted, remember) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
                 (
+                    next_id(),
                     at.timestamp(),
                     _line(said, SAID_LIMIT),
                     _line(answered, ANSWERED_LIMIT),
@@ -280,7 +294,7 @@ class Journal:
             )
 
     def purge(self, before: datetime) -> int:
-        with self._conn:
+        with self._conn, by_age(self._conn):
             cursor = self._conn.execute("DELETE FROM entries WHERE at < ?", (before.timestamp(),))
         return cursor.rowcount
 

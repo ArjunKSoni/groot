@@ -11,13 +11,14 @@ from datetime import datetime
 from typing import Literal
 
 from groot.config import Settings
+from groot.core.sync import Sync
 from groot.core.workspaces import Workspaces
 from groot.errors import GrootError, ToolError
 from groot.storage.journal import Journal
-from groot.storage.trace import Trace, trace_extent
+from groot.storage.trace import Trace, TraceLog, trace_extent
 from groot.tools.hub import ToolHub
 
-type Deletable = Literal["journal", "trace"]
+type Deletable = Literal["journal", "trace", "backups"]
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,8 @@ class Kept:
     oldest: str | None = None
     # What deleting it all does, to be read before saying yes. Empty: not from here.
     deleting: str = ""
+    # The user's other devices that have yet to hear of a deletion, by name.
+    still_on: tuple[str, ...] = ()
 
 
 class Privacy:
@@ -44,6 +47,7 @@ class Privacy:
         journal: Journal | None,
         trace: Trace,
         forget_conversation: Callable[[], None],
+        sync: Sync | None = None,
     ) -> None:
         self._settings = settings
         self._hub = hub
@@ -51,6 +55,7 @@ class Privacy:
         self._journal = journal
         self._trace = trace
         self._forget_conversation = forget_conversation
+        self._sync = sync
 
     async def listing(self) -> list[Kept]:
         settings = self._settings
@@ -115,6 +120,7 @@ class Privacy:
                 str(settings.db_path),
                 _days(settings.retention_days),
             ),
+            *self._of_several_devices(),
         ]
 
     async def delete(self, kind: Deletable) -> None:
@@ -122,16 +128,71 @@ class Privacy:
         if kind == "journal":
             if self._journal is not None:
                 self._journal.clear()
+                self._cleared("journal")
             # What the running conversation carries is part of what was remembered.
             self._forget_conversation()
             return
+        if kind == "backups":
+            if self._sync is not None:
+                await asyncio.to_thread(self._sync.delete_backups)
+            return
         if self._settings.trace_enabled:
-            if not await asyncio.to_thread(self._trace.clear):
-                raise GrootError("the timeline could not be deleted; try again")
+            await self._clear(self._trace)
+            return
+        if self._sync is not None and self._sync.shares():
+            # Emptied rather than removed, so that the other devices empty theirs.
+            trace = TraceLog(self._settings.trace_db_path)
+            try:
+                await self._clear(trace)
+            finally:
+                await asyncio.to_thread(trace.close)
             return
         # Off, so nothing has it open: what an earlier time left goes with its file.
         for file in self._settings.data_dir.glob(f"{self._settings.trace_db_path.name}*"):
             file.unlink(missing_ok=True)
+
+    async def _clear(self, trace: Trace) -> None:
+        if not await asyncio.to_thread(trace.clear):
+            raise GrootError("the timeline could not be deleted; try again")
+        self._cleared("trace")
+
+    def _cleared(self, store: str) -> None:
+        if self._sync is not None:
+            self._sync.cleared(store)
+
+    def _of_several_devices(self) -> list[Kept]:
+        """What is only there once a device has joined others."""
+        if self._sync is None:
+            return []
+        found = []
+        if replaced := self._sync.kept():
+            found.append(
+                Kept(
+                    "replaced",
+                    "Replaced on another device",
+                    "What you changed on two devices at once: the later change won, and this is "
+                    "what it replaced. Put one back in Activity on the board.",
+                    str(self._settings.sync_path),
+                    _days(self._settings.retention_days),
+                    count=len(replaced),
+                )
+            )
+        if backups := self._sync.backups():
+            found.append(
+                Kept(
+                    "backups",
+                    "From before this device joined",
+                    "A copy of what was here when this device joined your others.",
+                    str(backups[0].parent),
+                    _days(self._settings.retention_days),
+                    count=len(backups),
+                    deleting="The copy goes. What the device shares now stays.",
+                )
+            )
+        return found
+
+    def _still_on(self, store: str) -> tuple[str, ...]:
+        return () if self._sync is None else tuple(self._sync.still_have(store))
 
     async def _count(self, tool: str, of: str) -> int | None:
         """How many a server of Groot's own keeps. None when it can't say, being turned
@@ -173,6 +234,7 @@ class Privacy:
             "Facts about you stay."
             if count
             else "",
+            still_on=self._still_on("journal"),
         )
 
     def _trace_kept(self) -> Kept:
@@ -196,6 +258,7 @@ class Privacy:
             "about you stay."
             if count
             else "",
+            still_on=self._still_on("trace"),
         )
 
 

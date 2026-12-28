@@ -2,17 +2,39 @@
 
 A confirmed action runs exactly as stored: the model is not asked again, so
 what you saw is what runs.
+
+It can be answered on any of the user's devices. The one that proposed it decides: it
+takes the first answer and runs it, so nothing that reaches other people can run twice.
+While that one is away nobody can tell whether it did, so the old one can't be confirmed:
+the same is offered anew, and the user is told to check.
 """
 
+import contextlib
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from groot.errors import GrootError, ToolError
+from groot.agent.made import SAVE_TOOL, SAVE_TOOL_WITH_ACCESS
+from groot.core.devices import Devices
+from groot.domain.devices import Device, Message
+from groot.domain.permissions import PermissionLevel
+from groot.errors import DeviceError, GrootError, ToolError
 from groot.storage.actions import ActionStatus, ActionStore, PendingAction
 from groot.storage.trace import NO_TRACE, Trace
 from groot.tools.hub import ToolHub
+
+DECIDE = "decide"
+# How long another device may take to run what the user said yes to.
+DECIDE_SECONDS = 150.0
+# What the agent loop does at once or not at all, so no proposal can be for it; and the only
+# internal tools it proposes.
+NEVER_PROPOSED = (
+    PermissionLevel.READ,
+    PermissionLevel.LOCAL_INPUT,
+    PermissionLevel.LOCAL_CONTROL,
+)
+SAVES = (SAVE_TOOL, SAVE_TOOL_WITH_ACCESS)
 
 
 class ActionError(GrootError):
@@ -40,6 +62,7 @@ class ActionExecutor:
         ttl: timedelta,
         trace: Trace = NO_TRACE,
         then: Mapping[str, Follow] | None = None,
+        devices: Devices | None = None,
     ) -> None:
         """`then`: by tool, what to do once it ran, such as a new tool's first run."""
         self._hub = hub
@@ -47,6 +70,9 @@ class ActionExecutor:
         self._ttl = ttl
         self._trace = trace
         self._then = then or {}
+        self._devices = devices
+        if devices is not None:
+            devices.answers[DECIDE] = self._answer
 
     def pending(self, now: datetime) -> list[PendingAction]:
         live = []
@@ -59,7 +85,12 @@ class ActionExecutor:
 
     async def confirm(self, action_id: str, now: datetime) -> ActionResult:
         action = self._pending_action(action_id, now)
-        # Only the agent loop stores actions, so an internal tool here is one it
+        if not self._is_mine(action):
+            return await self._confirm_there(action, now)
+        if not self._store.was_proposed(action):
+            # Every device writes in the list of proposals.
+            raise ActionError(f"action {action.id} wasn't proposed on this device as it stands")
+        # Only the agent loop proposes actions, so an internal tool here is one it
         # proposed itself (saving a made tool), never one the model named.
         tool = self._hub.lookup(action.tool)
         if tool is None:
@@ -68,11 +99,13 @@ class ActionExecutor:
             return self._close(
                 action, ActionStatus.FAILED, now, "the tool's permission level changed"
             )
+        if (missing := self._hub.missing(tool)) is not None:
+            raise ActionError(f"{missing}. It waits here for your yes")
         if not self._store.decide(action.id, ActionStatus.EXECUTING, now):
             raise ActionError(f"action {action.id} was decided by another request")
         started = time.monotonic()
         try:
-            result = await self._hub.call(tool, action.arguments)
+            result = await self._hub.call(tool, action.arguments, confirmed=action.id)
         except ToolError as exc:
             status, output = ActionStatus.FAILED, str(exc)
         else:
@@ -90,9 +123,89 @@ class ActionExecutor:
             elapsed=(time.monotonic() - started) * 1000,
         )
 
-    def reject(self, action_id: str, now: datetime) -> ActionResult:
+    async def reject(self, action_id: str, now: datetime) -> ActionResult:
         action = self._pending_action(action_id, now)
+        if not self._is_mine(action) and self._maker(action) is not None:
+            with contextlib.suppress(DeviceError):
+                return await self._decide_there(action, yes=False)
         return self._close(action, ActionStatus.REJECTED, now, "rejected by you")
+
+    # Proposed on another of the user's devices
+
+    def _is_mine(self, action: PendingAction) -> bool:
+        return action.device == self._store.device
+
+    def _maker(self, action: PendingAction) -> Device | None:
+        """The device that proposed it, while it is there."""
+        live = self._devices.live() if self._devices else []
+        return next((device for device in live if device.here == action.device), None)
+
+    async def _confirm_there(self, action: PendingAction, now: datetime) -> ActionResult:
+        if self._maker(action) is not None:
+            try:
+                return await self._decide_there(action, yes=True)
+            except DeviceError:
+                raise ActionError(
+                    f"{self._name(action)} didn't answer. It may have run: look before you "
+                    "ask again"
+                ) from None
+        tool = self._hub.lookup(action.tool)
+        if (
+            tool is None
+            or tool.permission is not action.permission
+            or tool.permission in NEVER_PROPOSED
+            or (tool.internal and tool.spec.name not in SAVES)
+            or self._hub.missing(tool) is not None
+        ):
+            raise ActionError(f"only {self._name(action)} can do this, and it isn't there")
+        # Nobody can confirm the old one any more, there either.
+        self._close(action, ActionStatus.REJECTED, now, "offered again on another device")
+        self._store.propose(
+            request_id=action.request_id,
+            tool=action.tool,
+            arguments=action.arguments,
+            permission=action.permission,
+            tainted=action.tainted,
+            now=now,
+        )
+        raise ActionError(
+            f"{self._name(action)} isn't there to do it. If you said yes before, it may have "
+            "run already. If not, confirm it once more: it waits here now"
+        )
+
+    async def _decide_there(self, action: PendingAction, *, yes: bool) -> ActionResult:
+        maker = self._maker(action)
+        if self._devices is None or maker is None:
+            raise DeviceError("it isn't there")
+        asked = {"ask": DECIDE, "id": action.id, "yes": yes}
+        reply = await self._devices.ask(maker.id, asked, wait=DECIDE_SECONDS)
+        if error := reply.get("error"):
+            raise ActionError(str(error))
+        try:
+            status = ActionStatus(str(reply.get("status")))
+        except ValueError:
+            raise DeviceError("its answer couldn't be read") from None
+        return ActionResult(action, status, str(reply.get("output", "")))
+
+    async def _answer(self, device: str, message: Message) -> Message:
+        """The user answered on another device. Decided here, as if they had here."""
+        action = self._store.get(str(message.get("id", "")))
+        if action is None or not self._is_mine(action):
+            return {"error": "that isn't this device's to decide"}
+        now = datetime.now(action.created_at.tzinfo)
+        try:
+            if message.get("yes") is True:
+                result = await self.confirm(action.id, now)
+            else:
+                result = await self.reject(action.id, now)
+        except ActionError as exc:
+            return {"error": str(exc)}
+        return {"status": result.status.value, "output": result.output}
+
+    def _name(self, action: PendingAction) -> str:
+        others = self._devices.others() if self._devices else []
+        name = next((d.name for d in others if d.here == action.device), "the device it is from")
+        return f"“{name}”"
 
     def _pending_action(self, action_id: str, now: datetime) -> PendingAction:
         action = self._store.get(action_id)

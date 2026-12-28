@@ -13,6 +13,8 @@ from enum import StrEnum
 from typing import Any, ClassVar, Literal, Self
 
 from groot.config import Effort, Settings
+from groot.domain.signins import Renewals
+from groot.errors import LLMError
 
 
 @dataclass(frozen=True)
@@ -63,6 +65,24 @@ class ToolOutcome:
 SCREENSHOT_LIMIT = 12
 SCREENSHOTS_KEPT = 3
 SCREENSHOT_REMOVED = "[An earlier screenshot, removed to save space.]"
+# Pictures aren't sent between the user's devices.
+PICTURE_ELSEWHERE = "[A picture seen on the user's other device. It isn't here.]"
+_PICTURES = frozenset({"image", "input_image", "image_url"})
+
+
+def without_pictures(said: Any, *, text_type: str = "text") -> Any:
+    """A copy of a transcript, or a part of one, with a note where a picture was."""
+    if isinstance(said, list):
+        return [without_pictures(part, text_type=text_type) for part in said]
+    if not isinstance(said, dict):
+        return said
+    if said.get("type") in _PICTURES:
+        return {"type": text_type, "text": PICTURE_ELSEWHERE}
+    # What the model asked of a tool is its own words: they stay as they are.
+    return {
+        key: value if key == "input" else without_pictures(value, text_type=text_type)
+        for key, value in said.items()
+    }
 
 
 @dataclass(frozen=True)
@@ -127,6 +147,17 @@ class LLMSession(ABC):
         """
         return False
 
+    def transcript(self) -> list[dict[str, Any]] | None:
+        """All that was said so far, in the vendor's format as JSON, for another of the
+        user's devices to go on with. Pictures stay behind. None: it can't go on elsewhere,
+        so that device starts from the last few exchanges."""
+        return None
+
+    def resume(self, transcript: Sequence[dict[str, Any]]) -> None:
+        """Goes on, in a new session, from the `transcript` of one with the same provider
+        and model on another device."""
+        raise LLMError("this model can't go on with a conversation from another device")
+
 
 @dataclass(frozen=True)
 class StructuredResult:
@@ -169,6 +200,10 @@ class BaseLLMProvider(StructuredModel):
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.on_prepared: Callable[[Usage | None], None] | None = None
+
+    def share_sign_in(self, renewals: Renewals) -> None:
+        """Leaves renewing the sign-in to the one of the user's devices that does it. Nothing
+        to do for a provider whose sign-in several can use side by side."""
 
     def with_settings(self, settings: Settings) -> Self:
         """The same provider, client and sign-in, with another model or effort. Two of

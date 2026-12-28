@@ -104,7 +104,10 @@ credentials embedded in source code.
   patch or forwards a worker request to send, delete, purchase or push.
   Use a trusted CLI installation and review any organization-managed policies.
   This relies on each CLI enforcing its controls, without an additional VM.
-- Two runs can work at once. Each has 30 minutes and a 500,000-byte report
+- With [several devices](devices.md#work-for-another-device), a run goes to one that has the CLI, once you confirm it. If none is there it
+  waits, and starts by itself when one is. **Settings → Devices** and `groot devices` list what waits, and cancel it. After
+  a week it is dropped. Files are read on the device where you asked, inside its own `GROOT_AGENT_ROOT`.
+- Two runs can work at once on each device. Each has 30 minutes and a 500,000-byte report
   limit. Check status later, even in a fresh conversation. Failures and
   cancellations save status without partial output.
 - With the scheduler and a notification channel on, one message says how each

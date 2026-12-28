@@ -11,6 +11,8 @@ struct Fact: Decodable, Identifiable {
     /// The day it was saved, and "asked" or "learned". An older fact may have neither.
     let since: String?
     let how: String?
+    /// The one device it is about, by name. Nil: it goes for all of them.
+    let device: String?
 
     /// How and since when Groot knows it, or nil when it doesn't say.
     var origin: String? {
@@ -19,8 +21,10 @@ struct Fact: Decodable, Identifiable {
         case "learned": "Picked up from something you said"
         default: "Saved"
         }
-        guard let since, let day = try? Date(since, strategy: .iso8601.year().month().day()) else { return nil }
-        return "\(source), \(day.formatted(.dateTime.day().month(.abbreviated).year()))"
+        let about = device.map { "Only about \($0)" }
+        guard let since, let day = try? Date(since, strategy: .iso8601.year().month().day()) else { return about }
+        let known = "\(source), \(day.formatted(.dateTime.day().month(.abbreviated).year()))"
+        return [about, known].compactMap { $0 }.joined(separator: "  ·  ")
     }
 }
 

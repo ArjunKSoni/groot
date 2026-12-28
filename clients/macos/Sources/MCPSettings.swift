@@ -22,6 +22,8 @@ struct MCPServerRow: Decodable, Identifiable {
     let tool_permissions: [String: String]
     /// What the morning briefing asks it.
     let briefing: [MCPBriefing]
+    /// The one device it runs on, by name; empty when it runs on each.
+    let only_on: String
 
     var id: String { name }
 }
@@ -167,6 +169,12 @@ final class MCPModel: ObservableObject {
         change(["mcp", "remove", server.name], done: "\(server.name) removed.")
     }
 
+    func run(_ server: MCPServerRow, onlyHere: Bool) {
+        change(
+            ["mcp", "runs-on", server.name, onlyHere ? "here" : "everywhere"],
+            done: "\(server.name) runs on \(onlyHere ? "this Mac, for all your devices" : "each of your devices").")
+    }
+
     func setLevel(_ server: MCPServerRow, tool: String, level: String) {
         change(["mcp", "level", server.name, tool, level], done: "\(tool) set.") { [weak self] in
             await self?.test(server.name)
@@ -295,6 +303,8 @@ struct MCPPane: View {
     static let about = "Every server Groot uses: its own, and the ones you add."
 
     @ObservedObject var model: MCPModel
+    /// Whether there are other devices for a server to run on.
+    let shared: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -307,7 +317,7 @@ struct MCPPane: View {
             .font(Typeface.detail)
             .foregroundStyle(.secondary)
             ForEach(model.servers) { server in
-                MCPServerView(server: server, model: model)
+                MCPServerView(server: server, shared: shared, model: model)
             }
         }
         // Not .disabled: that would dim the whole page for the moment a change takes.
@@ -349,6 +359,7 @@ struct MCPAddMenu: View {
 
 private struct MCPServerView: View {
     let server: MCPServerRow
+    let shared: Bool
     @ObservedObject var model: MCPModel
 
     var body: some View {
@@ -406,6 +417,7 @@ private struct MCPServerView: View {
                     )
                     .padding(.top, 4)
                 }
+                if shared, server.added { place }
                 ForEach(server.briefing) { entry in
                     HStack(spacing: 6) {
                         Image(systemName: "sunrise").foregroundStyle(Palette.accent)
@@ -427,6 +439,27 @@ private struct MCPServerView: View {
             }
         }
     }
+
+    /// Where it runs. Its tools can be used from every device either way.
+    private var place: some View {
+        HStack(spacing: 8) {
+            Text("Runs on").font(Typeface.detail).foregroundStyle(.secondary)
+            Picker("Runs on", selection: Binding(
+                get: { server.only_on }, set: { model.run(server, onlyHere: !$0.isEmpty) }
+            )) {
+                Text("Each device that can").tag("")
+                // The others name themselves: only a device itself can take a server.
+                if !server.only_on.isEmpty, server.only_on != Self.here { Text(server.only_on).tag(server.only_on) }
+                Text("This Mac only").tag(Self.here)
+            }
+            .labelsHidden()
+            .fixedSize()
+            .help("Your other devices ask the one it runs on.")
+        }
+    }
+
+    /// What `groot mcp list` calls the device it runs on.
+    private static let here = "this device"
 
     /// What can be done with the server, before its switch.
     @ViewBuilder

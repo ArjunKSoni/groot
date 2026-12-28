@@ -35,6 +35,7 @@ by typing, from a Mac, Linux, a terminal, or your phone through Discord.
 | **Reminders, to-dos, memory** | "Every weekday at 9, remind me to stretch" | [Features](docs/features.md#5-reminders-and-to-dos) |
 | **Briefings and alerts** | A morning summary, mail alerts and heads-ups about deadlines and clashes | [Briefings](docs/always-on.md) |
 | **From your phone** | Message your own Discord bot: it answers, acts once you press Run, and sends every notification | [Discord](docs/discord.md) |
+| **On several machines** | Ask on one, go on at another. Add a computer with a code: the same memory, settings and sign-ins, with no server in between | [Your devices](docs/devices.md) |
 | **Events and email** | "Move my 1:1 with Ariel to Friday" | [Events and email](docs/events-and-email.md) |
 | **Your Mac** | "What does this error mean?" "Open YouTube and play…" | [Mac control](docs/control.md) |
 | **Notebook and background runs** | "Ask Claude Code to compare these approaches" | [Notebook](docs/workspace.md) |
@@ -137,7 +138,7 @@ Read more: [your data](docs/features.md#17-your-data) ·
 
 | | |
 | --- | --- |
-| **Set up** | [Setup](docs/setup.md) · [Google](docs/google-setup.md) · [Mac helper and voice](docs/voice.md) · [Discord](docs/discord.md) · [Linux](docs/linux.md) · [Always-on box](docs/always-on.md) · [Claude plan (OCP)](docs/ocp.md) |
+| **Set up** | [Setup](docs/setup.md) · [Google](docs/google-setup.md) · [Mac helper and voice](docs/voice.md) · [Discord](docs/discord.md) · [Linux](docs/linux.md) · [Your devices](docs/devices.md) · [Always-on box](docs/always-on.md) · [Claude plan (OCP)](docs/ocp.md) |
 | **Use** | [Features](docs/features.md) · [Commands](docs/features.md#14-command-line-groot) · [Mail rules](docs/mail.md) · [Events and email](docs/events-and-email.md) · [Calendar holds](docs/holds.md) · [Mac control](docs/control.md) · [Notebook](docs/workspace.md) · [MCP servers](docs/mcp-servers.md) · [Made tools](docs/made-tools.md) · [Whiteboard](docs/board.md) |
 | **Tune** | [Every setting](docs/features.md#19-every-setting) · [Choosing a model](docs/model-comparison.md) · [Performance and tokens](docs/performance.md) · [Code mode](docs/code-mode.md) |
 | **Build** | [Architecture](docs/architecture.md) · [HTTP API](docs/features.md#15-http-api) · [Contributing](CONTRIBUTING.md) · [Agent guidelines](AGENTS.md) |

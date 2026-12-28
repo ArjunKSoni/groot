@@ -11,7 +11,6 @@ with when it was saved and how: `asked` (the user said to remember it) or
 """
 
 import difflib
-import hashlib
 from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
@@ -21,53 +20,64 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
+from groot.domain.devices import clean_name
 from groot.domain.text import strip_links
-from groot.memory.profile import LEARNED_HEADING, SAVED, fact_of, is_learned_heading, learned_lines
+from groot.memory.profile import (
+    LEARNED_HEADING,
+    SAVED,
+    device_of,
+    fact_id,
+    fact_of,
+    is_learned_heading,
+    learned_lines,
+)
 from groot.servers.local import LocalServer
+from groot.storage.files import exclusively, write_private
 
 FACT_LIMIT = 300
 MAX_FACTS = 200
 # How alike a request to forget must be to a learned fact to remove it.
 MATCH_THRESHOLD = 0.6
 How = Literal["asked", "learned"]
+_BRACKETS = str.maketrans("", "", "()")
 
 
 def build_server(profile_path: Path) -> MCPServer:
     server = LocalServer("memory", instructions="Facts the user told you, in profile.md.")
 
     @server.tool()
-    def remember(fact: str) -> dict[str, str]:
+    def remember(fact: str, device: str = "") -> dict[str, str]:
         """Save one durable fact the user told you about themselves. Runs straight away.
 
         Use for facts from the user's own message, such as "Ariel is my
         manager" or "I prefer meetings after 11". Never for one-off details, nor
         for something you read unless they ask you to save it. Tell the user
-        "Noted: <fact>".
+        "Noted: <fact>". `device`: only for a fact about one of their devices, its name.
         """
-        return save(fact, "asked")
+        return save(fact, "asked", _name(device))
 
     @server.tool()
     def learn(fact: str) -> dict[str, str]:
         """Internal: save one fact picked up from what the user said."""
-        return save(fact, "learned")
+        return save(fact, "learned", "")
 
-    def save(fact: str, how: How) -> dict[str, str]:
+    def save(fact: str, how: How, device: str) -> dict[str, str]:
         clean = _clean(fact)
-        known = learned_facts(profile_path)
-        if any(clean.casefold() == k.casefold() for k in known):
-            return {"already_remembered": clean, "id": fact_id(clean)}
+        saved, known = fact_id(clean, device), _learned(profile_path)
+        if any(_id(line) == saved for line in known):
+            return {"already_remembered": clean, "id": saved}
         if len(known) >= MAX_FACTS:
             raise ToolError(
                 f"memory holds at most {MAX_FACTS} learned facts; ask the user which to forget"
             )
-        append_fact(profile_path, clean, date.today(), how=how)
-        return {"noted": clean, "id": fact_id(clean)}
+        append_fact(profile_path, clean, date.today(), how=how, device=device)
+        return {"noted": clean, "id": saved}
 
     @server.tool()
     def forget(fact: str) -> dict[str, str]:
         """Forget a fact Groot learned, given in the user's words. Runs straight away."""
         removed = remove_fact(profile_path, fact)
-        return {"forgot": removed, "id": fact_id(removed)}
+        return {"forgot": fact_of(removed), "id": _id(removed)}
 
     @server.tool()
     def revise(
@@ -80,8 +90,8 @@ def build_server(profile_path: Path) -> MCPServer:
         whenever the user wants facts merged, updated or reworded.
         """
         clean = _clean(fact)
-        revise_facts(profile_path, facts, clean, date.today())
-        return {"noted": clean, "id": fact_id(clean)}
+        revised = revise_facts(profile_path, facts, clean, date.today())
+        return {"noted": clean, "id": _id(revised)}
 
     @server.tool()
     def list_memories() -> dict[str, Any]:
@@ -104,20 +114,28 @@ def _clean(fact: str) -> str:
     return clean
 
 
-def fact_id(fact: str) -> str:
-    """A short, stable id for a fact, so history can point at it without keeping its text."""
-    return hashlib.sha256(fact.casefold().encode()).hexdigest()[:10]
+def _name(device: str) -> str:
+    """A device's name as it can stand in a fact's line."""
+    return clean_name(device.translate(_BRACKETS)) if device.strip() else ""
 
 
-def append_fact(path: Path, fact: str, today: date, *, how: How = "asked") -> None:
-    text = path.read_text() if path.exists() else "# Profile\n"
-    if not any(is_learned_heading(line) for line in text.splitlines()):
-        text = text.rstrip() + f"\n\n{LEARNED_HEADING}\n"
-    path.write_text(f"{text.rstrip()}\n{_line(fact, how, today)}\n")
+def _id(line: str) -> str:
+    return fact_id(fact_of(line), device_of(line))
 
 
-def _line(fact: str, how: How, today: date) -> str:
-    return f"- {fact} ({how} {today.isoformat()})"
+def append_fact(
+    path: Path, fact: str, today: date, *, how: How = "asked", device: str = ""
+) -> None:
+    with exclusively(path):
+        text = path.read_text() if path.exists() else "# Profile\n"
+        if not any(is_learned_heading(line) for line in text.splitlines()):
+            text = text.rstrip() + f"\n\n{LEARNED_HEADING}\n"
+        write_private(path, f"{text.rstrip()}\n{_line(fact, how, today, device)}\n")
+
+
+def _line(fact: str, how: How, today: date, device: str) -> str:
+    about = f", about {device}" if device else ""
+    return f"- {fact} ({how} {today.isoformat()}{about})"
 
 
 def learned_facts(path: Path) -> list[str]:
@@ -131,10 +149,11 @@ def _learned(path: Path) -> list[str]:
 
 
 def _shown(line: str) -> dict[str, str]:
-    fact = fact_of(line)
-    shown = {"id": fact_id(fact), "fact": fact}
+    shown = {"id": _id(line), "fact": fact_of(line)}
+    if device := device_of(line):
+        shown["device"] = device
     if saved := SAVED.search(line):
-        how, since = saved.groups()
+        how, since = saved.group(1, 2)
         shown["since"] = since
         if how != "added":
             shown["how"] = how
@@ -142,25 +161,31 @@ def _shown(line: str) -> dict[str, str]:
 
 
 def remove_fact(path: Path, fact: str) -> str:
-    """Remove the learned fact most like `fact` and return it."""
-    lines = path.read_text().splitlines() if path.exists() else []
-    removed = fact_of(lines.pop(_closest(lines, fact, learned_lines(lines))))
-    path.write_text("\n".join(lines) + "\n")
+    """Remove the learned fact most like `fact` and return its line."""
+    with exclusively(path):
+        lines = path.read_text().splitlines() if path.exists() else []
+        removed = lines.pop(_closest(lines, fact, learned_lines(lines)))
+        write_private(path, "\n".join(lines) + "\n")
     return removed
 
 
-def revise_facts(path: Path, facts: Sequence[str], fact: str, today: date) -> None:
-    """Put `fact` in place of the learned facts most like `facts`, all or nothing."""
-    lines = path.read_text().splitlines() if path.exists() else []
-    left = learned_lines(lines)
-    for old in facts:
-        left.remove(_closest(lines, old, left))
-    replaced = sorted(set(learned_lines(lines)) - set(left))
-    known = any(fact_of(lines[index]).casefold() == fact.casefold() for index in left)
-    lines[replaced[0]] = _line(fact, "asked", today)
-    for index in reversed(replaced if known else replaced[1:]):
-        del lines[index]
-    path.write_text("\n".join(lines) + "\n")
+def revise_facts(path: Path, facts: Sequence[str], fact: str, today: date) -> str:
+    """Put `fact` in place of the learned facts most like `facts`, all or nothing. Its line:
+    it stays with a device that all of them were about."""
+    with exclusively(path):
+        lines = path.read_text().splitlines() if path.exists() else []
+        left = learned_lines(lines)
+        for old in facts:
+            left.remove(_closest(lines, old, left))
+        replaced = sorted(set(learned_lines(lines)) - set(left))
+        devices = {device_of(lines[index]) for index in replaced}
+        revised = _line(fact, "asked", today, devices.pop() if len(devices) == 1 else "")
+        known = any(_id(lines[index]) == _id(revised) for index in left)
+        lines[replaced[0]] = revised
+        for index in reversed(replaced if known else replaced[1:]):
+            del lines[index]
+        write_private(path, "\n".join(lines) + "\n")
+    return revised
 
 
 def _closest(lines: list[str], fact: str, among: Sequence[int]) -> int:

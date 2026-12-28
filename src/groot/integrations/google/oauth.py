@@ -23,6 +23,7 @@ from groot.errors import AuthError
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
+REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 CALLBACK_PATH = "/oauth2/callback"
 
 CALENDAR_READ = "https://www.googleapis.com/auth/calendar.events.readonly"
@@ -181,6 +182,16 @@ class GoogleTokenStore:
         if "refresh_token" not in data:
             raise AuthError(f"{self._path} has no refresh token; run `groot google-login`")
         return data
+
+
+def end_everywhere(token_path: Path) -> None:
+    """Has Google end the sign-in, then forgets it: a lost device has it too."""
+    token = json.loads(token_path.read_text()).get("refresh_token", "")
+    response = httpx2.post(REVOKE_URL, data={"token": token})
+    # 400: Google doesn't know it any more, so it is over already.
+    if response.status_code not in (httpx2.codes.OK, httpx2.codes.BAD_REQUEST):
+        raise AuthError(f"Google didn't end the sign-in ({response.status_code})")
+    token_path.unlink(missing_ok=True)
 
 
 def granted_scopes(token_path: Path) -> set[str]:

@@ -5,7 +5,11 @@ has shipped. PRAGMA user_version records how many have run.
 """
 
 import sqlite3
+from collections.abc import Sequence
 from pathlib import Path
+
+from groot.storage.ids import renumbered
+from groot.storage.sync import drop_triggers
 
 MIGRATIONS: tuple[str, ...] = (
     # 1: request log. No message bodies, questions or answers are stored.
@@ -116,6 +120,71 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX preparation_time ON preparation(created_at);
     """,
+    # 11: the user's other devices (core/devices.py). Of a removed one only its key is kept,
+    # and since when it has known.
+    """
+    CREATE TABLE devices (
+        id          TEXT PRIMARY KEY,
+        about       TEXT NOT NULL,      -- what it says of itself, as JSON
+        added_at    TEXT NOT NULL,
+        seen_at     TEXT,
+        removed_at  TEXT,
+        told_at     TEXT
+    );
+    -- In which order they become master. Devices are named here as their data is.
+    CREATE TABLE device_places (
+        here      TEXT PRIMARY KEY,
+        added_at  TEXT,                 -- NULL: where it began
+        place     INTEGER               -- NULL: the user hasn't put them in order
+    );
+    -- Who the master is, as far as this device knows (core/master.py).
+    CREATE TABLE master (
+        id         INTEGER PRIMARY KEY CHECK (id = 1),
+        term       INTEGER NOT NULL,
+        holder     TEXT NOT NULL,
+        stale      INTEGER NOT NULL,
+        overtaken  INTEGER NOT NULL,
+        fresh      TEXT NOT NULL,
+        witnesses  TEXT NOT NULL
+    );
+    """,
+    # 12: ids that are the same on all of the user's devices, instead of a counter on each.
+    f"""
+    UPDATE briefings SET id = {renumbered("(julianday(created_at) - 2440587.5) * 86400000")};
+    ALTER TABLE preparation RENAME TO preparation_before;
+    CREATE TABLE preparation (
+        id INTEGER PRIMARY KEY,
+        created_at TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
+        input_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER,
+        output_tokens INTEGER
+    );
+    INSERT INTO preparation SELECT rowid, * FROM preparation_before;
+    DROP TABLE preparation_before;
+    UPDATE preparation SET id = {renumbered("(julianday(created_at) - 2440587.5) * 86400000")};
+    CREATE INDEX preparation_time ON preparation(created_at);
+    """,
+    # 13: the device that proposed a write, which decides and runs it (core/actions.py).
+    """
+    ALTER TABLE pending_actions ADD COLUMN device TEXT NOT NULL DEFAULT '';
+    """,
+    # 14: what the user confirmed on another device and this one began, so that it is never
+    # done twice (core/work.py). Particular to each device.
+    """
+    CREATE TABLE begun_for_others (
+        action TEXT PRIMARY KEY,
+        at     TEXT NOT NULL
+    ) STRICT;
+    """,
+    # 15: what was proposed on this device, as a digest: the proposals themselves are the same
+    # on every device, and another one could write what nobody proposed (core/actions.py).
+    # Empty for those from before. Particular to each device.
+    """
+    CREATE TABLE proposed_here (
+        action TEXT PRIMARY KEY,
+        digest TEXT NOT NULL
+    ) STRICT;
+    INSERT INTO proposed_here SELECT id, '' FROM pending_actions WHERE status = 'pending';
+    """,
 )
 
 
@@ -131,11 +200,22 @@ def connect(path: Path | None) -> sqlite3.Connection:
 
 
 def migrate(conn: sqlite3.Connection) -> None:
+    scripts = list(MIGRATIONS)
     (version,) = conn.execute("PRAGMA user_version").fetchone()
-    for number, script in enumerate(MIGRATIONS[version:], start=version + 1):
-        # Early dashboard installations used version 9 for token counters.
-        # They need the heads-up table instead of a second copy of the counters.
-        if number == 10 and conn.execute("PRAGMA table_info(preparation)").fetchone():
-            script = MIGRATIONS[8]
+    # Early dashboard installations used version 9 for token counters.
+    # They need the heads-up table instead of a second copy of the counters.
+    if version == 9 and conn.execute("PRAGMA table_info(preparation)").fetchone():
+        scripts[9] = MIGRATIONS[8]
+    upgrade(conn, scripts)
+
+
+def upgrade(conn: sqlite3.Connection, scripts: Sequence[str]) -> None:
+    """Brings a database to the newest of its versions, each script once and whole. Every
+    device does that by itself, so none of it is noted as a change for the others."""
+    (version,) = conn.execute("PRAGMA user_version").fetchone()
+    if version < len(scripts):
+        drop_triggers(conn)
+        conn.commit()
+    for number, script in enumerate(scripts[version:], start=version + 1):
         with conn:
             conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {number};\nCOMMIT;")

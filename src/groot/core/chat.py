@@ -115,7 +115,7 @@ class Chat:
             await self._say_result(result, None if current and sent_at is None else text)
         except ChatError as exc:
             log.warning("an answer could not be told yet: %s", exc)
-            self.finished.put(result, device=self._device, question=text, client=self.client)
+            await self.finished.tell(result, device=self._device, question=text, client=self.client)
 
     async def decide(self, action_id: str, *, run: bool) -> str:
         """The user's yes or no to something offered. Returns how it went."""
@@ -124,7 +124,7 @@ class Chat:
             if run:
                 result = await self.actions.confirm(action_id, now)
             else:
-                result = self.actions.reject(action_id, now)
+                result = await self.actions.reject(action_id, now)
         except ActionError as exc:
             return f"Nothing was done: {exc}."
         self.handler.decided(result, now)

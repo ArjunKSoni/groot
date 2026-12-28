@@ -2,7 +2,13 @@
 
 A sleeping laptop can't brief you at 7:30. This guide moves the service to a
 small always-on machine at home (a mini PC or a Raspberry Pi 5 running Linux),
-adds a timer as a second event source, and sends you three kinds of message:
+adds a timer as a second event source, and sends you three kinds of message.
+
+> To keep Groot on the laptop too, there is a simpler way: install Groot on both and
+> [add them to each other](devices.md). Both think for themselves and share everything, the box does what is due while the
+> laptop sleeps, and you need no Tailscale. This guide's box is for one Groot that other machines only point at.
+
+The three kinds are:
 
 - **The morning briefing**: today's calendar, what is due, the mail that matters since the last one, and what you [had it ask the servers you added](mcp-servers.md#in-the-morning-briefing). Code gathers the data; the model writes the text with no tools; code sends it, stripped of links.
 - **Alerts**: sender and subject, when one of your `alert` rules fires. No model is involved. Each message alerts once.

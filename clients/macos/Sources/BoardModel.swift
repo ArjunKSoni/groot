@@ -219,7 +219,7 @@ enum BoardSection: String, CaseIterable, Identifiable {
 }
 
 /// A place on the board that something else in the helper leads to.
-enum BoardPlace { case today, notebook, aboutYou, tools, changes }
+enum BoardPlace { case today, notebook, aboutYou, tools, changes, replaced }
 
 /// Something to say yes to before it happens: opening an address, deleting for good.
 struct BoardQuestion {
@@ -310,6 +310,9 @@ final class BoardModel: ObservableObject {
         case .tools: section = .tools
         case .changes:
             activity.kind = .changes
+            section = .activity
+        case .replaced:
+            activity.kind = .replaced
             section = .activity
         }
     }

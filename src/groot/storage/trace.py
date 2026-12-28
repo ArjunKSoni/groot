@@ -26,6 +26,9 @@ from pathlib import Path
 from typing import Any
 
 from groot.domain.redact import redact, redact_text
+from groot.storage.database import upgrade
+from groot.storage.ids import next_id, renumbered
+from groot.storage.sync import by_age
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +70,13 @@ CREATE TABLE IF NOT EXISTS steps (
 );
 CREATE INDEX IF NOT EXISTS steps_request ON steps (request_id, id);
 """
+# Append-only, as in storage/database.py. Traces from before there were versions have the
+# first one's tables already.
+MIGRATIONS = (
+    _SCHEMA,
+    # Ids no other device gives, instead of a counter.
+    f"UPDATE steps SET id = {renumbered('at * 1000')};",
+)
 
 
 def open_trace_db(path: Path, *, read_only: bool = False) -> sqlite3.Connection:
@@ -80,7 +90,7 @@ def open_trace_db(path: Path, *, read_only: bool = False) -> sqlite3.Connection:
         conn.execute("PRAGMA synchronous=NORMAL")
         # What is deleted is overwritten, not only unlinked from its page.
         conn.execute("PRAGMA secure_delete=ON")
-        conn.executescript(_SCHEMA)
+        upgrade(conn, MIGRATIONS)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout=2000")
     return conn
@@ -290,8 +300,8 @@ def _apply(conn: sqlite3.Connection, op: str, args: tuple[Any, ...]) -> None:
             request_id, at, kind, name, status, duration_ms, detail = args
             conn.execute(
                 # Not for a request deleted while it ran: nothing would ever delete its steps.
-                "INSERT INTO steps (request_id, at, kind, name, status, duration_ms, detail) "
-                "SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 "
+                "INSERT INTO steps (request_id, at, kind, name, status, duration_ms, detail, id) "
+                "SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 "
                 "WHERE EXISTS (SELECT 1 FROM requests WHERE id = ?1)",
                 (
                     request_id,
@@ -301,6 +311,7 @@ def _apply(conn: sqlite3.Connection, op: str, args: tuple[Any, ...]) -> None:
                     status,
                     None if duration_ms is None else round(duration_ms),
                     _json(detail),
+                    next_id(),
                 ),
             )
         case "end":
@@ -324,12 +335,13 @@ def _apply(conn: sqlite3.Connection, op: str, args: tuple[Any, ...]) -> None:
             )
         case "purge":
             (cutoff,) = args
-            conn.execute(
-                "DELETE FROM steps WHERE request_id IN "
-                "(SELECT id FROM requests WHERE started_at < ?)",
-                (cutoff,),
-            )
-            conn.execute("DELETE FROM requests WHERE started_at < ?", (cutoff,))
+            with by_age(conn):
+                conn.execute(
+                    "DELETE FROM steps WHERE request_id IN "
+                    "(SELECT id FROM requests WHERE started_at < ?)",
+                    (cutoff,),
+                )
+                conn.execute("DELETE FROM requests WHERE started_at < ?", (cutoff,))
         case "clear":
             conn.execute("DELETE FROM steps")
             conn.execute("DELETE FROM requests")

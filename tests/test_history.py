@@ -192,7 +192,7 @@ async def test_a_confirmed_write_that_failed_is_shown_as_failed(tmp_path: Path) 
     async with hub(tmp_path / "profile.md") as tools:
         executor = ActionExecutor(tools, store, ttl=timedelta(minutes=30))
         await executor.confirm(action.id, now)
-        executor.reject(rejected.id, now)
+        await executor.reject(rejected.id, now)
 
         # Act
         (entry,) = await History(tools, WriteLog(conn), store).since(now - timedelta(days=1))

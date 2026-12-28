@@ -6,24 +6,28 @@ import json
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from groot.api.auth import read_token, require_token
 from groot.bootstrap import Services, open_services, talk_on_discord
 from groot.config import Settings
 from groot.core.actions import ActionError, ActionResult
 from groot.core.board import BoardView
+from groot.core.devices import DevicesView
 from groot.core.events import EventResult, JobName, Proposal, TimerEvent, UserMessage
 from groot.core.finished import FinishedWork
 from groot.core.history import HistoryEntry
-from groot.core.privacy import Kept
+from groot.core.lost import Lost
+from groot.core.privacy import Deletable, Kept
 from groot.core.scheduler import Scheduler, schedules_from
+from groot.core.sync import KeptText
 from groot.core.workspaces import FILE_BYTES
-from groot.errors import GrootError, ToolError
+from groot.errors import DeviceError, GrootError, ToolError
 
 type ServicesFactory = Callable[[Settings], AbstractAsyncContextManager[Services]]
 
@@ -40,6 +44,27 @@ class ActionOutcome(BaseModel):
 
 class NewFact(BaseModel):
     fact: str
+    # The name of the device it is about, if it is about one.
+    device: str = ""
+
+
+class DeviceCode(BaseModel):
+    """What lets one more device join: it holds a secret, so it is never logged or repeated."""
+
+    code: str
+
+
+class Joining(DeviceCode):
+    """`add` brings along what this device knows already, `replace` lets it go. Either way a
+    copy of it is kept for a while."""
+
+    how: Literal["add", "replace"] = "add"
+
+
+class DeviceOrder(BaseModel):
+    """The devices by their `here`, the first to become master first."""
+
+    order: list[str]
 
 
 class NewWorkspace(BaseModel):
@@ -57,6 +82,25 @@ class ComingQuestion(BaseModel):
     """Said when the user starts speaking: that a question is coming, never its words."""
 
     in_session: bool = False
+
+
+class HeardUser(BaseModel):
+    """How loud the user was heard on this device, never what they said: `called` by
+    Groot's name, `speaking` to it in a conversation, or `spoken` once they have ended.
+    With Voice ID on, then whether the voice that called was `recognized` or `refused`."""
+
+    how: Literal["called", "speaking", "spoken", "recognized", "refused"]
+    level: float = Field(ge=0, le=1)
+    # In the last how many seconds they said it.
+    within: float = Field(ge=0, le=3600)
+    # Whether it will say if it knows the voice.
+    checks: bool = False
+
+
+class WhoAnswers(BaseModel):
+    answer: bool
+    # Whether other devices are there at all.
+    others: bool
 
 
 class HistoryItem(BaseModel):
@@ -77,23 +121,42 @@ class HistoryItem(BaseModel):
         )
 
 
-def create_app(settings: Settings, services_factory: ServicesFactory = open_services) -> FastAPI:
+def create_app(
+    settings: Settings,
+    services_factory: ServicesFactory = open_services,
+    *,
+    restart: Callable[[], None] | None = None,
+) -> FastAPI:
+    """`restart` starts the service again, once what it read at its start has changed."""
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.api_token = read_token(settings.api_token_path)
         async with services_factory(settings) as services:
             app.state.services = services
             beside: list[asyncio.Task[None]] = []
+            group = services.group
+            group.restarts.how = restart
             if settings.scheduler_enabled:
+                log = services.request_log
                 scheduler = Scheduler(
-                    services.handler.handle, schedules_from(settings), settings.tz
+                    services.handler.handle,
+                    schedules_from(settings),
+                    settings.tz,
+                    leads=group.master.leads,
+                    shows=lambda: services.telling.enabled,
+                    ran=lambda job, since: log.ran_since(f"timer:{job}", since),
                 )
+                group.master.busy = lambda: scheduler.busy
                 beside.append(asyncio.create_task(scheduler.run()))
             if settings.discord_bot_token.get_secret_value():
-                beside.append(asyncio.create_task(talk_on_discord(settings, services)))
+                talk = partial(talk_on_discord, settings, services)
+                beside.append(asyncio.create_task(group.master.while_leading(talk)))
+            await group.start()
             try:
                 yield
             finally:
+                await group.close()
                 for task in beside:
                     task.cancel()
                 for task in beside:
@@ -168,6 +231,21 @@ def create_app(settings: Settings, services_factory: ServicesFactory = open_serv
         svc.handler.prepare(in_session=coming.in_session)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
+    @app.post("/voice/heard", dependencies=protected)
+    async def heard_user(heard: HeardUser, svc: Svc) -> WhoAnswers:
+        """Whether this device answers, or another one that is nearer to the user."""
+        nearest, others, answer = svc.nearest, bool(svc.group.devices.live()), True
+        match heard.how:
+            case "called":
+                answer = await nearest.called(heard.level, heard.within, checks=heard.checks)
+            case "speaking":
+                nearest.hears(heard.level)
+            case "spoken":
+                answer = nearest.goes_on(heard.level, heard.within)
+            case "recognized" | "refused" as how:
+                answer = await nearest.recognized(how == "recognized")
+        return WhoAnswers(answer=answer, others=others)
+
     @app.get("/actions", dependencies=protected)
     async def list_actions(svc: Svc) -> list[Proposal]:
         return [Proposal.of(a) for a in svc.actions.pending(now())]
@@ -184,7 +262,7 @@ def create_app(settings: Settings, services_factory: ServicesFactory = open_serv
     @app.post("/actions/{action_id}/reject", dependencies=protected)
     async def reject_action(action_id: str, svc: Svc) -> ActionOutcome:
         try:
-            result = svc.actions.reject(action_id, now())
+            result = await svc.actions.reject(action_id, now())
         except ActionError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
         svc.handler.decided(result, now())
@@ -262,7 +340,7 @@ def create_app(settings: Settings, services_factory: ServicesFactory = open_serv
     async def remember(body: NewFact, svc: Svc) -> dict[str, Any]:
         """Save a fact the user typed themselves."""
         try:
-            return await svc.memories.remember(body.fact)
+            return await svc.memories.remember(body.fact, body.device)
         except ToolError as exc:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
 
@@ -280,8 +358,9 @@ def create_app(settings: Settings, services_factory: ServicesFactory = open_serv
         return await svc.privacy.listing()
 
     @app.delete("/privacy/{kind}", dependencies=protected, status_code=status.HTTP_204_NO_CONTENT)
-    async def delete_kept(kind: Literal["journal", "trace"], svc: Svc) -> Response:
-        """Delete all past conversations, or the whole timeline."""
+    async def delete_kept(kind: Deletable, svc: Svc) -> Response:
+        """Delete all past conversations, the whole timeline, or what was put aside when this
+        device joined others."""
         try:
             await svc.privacy.delete(kind)
         except GrootError as exc:
@@ -397,6 +476,105 @@ def create_app(settings: Settings, services_factory: ServicesFactory = open_serv
             await svc.board.clear()
         except ToolError as exc:
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.get("/devices", dependencies=protected)
+    async def list_devices(svc: Svc) -> DevicesView:
+        """This device, the others and whether each is there, and who waits to be let in."""
+        view = await svc.group.listing()
+        return view.model_copy(update={"work": await svc.work.waiting()})
+
+    @app.put("/devices/order", dependencies=protected, status_code=status.HTTP_204_NO_CONTENT)
+    async def order_devices(body: DeviceOrder, svc: Svc) -> Response:
+        """In which order they become master."""
+        try:
+            svc.group.devices.set_order(body.order)
+        except DeviceError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.post("/devices/invitation", dependencies=protected)
+    async def invite_device(svc: Svc) -> DeviceCode:
+        """The code for adding a device, which works once and for ten minutes."""
+        try:
+            return DeviceCode(code=await svc.group.devices.invite())
+        except DeviceError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+
+    @app.post("/devices/join", dependencies=protected, status_code=status.HTTP_204_NO_CONTENT)
+    async def join_devices(body: Joining, request: Request, svc: Svc) -> Response:
+        """Joins the devices the code is from. Answers once the user has said yes or no over
+        there; a client that goes before then has given up."""
+        joining = asyncio.create_task(svc.group.sync.join(body.code, body.how))
+        try:
+            while not (await asyncio.wait({joining}, timeout=1))[0]:
+                if await request.is_disconnected():
+                    raise HTTPException(status.HTTP_409_CONFLICT, "nobody waits for this any more")
+            await joining
+        except DeviceError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+        finally:
+            joining.cancel()
+            await asyncio.wait({joining})
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.post("/devices/leave", dependencies=protected)
+    async def leave_devices(svc: Svc) -> dict[str, list[str]]:
+        """Takes this device away from the others: `not_told` names those out of reach."""
+        try:
+            return {"not_told": await svc.group.devices.leave()}
+        except DeviceError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+
+    @app.post(
+        "/devices/{device_id}/{answer}",
+        dependencies=protected,
+        status_code=status.HTTP_204_NO_CONTENT,
+    )
+    async def answer_newcomer(
+        device_id: str, answer: Literal["accept", "refuse"], svc: Svc
+    ) -> Response:
+        """Lets the device that waits in, or not."""
+        try:
+            svc.group.devices.decide(device_id, yes=answer == "accept")
+        except DeviceError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.delete("/devices/{device_id}", dependencies=protected)
+    async def remove_device(device_id: str, svc: Svc, lost: bool = False) -> Lost:
+        """Removes one of the others, for good. A `lost` one keeps what it has: the sign-ins
+        it has end, and keys that only the user can end are named."""
+        try:
+            return await svc.group.remove(device_id, lost=lost)
+        except DeviceError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+
+    @app.delete(
+        "/devices/work/{run_id}", dependencies=protected, status_code=status.HTTP_204_NO_CONTENT
+    )
+    async def drop_work(run_id: str, svc: Svc) -> Response:
+        """An agent run that waits for a device needn't happen any more."""
+        try:
+            await svc.work.drop(run_id)
+        except ToolError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.get("/replaced", dependencies=protected)
+    async def list_replaced(svc: Svc) -> list[KeptText]:
+        """What a later change on another device replaced, the latest first."""
+        return svc.group.sync.kept()
+
+    @app.post(
+        "/replaced/{kept_id}/back", dependencies=protected, status_code=status.HTTP_204_NO_CONTENT
+    )
+    async def put_back(kept_id: str, svc: Svc) -> Response:
+        """Puts such a text back in the place it had."""
+        try:
+            await svc.group.sync.put_back(kept_id)
+        except DeviceError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.get("/tools", dependencies=protected)
