@@ -588,28 +588,29 @@ def build_devices(settings: Settings, conn: sqlite3.Connection) -> Devices:
 async def talk_on_discord(settings: Settings, services: Services) -> None:
     """The user's chat with Groot on Discord, for as long as the service runs. Whatever
     goes wrong with it stays in it: the rest of Groot goes on."""
-    # Loaded only by those who use it: it brings an HTTP client of its own.
-    from groot.integrations.discord.bot import DiscordBot
-
-    bot = DiscordBot(settings.discord_bot_token.get_secret_value(), settings.discord_seen_path)
-    chat = Chat(
-        services.handler,
-        services.actions,
-        services.finished,
-        bot,
-        tz=settings.tz,
-        client="discord",
-    )
-    telling = asyncio.create_task(chat.tell_finished())
     try:
-        await bot.run(chat)
+        # Loaded only by those who use it: it brings an HTTP client of its own.
+        from groot.integrations.discord.bot import DiscordBot
+
+        bot = DiscordBot(settings.discord_bot_token.get_secret_value(), settings.discord_seen_path)
+        chat = Chat(
+            services.handler,
+            services.actions,
+            services.finished,
+            bot,
+            tz=settings.tz,
+            client="discord",
+        )
+        telling = asyncio.create_task(chat.tell_finished())
+        try:
+            await bot.run(chat)
+        finally:
+            telling.cancel()
+            await asyncio.gather(telling, return_exceptions=True)
     except ChatError as exc:
         log.error("Discord is off until Groot restarts: %s", exc)
     except Exception:
         log.exception("Discord is off until Groot restarts")
-    finally:
-        telling.cancel()
-        await asyncio.gather(telling, return_exceptions=True)
 
 
 def _why_none_run(settings: Settings, sandbox: Sandbox | None) -> str:

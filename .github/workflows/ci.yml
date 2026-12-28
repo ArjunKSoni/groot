@@ -38,6 +38,8 @@ jobs:
         run: git ls-files -z '*.sh' | xargs -0 -n1 bash -n
       - name: Check types
         run: uv run --no-sync mypy
+      - name: Check types on the Python of older phones
+        run: uv run --no-sync mypy --python-version 3.11 src/groot clients/android/src/main/python
       - name: Build the source distribution and wheel
         run: uv build
 

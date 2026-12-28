@@ -2,7 +2,7 @@
 
 import fcntl
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -18,9 +18,10 @@ def exclusively(path: Path) -> Iterator[None]:
         yield
 
 
-def write_private(path: Path, text: str) -> None:
+def write_private(path: Path, text: str, check: Callable[[Path], None] | None = None) -> None:
     """Replaces the file at once, for its owner only from the first byte. When it can't be
-    written whole, or the power goes, the old one is still there. A link stays one."""
+    written whole, or the power goes, the old one is still there. A link stays one. `check`
+    is given the new one before it counts, and raises to keep the old one."""
     path = path.resolve()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as file:
@@ -30,6 +31,8 @@ def write_private(path: Path, text: str) -> None:
             file.flush()
             os.fsync(file.fileno())
             file.close()
+            if check is not None:
+                check(draft)
             draft.replace(path)
         except BaseException:
             draft.unlink(missing_ok=True)

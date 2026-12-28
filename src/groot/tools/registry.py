@@ -25,7 +25,6 @@ import tomllib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from typing import Any, Literal, Self
 from urllib.parse import urlsplit
 
@@ -34,7 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from groot.config import LOOPBACK_HOSTS
 from groot.domain.permissions import PermissionLevel
 from groot.errors import ConfigError
-from groot.storage.files import exclusively
+from groot.storage.files import exclusively, write_private
 
 SERVER_NAME = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
 # Environment variable and HTTP header names a server you add may be given.
@@ -319,14 +318,11 @@ def save_registry(registry: Registry, added_path: Path) -> None:
 
 def save_added(added: Iterable[ServerSpec], disabled: Iterable[str], added_path: Path) -> None:
     """Writes your servers and what is off, owner-only, checked before replacing the file."""
-    added_path.parent.mkdir(parents=True, exist_ok=True)
-    text = _HEADER + _toml(added, disabled)
-    with NamedTemporaryFile(mode="w", dir=added_path.parent, delete_on_close=False) as file:
-        file.write(text)
-        file.close()
-        candidate = Path(file.name)
+
+    def check(candidate: Path) -> None:
         load_servers(candidate, added=True)
-        candidate.replace(added_path)
+
+    write_private(added_path, _HEADER + _toml(added, disabled), check)
 
 
 def _read(path: Path) -> dict[str, Any]:

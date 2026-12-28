@@ -14,18 +14,22 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+from packaging.specifiers import SpecifierSet
+from packaging.utils import canonicalize_name
+
 ROOT = Path(__file__).resolve().parents[2]
 ANDROID = ROOT / "clients/android"
 BUILD = ROOT / ".tools/android"
 VENV = ROOT / ".venv"
+# Libraries with parts that have to be compiled for the phone, from the sources uv.lock names:
+# native.sh does those in Rust, ffi.sh those in C. Others with such parts work without them.
+COMPILED = ("pydantic-core", "jiter", "rpds-py", "cryptography", "cffi", "audioop-lts")
 TARGETS = {
     "arm64": {
         "abi": "arm64-v8a",
         "python": "3.13",
         "chaquopy": "3.13.16-0",
         "target_sha256": "fae8cfd4d3910b6f978b22279fe820c0c6ba49d0ea20f7b106aa6130f1c8f355",
-        "native_script": "native.sh",
-        "ffi_script": "ffi.sh",
         "extension_suffix": ".cpython-313-aarch64-linux-android.so",
         "iroh_entry": "jni/arm64-v8a/libiroh_ffi.so",
     },
@@ -34,8 +38,6 @@ TARGETS = {
         "python": "3.11",
         "chaquopy": "3.11.17-0",
         "target_sha256": "7516b90fcb8a5a2df70e5f9899aab7e63fa43efa0455c3ba7b846ae54d70ee2c",
-        "native_script": "native.sh",
-        "ffi_script": "ffi.sh",
         "extension_suffix": ".cpython-311.so",
         "iroh_entry": "jni/armeabi-v7a/libiroh_ffi.so",
     },
@@ -53,6 +55,18 @@ def download(url: str, destination: Path, sha256: str) -> None:
         raise SystemExit(f"SHA-256 check failed for {destination.name}")
 
 
+def unpack(archive: Path) -> None:
+    """Unpacks a source once, so that what is compiled already stays so. The scripts take
+    whatever version is there, so there is only ever one."""
+    directory = BUILD / archive.name.removesuffix(".tar.gz")
+    for other in BUILD.glob(f"{directory.name.rsplit('-', 1)[0]}-*"):
+        if other.is_dir() and other != directory:
+            shutil.rmtree(other)
+    if not directory.exists():
+        with tarfile.open(archive) as bundle:
+            bundle.extractall(BUILD, filter="data")
+
+
 def main(variant: str) -> None:
     if variant not in TARGETS:
         raise SystemExit(f"unknown Android runtime {variant!r}; choose one of {', '.join(TARGETS)}")
@@ -62,25 +76,14 @@ def main(variant: str) -> None:
     build = BUILD / variant
     build.mkdir(parents=True, exist_ok=True)
 
-    packages = tomllib.loads((ROOT / "uv.lock").read_text())["package"]
-    for package in packages:
-        if package["name"] not in {"pydantic-core", "jiter", "rpds-py", "cryptography"}:
-            continue
-        archive = package["sdist"]
-        name = archive["url"].rsplit("/", 1)[1]
-        source = BUILD / name
-        if not source.exists():
-            with (
-                urllib.request.urlopen(urllib.request.Request(archive["url"])) as response,
-                source.open("wb") as output,
-            ):
-                shutil.copyfileobj(response, output)
-        if "sha256:" + hashlib.sha256(source.read_bytes()).hexdigest() != archive["hash"]:
-            raise SystemExit(f"Locked source hash failed for {package['name']}")
-        directory = BUILD / package["name"]
-        if not directory.exists():
-            with tarfile.open(source) as bundle:
-                bundle.extractall(BUILD, filter="data")
+    locked = {
+        entry["name"]: entry for entry in tomllib.loads((ROOT / "uv.lock").read_text())["package"]
+    }
+    for name in COMPILED:
+        archive = locked[name]["sdist"]
+        file = archive["url"].rsplit("/", 1)[1]
+        download(archive["url"], BUILD / file, archive["hash"].removeprefix("sha256:"))
+        unpack(BUILD / file)
 
     android_home = Path(os.environ.get("ANDROID_HOME", Path.home() / "Library/Android/sdk"))
     ndk_home = Path(os.environ.get("ANDROID_NDK_HOME", android_home / "ndk/27.1.12297006"))
@@ -100,22 +103,18 @@ def main(variant: str) -> None:
             archive.extractall(python_target)
 
     iroh = BUILD / "iroh.aar"
-    if not iroh.exists():
-        download(
-            "https://repo.maven.apache.org/maven2/computer/iroh/iroh-android/2.0.0/iroh-android-2.0.0.aar",
-            iroh,
-            "e0d3c4b550eafa95e41f88e2d64787c0c4f59b20184e380b662d3e10974d6b28",
-        )
+    download(
+        "https://repo.maven.apache.org/maven2/computer/iroh/iroh-android/2.0.0/iroh-android-2.0.0.aar",
+        iroh,
+        "e0d3c4b550eafa95e41f88e2d64787c0c4f59b20184e380b662d3e10974d6b28",
+    )
     libffi = BUILD / "libffi-3.4.8.tar.gz"
-    if not libffi.exists():
-        download(
-            "https://distfiles.macports.org/libffi/libffi-3.4.8.tar.gz",
-            libffi,
-            "bc9842a18898bfacb0ed1252c4febcc7e78fa139fd27fdc7a3e30d9d9356119b",
-        )
-    if not (BUILD / "libffi-3.4.8/configure").exists():
-        with tarfile.open(libffi) as archive:
-            archive.extractall(BUILD, filter="data")
+    download(
+        "https://distfiles.macports.org/libffi/libffi-3.4.8.tar.gz",
+        libffi,
+        "bc9842a18898bfacb0ed1252c4febcc7e78fa139fd27fdc7a3e30d9d9356119b",
+    )
+    unpack(libffi)
 
     env = {
         **os.environ,
@@ -134,12 +133,8 @@ def main(variant: str) -> None:
         "GROOT_ANDROID_VARIANT": variant,
     }
     env["PATH"] = f"{VENV / 'bin'}:{cargo_home / 'bin'}:{env['PATH']}"
-    subprocess.run(
-        ["bash", str(ANDROID / str(target["native_script"]))], cwd=build, env=env, check=True
-    )
-    subprocess.run(
-        ["bash", str(ANDROID / str(target["ffi_script"]))], cwd=build, env=env, check=True
-    )
+    for script in ("native.sh", "ffi.sh"):
+        subprocess.run(["bash", str(ANDROID / script)], cwd=build, env=env, check=True)
 
     generated = ANDROID / "generated" / variant / "python"
     shutil.rmtree(generated.parent, ignore_errors=True)
@@ -153,6 +148,8 @@ def main(variant: str) -> None:
         "cryptography/hazmat/bindings/_rust.abi3.so": compiled / "libcryptography_rust.so",
         "_cffi_backend.so": build / "_cffi_backend.so",
     }
+    if (audioop := build / "_audioop.so").exists():
+        native_files["audioop/_audioop.so"] = audioop
     for relative, source in native_files.items():
         destination = generated / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -163,8 +160,6 @@ def main(variant: str) -> None:
         destination.write_bytes(archive.read(str(target["iroh_entry"])))
 
     site = VENV / "lib/python3.13/site-packages"
-    lock = tomllib.loads((ROOT / "uv.lock").read_text())
-    locked = {entry["name"]: entry for entry in lock["package"]}
     needed: set[str] = set()
     pending = ["groot", "certifi"]
     while pending:
@@ -182,8 +177,12 @@ def main(variant: str) -> None:
             {"pydantic-monty", "pydantic-monty-client", "pydantic-monty-runtime"}
         )
     for distribution in importlib.metadata.distributions(path=[str(site)]):
-        name = distribution.metadata["Name"].lower().replace("_", "-")
+        name = canonicalize_name(distribution.metadata["Name"])
         if name not in needed or name == "groot":
+            continue
+        # One that is only for a newer Python stands in for what this one still has.
+        needs = SpecifierSet(distribution.metadata.get("Requires-Python", ""))
+        if not needs.contains(python_version):
             continue
         for item in distribution.files or ():
             path = Path(str(item))

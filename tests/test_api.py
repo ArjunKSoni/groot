@@ -841,6 +841,22 @@ def test_the_chat_starts_with_the_service_once_a_bot_is_set_up(
     assert bool(begun) is starts
 
 
+def test_a_chat_that_cannot_be_loaded_says_so_in_the_log(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Arrange
+    monkeypatch.setitem(sys.modules, "groot.integrations.discord.bot", None)
+    settings = settings.model_copy(update={"discord_bot_token": SecretStr("token")})
+
+    # Act
+    with build_client(settings, ScriptedProvider(settings, [text_turn("pong!")])) as test_client:
+        response = test_client.post("/events", json={"text": "ping?"}, headers=auth(settings))
+
+    # Assert
+    assert response.json()["answer"] == "pong!"
+    assert "Discord is off until Groot restarts" in caplog.text
+
+
 @pytest.mark.parametrize(
     ("problem", "logged"),
     [

@@ -233,7 +233,8 @@ The phone runs this same `src/groot` inside the app (`docs/android.md`), so ther
 no `config/`, prompt, rule, setting or check is written again in Kotlin, and what an app does goes through the same
 routes and `groot` commands as the Mac's. What only a phone has is in `integrations/android.py`, the one module
 that reaches the app, and `Phone.kt` is all it can call. Ask `on_android()` (`machine.py`) only where the machine
-itself differs: no programs to start, no Mac, one process. The package must run on Python 3.11, for older phones.
+itself differs: no programs to start, no Mac, one process. The package must run on Python 3.11,
+for older phones: the second `mypy` below finds what 3.11 hasn't got.
 
 ### Workspace And Delegation
 
@@ -363,6 +364,7 @@ fix the cause. Remove unused code instead of commenting it out.
 uv run pytest
 uv run ruff check . && uv run ruff format --check .
 uv run mypy
+uv run mypy --python-version 3.11 src/groot clients/android/src/main/python
 ```
 
 Tests never call a real model or Google: use `ScriptedProvider` from

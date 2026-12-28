@@ -1,4 +1,5 @@
 #!/bin/bash
+# Cross-compile the requirements written in C for the selected Chaquopy variant.
 set -euo pipefail
 abi="${GROOT_ANDROID_ABI:?}"
 python_version="${GROOT_ANDROID_PYTHON:?}"
@@ -27,3 +28,11 @@ fi
     "${GROOT_ANDROID_SOURCE_ROOT:?}"/cffi-*/src/c/_cffi_backend.c \
     "$prefix/lib/libffi.a" -L"$python_root/jniLibs/$abi" -l"python$python_version" -ldl \
     -Wl,-z,max-page-size=16384 -o "$build_root/_cffi_backend.so"
+
+# Python had this one itself until 3.13.
+if [[ "$python_version" != 3.11 ]]; then
+    "$cc" -shared -O2 -fPIC -I"$python_root/include/python$python_version" \
+        "${GROOT_ANDROID_SOURCE_ROOT:?}"/audioop_lts-*/audioop/_audioop.c \
+        -L"$python_root/jniLibs/$abi" -l"python$python_version" \
+        -Wl,-z,max-page-size=16384 -o "$build_root/_audioop.so"
+fi
