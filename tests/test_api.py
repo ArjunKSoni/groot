@@ -164,6 +164,7 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
             )
             yield Services(
                 handler=EventHandler(s, agent, log, jobs, finished=finished),
+                provider=provider,
                 request_log=log,
                 actions=ActionExecutor(hub, store, ttl=timedelta(minutes=30)),
                 todos=TodoList(hub),

@@ -319,6 +319,30 @@ def create_app(
         """The reminders still to come, soonest first."""
         return await svc.reminders.upcoming()
 
+    @app.get("/phone/reminders", dependencies=protected)
+    async def phone_reminders(svc: Svc) -> list[dict[str, Any]]:
+        """The upcoming reminders with their machine-readable due times."""
+        return await svc.reminders.upcoming()
+
+    @app.post("/phone/reminders/{reminder_id}/delivered", dependencies=protected)
+    async def phone_reminder_delivered(reminder_id: str, svc: Svc) -> Response:
+        """Records a reminder shown by this phone's exact alarm."""
+        try:
+            await svc.reminders.delivered(reminder_id)
+        except ToolError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.post("/phone/chatgpt-sign-in/complete", dependencies=protected)
+    async def phone_chatgpt_sign_in_complete(svc: Svc) -> Response:
+        """Selects this phone's own ChatGPT sign-in after its browser flow succeeds."""
+        from groot.llm.chatgpt import ChatGPTProvider
+
+        if not isinstance(svc.provider, ChatGPTProvider):
+            raise HTTPException(status.HTTP_409_CONFLICT, "ChatGPT is not the selected model.")
+        svc.provider.use_device_sign_in(settings.chatgpt_device_auth_path)
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
     @app.delete(
         "/reminders/{reminder_id}",
         dependencies=protected,

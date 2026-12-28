@@ -62,6 +62,7 @@ MAC_ONLY = {
     "notify_channel": {"macos"},
 }
 LINUX_ONLY = {"notify_channel": {"linux"}}
+ANDROID_ONLY = {"notify_channel": {"android"}}
 
 
 def _choices(name: str) -> list[str]:
@@ -74,8 +75,13 @@ def _choices(name: str) -> list[str]:
     else:
         annotation = Settings.model_fields[name].annotation
         every = [str(c) for c in get_args(annotation)] if get_origin(annotation) is Literal else []
-    elsewhere = (LINUX_ONLY if sys.platform == "darwin" else MAC_ONLY).get(name, set())
-    return [choice for choice in every if choice not in elsewhere]
+    if sys.platform == "darwin":
+        unavailable = LINUX_ONLY.get(name, set()) | ANDROID_ONLY.get(name, set())
+    elif sys.platform == "android":
+        unavailable = MAC_ONLY.get(name, set()) | LINUX_ONLY.get(name, set())
+    else:
+        unavailable = MAC_ONLY.get(name, set()) | ANDROID_ONLY.get(name, set())
+    return [choice for choice in every if choice not in unavailable]
 
 
 # How long Settings waits on one provider or device list before going without it.

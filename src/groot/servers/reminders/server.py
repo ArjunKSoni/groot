@@ -32,6 +32,7 @@ def build_server(store: ReminderStore, *, tz: ZoneInfo, retention: timedelta) ->
             "id": reminder.id,
             "text": reminder.text,
             "at": f"{reminder.due_at.astimezone(tz):%a %d %b %Y %H:%M}",
+            "due_at": reminder.due_at.astimezone(tz).isoformat(),
         }
         if reminder.workspace_ref:
             item["workspace_ref"] = reminder.workspace_ref

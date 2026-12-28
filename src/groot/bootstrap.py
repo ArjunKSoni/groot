@@ -60,6 +60,7 @@ from groot.llm import chatgpt_auth
 from groot.llm.base import BaseLLMProvider, StructuredModel
 from groot.llm.openai_compatible import local_text_provider
 from groot.llm.registry import build_provider, build_writer
+from groot.notify.base import Notifier
 from groot.notify.registry import build_notifiers
 from groot.servers.reminders.store import ReminderStore
 from groot.servers.tasks.store import TaskStore
@@ -81,6 +82,7 @@ from groot.storage.this_device import this_device
 from groot.storage.trace import NO_TRACE, Trace, TraceLog, TraceLogHandler
 from groot.storage.writes import WriteLog
 from groot.tools import oauth
+from groot.tools.connect import LocalServerFactory
 from groot.tools.hub import ToolHub
 from groot.tools.known import KnownTools
 from groot.tools.registry import ServerSpec, load_registry
@@ -92,6 +94,7 @@ log = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class Services:
     handler: EventHandler
+    provider: BaseLLMProvider
     request_log: RequestLog
     actions: ActionExecutor
     todos: TodoList
@@ -112,7 +115,11 @@ class Services:
 
 @asynccontextmanager
 async def open_hub(
-    settings: Settings, renewals: Renewals | None = None, known: KnownTools | None = None
+    settings: Settings,
+    renewals: Renewals | None = None,
+    known: KnownTools | None = None,
+    *,
+    local: LocalServerFactory | None = None,
 ) -> AsyncIterator[ToolHub]:
     """`known`: the tools of servers that don't work here, if other devices run them."""
     registry = load_registry(settings.servers_file, settings.added_servers_path)
@@ -123,6 +130,7 @@ async def open_hub(
         renewals=renewals or beside_the_service(settings),
         here=this_device(settings.data_dir),
         known=known,
+        local=local,
     ) as hub:
         for name, reason in hub.problems.items():
             # Names and reasons only: never a server's env or headers.
@@ -216,7 +224,13 @@ def open_journal(settings: Settings, env: Path) -> Iterator[Journal | None]:
 
 
 @asynccontextmanager
-async def open_services(settings: Settings, env: Path | None = None) -> AsyncIterator[Services]:
+async def open_services(
+    settings: Settings,
+    env: Path | None = None,
+    *,
+    servers: LocalServerFactory | None = None,
+    banners: Notifier | None = None,
+) -> AsyncIterator[Services]:
     """`env` is the file the settings were read from, which more devices take apart."""
     env = env or settings.data_dir / ".env"
     conn = connect(settings.db_path)
@@ -224,7 +238,9 @@ async def open_services(settings: Settings, env: Path | None = None) -> AsyncIte
         group = build_group(settings, conn, env)
         known = KnownTools(settings.known_tools_path)
         async with (
-            open_hub(settings, group.sign_ins, known if group.devices.others() else None) as hub,
+            open_hub(
+                settings, group.sign_ins, known if group.devices.others() else None, local=servers
+            ) as hub,
             open_sandbox(settings, hub) as sandbox,
             AsyncExitStack() as stack,
         ):
@@ -250,7 +266,7 @@ async def open_services(settings: Settings, env: Path | None = None) -> AsyncIte
                     group.devices,
                     presence,
                     finished,
-                    here=here,
+                    here=banners or here,
                     once=chat_app,
                     where=settings.notify_where,
                     chosen=settings.notify_device_names,
@@ -370,6 +386,7 @@ async def open_services(settings: Settings, env: Path | None = None) -> AsyncIte
                 group.sync.changed = Synced(settings, env, hub, board, agent, work, group.restarts)
                 yield Services(
                     handler=handler,
+                    provider=provider,
                     telling=notifier,
                     request_log=request_log,
                     actions=ActionExecutor(

@@ -26,6 +26,8 @@ by typing, from a Mac, Linux, a terminal, or your phone through Discord.
 - **Any model.** Claude, OpenAI, your ChatGPT or Claude plan, or a compatible server of your own.
 - **Extensible.** Add any MCP server, with a permission level you set for each tool.
 
+Android work is in progress in [`clients/android`](clients/android/) with its [build and feature guide](docs/android.md).
+
 ## Features
 
 | | Try | Guide |

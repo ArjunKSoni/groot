@@ -30,7 +30,7 @@ from groot.domain.signins import Renewals
 from groot.errors import AuthError, ConfigError, ToolError
 from groot.llm.base import ImageInput, ToolSpec
 from groot.tools import oauth
-from groot.tools.connect import ClientTarget, client_target, open_client, reason
+from groot.tools.connect import ClientTarget, LocalServerFactory, client_target, open_client, reason
 from groot.tools.elsewhere import Elsewhere
 from groot.tools.known import KnownTool, KnownTools
 from groot.tools.link import Link
@@ -90,7 +90,7 @@ _RUNS_UNASKED = frozenset({PermissionLevel.READ, PermissionLevel.PRIVATE_WRITE})
 class ToolHub:
     def __init__(
         self,
-        servers: Sequence[tuple[ServerSpec, ClientTarget]],
+        servers: Sequence[tuple[ServerSpec, ClientTarget | None]],
         *,
         auth_dir: Path | None = None,
         google: GoogleSigner | None = None,
@@ -132,8 +132,9 @@ class ToolHub:
         renewals: Renewals | None = None,
         here: str = "",
         known: KnownTools | None = None,
+        local: LocalServerFactory | None = None,
     ) -> Self:
-        servers = [(spec, client_target(spec)) for spec in specs]
+        servers = [(spec, client_target(spec, local)) for spec in specs]
         return cls(
             servers, auth_dir=auth_dir, google=google, renewals=renewals, here=here, known=known
         )
@@ -145,6 +146,10 @@ class ToolHub:
                     raise ConfigError(f"{spec.name!r} is reached only by {spec.behind!r}")
                 if spec.only_on and spec.only_on != self._here:
                     self._list_away(spec, "it runs on another of your devices")
+                    continue
+                if target is None:
+                    if not self._list_away(spec, "commands cannot run here"):
+                        self.problems[spec.name] = "commands cannot run here"
                     continue
                 if spec.added:
                     await self._connect_added(spec, target)

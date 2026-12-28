@@ -28,7 +28,7 @@ SHARED_SETTINGS = "settings.env"
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 
 # Banners on the machine Groot runs on. Discord needs no selecting: it is told once connected.
-NOTIFY_CHANNELS = ("macos", "linux")
+NOTIFY_CHANNELS = ("macos", "linux", "android")
 # Channels Groot no longer has: an .env from before still names them.
 _FORMER_CHANNELS = frozenset({"telegram", "discord"})
 
@@ -929,6 +929,11 @@ class Settings(BaseSettings):
     def chatgpt_auth_path(self) -> Path:
         """The ChatGPT sign-in: tokens read by the ChatGPT adapter alone."""
         return self.data_dir / "chatgpt-auth.json"
+
+    @property
+    def chatgpt_device_auth_path(self) -> Path:
+        """A ChatGPT sign-in kept on this device and never included in sync."""
+        return self.data_dir / "chatgpt-device-auth.json"
 
     @property
     def mcp_auth_dir(self) -> Path:

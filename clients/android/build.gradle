@@ -1,0 +1,61 @@
+plugins {
+    id 'com.android.application' version '8.12.0'
+    id 'org.jetbrains.kotlin.android' version '2.2.0'
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.2.0'
+    id 'com.chaquo.python' version '17.2.0'
+}
+
+android {
+    namespace 'dev.groot.android'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'dev.groot.android'
+        minSdk 33
+        targetSdk 36
+        versionCode 1
+        versionName '0.1'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets.main.jniLibs.srcDir 'generated/jniLibs'
+}
+
+chaquopy {
+    defaultConfig {
+        version = "3.13"
+        buildPython("../../.venv/bin/python")
+        extractPackages("certifi", "groot_config", "jsonschema_specifications")
+    }
+    sourceSets {
+        main {
+            srcDir "../../src"
+            srcDir "generated/python"
+        }
+    }
+}
+
+dependencies {
+    implementation platform('androidx.compose:compose-bom:2025.08.01')
+    implementation 'androidx.activity:activity-compose:1.11.0'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.ui:ui-tooling-preview'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.9.3'
+    implementation 'androidx.core:core-ktx:1.17.0'
+    implementation 'com.google.android.material:material:1.13.0'
+    implementation 'com.google.zxing:core:3.5.3'
+    implementation files('libs/iroh-android-2.0.0.aar')
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20250517'
+}
+
+tasks.named("preBuild") {
+    doFirst {
+        if (!file("generated/python/pydantic_core/_pydantic_core.so").exists()) {
+            throw new GradleException("Run uv run --frozen clients/android/prepare.py first.")
+        }
+    }
+}

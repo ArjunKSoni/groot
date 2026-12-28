@@ -24,3 +24,11 @@ class ReminderList:
         """Cancel one, and with it every time it would repeat. Raises ToolError when
         there is no such reminder to come."""
         await self._hub.call_user_json(CANCEL_TOOL, {"reminder_id": reminder_id})
+
+    async def delivered(self, reminder_id: str) -> None:
+        """Record a reminder that this device showed from its own alarm."""
+        from groot.core.jobs.reminders import REMINDERS
+
+        await self._hub.call_internal_json(
+            REMINDERS.done_tool, {REMINDERS.ids_argument: [reminder_id]}
+        )

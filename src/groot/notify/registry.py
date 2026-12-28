@@ -74,6 +74,10 @@ def _channel(name: str, settings: Settings) -> Notifier:
             )
         case "linux":
             return LinuxNotifier(Reader(settings))
+        case "android":
+            from groot.notify.android import AndroidNotifier
+
+            return AndroidNotifier()
         case "discord":
             return DiscordNotifier(settings.discord_bot_token.get_secret_value())
         case _:

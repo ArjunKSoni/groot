@@ -410,6 +410,9 @@ Local only, and every route except `/health` needs the bearer token from
 | `POST /todos/{todo_id}/done` | Mark one done. |
 | `GET /reminders` | Reminders still to come. |
 | `DELETE /reminders/{reminder_id}` | Cancel one, with all its repeats. |
+| `GET /phone/reminders` | Reminders due on this phone, for local alarm scheduling. |
+| `POST /phone/reminders/{reminder_id}/delivered` | Record that this phone delivered a reminder notification. |
+| `POST /phone/chatgpt-sign-in/complete` | Store a ChatGPT sign-in owned by this device. |
 | `GET /memory` | What Groot has learned about you. |
 | `POST /memory` | Save a fact you typed (`fact`). |
 | `DELETE /memory/{fact_id}` | Forget one. |

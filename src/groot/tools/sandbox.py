@@ -22,17 +22,12 @@ from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, files
 from pathlib import Path
 from types import TracebackType
-from typing import Self
-
-from pydantic_monty import (
-    AsyncMonty,
-    CollectString,
-    MontyCrashedError,
-    MontyError,
-    ResourceLimits,
-)
+from typing import TYPE_CHECKING, Self
 
 from groot.errors import ConfigError
+
+if TYPE_CHECKING:
+    from pydantic_monty import AsyncMonty, ResourceLimits
 
 # A run's own limits. Time spent waiting for a tool doesn't count as its own. Monty is a
 # slow Python: going through a few thousand rows takes it several seconds.
@@ -99,6 +94,10 @@ class Sandbox:
 
     async def __aenter__(self) -> Self:
         try:
+            from pydantic_monty import AsyncMonty, MontyError
+        except ImportError as exc:
+            raise ConfigError("the sandbox is not installed here") from exc
+        try:
             self._pool = await self._stack.enter_async_context(
                 AsyncMonty(
                     binary_path=_launcher(self._folder),
@@ -125,6 +124,8 @@ class Sandbox:
 
     async def run(self, code: str, functions: Functions) -> Finished:
         """Run `code`, answering its calls to `functions`. Never raises for what the code does."""
+        from pydantic_monty import CollectString, MontyCrashedError, MontyError
+
         assert self._pool is not None  # entered
         printed = CollectString(max_bytes=PRINTED_BYTES)
         calls: set[asyncio.Future[object]] = set()
@@ -162,7 +163,7 @@ class Sandbox:
         return Finished(value, printed.output)
 
 
-def _told(exc: MontyError) -> str:
+def _told(exc: Exception) -> str:
     """The traceback, as Python shows it: what the model needs to fix the code."""
     display = getattr(exc, "display", None)
     return str(display() if display is not None else exc)

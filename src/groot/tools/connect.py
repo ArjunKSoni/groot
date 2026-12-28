@@ -6,9 +6,10 @@ its headers are handled the same way everywhere.
 """
 
 import os
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
+from typing import overload
 
 import httpx2
 from mcp import Client, StdioServerParameters
@@ -25,7 +26,22 @@ type ClientTarget = MCPServer | StdioServerParameters | str
 READ_TIMEOUT = 300.0
 
 
-def client_target(spec: ServerSpec) -> ClientTarget:
+type LocalServerFactory = Callable[[ServerSpec], MCPServer]
+
+
+@overload
+def client_target(spec: ServerSpec, local: None = None) -> ClientTarget: ...
+
+
+@overload
+def client_target(spec: ServerSpec, local: LocalServerFactory) -> ClientTarget | None: ...
+
+
+def client_target(spec: ServerSpec, local: LocalServerFactory | None = None) -> ClientTarget | None:
+    """Without subprocesses, only shipped modules can run here. A user command
+    stays in the registry for handoff to a device where it works."""
+    if local is not None and spec.url is None:
+        return None if spec.added else local(spec)
     stdio = spec.stdio_command()
     if stdio is None:
         assert spec.url is not None  # ServerSpec guarantees exactly one target

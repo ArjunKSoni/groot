@@ -1,14 +1,17 @@
 """Run the rules server over stdio: `python -m groot.servers.rules`."""
 
+from contextlib import ExitStack
+
+from mcp.server.mcpserver import MCPServer
+
 from groot.config import Settings
 from groot.servers.rules.server import build_server
 from groot.servers.rules.sources import build_sources
 
 
-def main() -> None:
-    settings = Settings()
+def create(settings: Settings, stack: ExitStack) -> MCPServer:
     sources = build_sources(settings)
-    build_server(
+    return build_server(
         tz=settings.tz,
         calendar=sources.calendar,
         mail=sources.mail,
@@ -16,7 +19,12 @@ def main() -> None:
         holds=sources.holds,
         events=sources.events,
         sender=sources.sender,
-    ).run("stdio")
+    )
+
+
+def main() -> None:
+    with ExitStack() as stack:
+        create(Settings(), stack).run("stdio")
 
 
 if __name__ == "__main__":
