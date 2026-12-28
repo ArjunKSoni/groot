@@ -11,20 +11,21 @@ import secrets
 import time
 import webbrowser
 from dataclasses import dataclass
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import urlencode
 
 import anyio
 import httpx2
 
+from groot.callback import wait_for_callback
 from groot.errors import AuthError
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 CALLBACK_PATH = "/oauth2/callback"
+LOGIN_HINT = "sign in under Settings → MCP Servers, or run `groot google-login`"
 
 CALENDAR_READ = "https://www.googleapis.com/auth/calendar.events.readonly"
 GMAIL_READ = "https://www.googleapis.com/auth/gmail.readonly"
@@ -113,28 +114,9 @@ def login(
 
 
 def _wait_for_code(port: int, expected_state: str) -> str:
-    received: dict[str, str] = {}
-
-    class Callback(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:
-            parsed = urlparse(self.path)
-            params = {k: v[0] for k, v in parse_qs(parsed.query).items()}
-            ok = parsed.path == CALLBACK_PATH and params.get("state") == expected_state
-            if ok:
-                received.update(params)
-            self.send_response(200 if ok else 400)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.end_headers()
-            message = "Signed in. You can close this tab." if ok else "Unexpected request."
-            self.wfile.write(message.encode())
-
-        def log_message(self, format: str, *args: object) -> None:
-            return  # keep the authorization code out of the terminal
-
-    with HTTPServer(("127.0.0.1", port), Callback) as server:
-        while not received:
-            server.handle_request()
-
+    received = wait_for_callback(
+        port, CALLBACK_PATH, lambda given: given.get("state") == expected_state
+    )
     if "error" in received:
         raise AuthError(f"Google sign-in failed: {received['error']}")
     if "code" not in received:
@@ -178,9 +160,9 @@ class GoogleTokenStore:
         try:
             data: dict[str, Any] = json.loads(self._path.read_text())
         except FileNotFoundError:
-            raise AuthError("not signed in to Google; run `groot google-login`") from None
+            raise AuthError(f"not signed in to Google; {LOGIN_HINT}") from None
         if "refresh_token" not in data:
-            raise AuthError(f"{self._path} has no refresh token; run `groot google-login`")
+            raise AuthError(f"the Google sign-in has no refresh token; {LOGIN_HINT}")
         return data
 
 

@@ -110,7 +110,8 @@ groot timeline --outputs     # what each tool returned
 The other tabs are `groot todos`, `groot reminders`, `groot tasks`, `groot memory`, `groot tools`,
 `groot history` and `groot tokens`.
 
-On Linux and from a phone there is no board window. When no screen shows the board, Groot is told
+In the [Android app](android.md) the board is the first screen. On Linux, and from a phone without the
+app, there is none. When no screen shows the board, Groot is told
 so and also gives the answer in words.
 
 ## How it is built

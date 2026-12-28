@@ -1,0 +1,8 @@
+<!-- Of Palette (Theme.kt), what Android itself draws: the start, notifications, the widget. -->
+<resources>
+    <color name="accent">#2F7A3D</color>
+    <color name="ground">#F1F5EC</color>
+    <color name="sheet">#FFFFFF</color>
+    <color name="wash">#121B2A1E</color>
+    <color name="secondary">#5A645C</color>
+</resources>

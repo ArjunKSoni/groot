@@ -20,7 +20,7 @@ from groot.llm.base import (
     ToolSpec,
 )
 from groot.llm.chatgpt import ChatGPTProvider
-from groot.llm.chatgpt_auth import ChatGPTTokens
+from groot.llm.chatgpt_auth import ChatGPTTokens, sign_in_path, start_sign_in
 from groot.llm.registry import build_provider
 from tests.conftest import openai_message, openai_response, sse
 
@@ -91,6 +91,31 @@ def provider(
 def body(request: httpx2.Request) -> dict[str, Any]:
     data: dict[str, Any] = json.loads(request.content)
     return data
+
+
+def test_a_sign_in_this_device_has_to_itself_comes_before_the_shared_one(tmp_path: Path) -> None:
+    # Arrange
+    settings = Settings(timezone="UTC", data_dir=tmp_path, _env_file=None)
+    signed_in(settings.chatgpt_auth_path)
+    signed_in(settings.chatgpt_device_auth_path)
+
+    # Act
+    path = sign_in_path(settings)
+
+    # Assert
+    assert path == settings.chatgpt_device_auth_path
+
+
+def test_a_sign_in_that_was_never_finished_is_passed_over(tmp_path: Path) -> None:
+    # Arrange
+    settings = Settings(timezone="UTC", data_dir=tmp_path, _env_file=None)
+    start_sign_in(settings.chatgpt_device_auth_path)
+
+    # Act
+    path = sign_in_path(settings)
+
+    # Assert
+    assert path == settings.chatgpt_auth_path
 
 
 async def test_tool_round_trip_replays_the_whole_transcript(tmp_path: Path) -> None:

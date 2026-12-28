@@ -90,7 +90,8 @@ class Master(Follower):
 
     async def close(self) -> None:
         tasks = [self._beating, self._settling, self._asking, *self._beside]
-        going = [task for task in tasks if task is not None]
+        # One of these may be what heard that this device is on its own now: it goes on.
+        going = [task for task in tasks if task not in (None, asyncio.current_task())]
         for task in going:
             task.cancel()
         await asyncio.gather(*going, return_exceptions=True)
@@ -110,6 +111,17 @@ class Master(Follower):
             and _within(SLEPT_AFTER, self._beat_at, now)
             and (self._yields_until is None or now >= self._yields_until)
         )
+
+    async def left_to_this_device(self) -> bool:
+        """Whether nobody else is there to do what must happen once. A device that can't be
+        the master asks before it does something in its place: a phone, once its alarm rings."""
+        if self.leads():
+            return True
+        try:
+            await self._devices.ask_around()
+        except DeviceError as exc:
+            log.warning("the other devices can't be asked: %s", exc)
+        return not any(device.leads for device in self._devices.live())
 
     async def while_leading(self, work: Callable[[], Coroutine[Any, Any, None]]) -> None:
         """Does `work` for as long as this device is the master, each time it is."""
@@ -235,6 +247,10 @@ class Master(Follower):
         self._beat_at = None
         self._keep(MasterState(term=self._state.term))
         self._changed.set()
+
+    async def removed(self) -> None:
+        # Who the master was there is nothing to those it is with next.
+        await self.alone()
 
     # The beat
 

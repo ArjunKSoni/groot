@@ -221,6 +221,20 @@ device. A peer is a device, not a client: it can't ask as the user, confirm for 
 Every device gives the model the same instructions and tools, in the same order: what is about one device is a
 note (`Talks.place`). The table of devices belongs to the event loop: never read it in a thread.
 
+### One Product On Every Device
+
+The Mac app (`clients/macos`) and the Android app (`clients/android`) are one product in two sizes.
+Read `docs/design.md` before changing anything a user can see. A change to a screen, a word, a colour,
+a page, a tab, a kind of card or a setting's name goes into both apps in the same change; only what the table
+of differences there lists, with its reason, may differ. `tests/test_design.py` compares the two sources:
+never make it pass by loosening it, and add what new thing has to stay the same. Look at the result on both,
+in the light and in the dark. If you can build only one of them, say so.
+The phone runs this same `src/groot` inside the app (`docs/android.md`), so there is one Groot, never a copy:
+no `config/`, prompt, rule, setting or check is written again in Kotlin, and what an app does goes through the same
+routes and `groot` commands as the Mac's. What only a phone has is in `integrations/android.py`, the one module
+that reaches the app, and `Phone.kt` is all it can call. Ask `on_android()` (`machine.py`) only where the machine
+itself differs: no programs to start, no Mac, one process. The package must run on Python 3.11, for older phones.
+
 ### Workspace And Delegation
 
 Long-running work belongs in generic workspace entries. Keep personal facts
@@ -335,9 +349,9 @@ fix the cause. Remove unused code instead of commenting it out.
 
 - `src/groot/` — the package. Layers and dependency rules: `docs/architecture.md`.
 - `config/` — the server registry, MCP presets, the example rulebook and the offline fixtures.
-- `clients/` — thin clients: the macOS hold-to-talk helper (`clients/macos`).
+- `clients/` — thin clients: the macOS helper (`clients/macos`) and the Android app, which carries the service with it (`clients/android`).
 - `deploy/` — the Mac installer and launchd user service (laptop), the Linux installer and systemd units (Ubuntu, Raspberry Pi) and Docker compose (always-on box).
-- `docs/` — architecture, features, Google setup and one guide per area (mail, voice, Linux, always-on, holds, events and email, control, MCP servers, code mode, made tools, the whiteboard, Discord, your devices).
+- `docs/` — architecture, features, the design every app shares (`design.md`), Google setup and one guide per area (mail, voice, Linux, Android, always-on, holds, events and email, control, MCP servers, code mode, made tools, the whiteboard, Discord, your devices).
 - `benchmarks/` — what Groot itself adds (`control_latency.py`) and the real model's speed, tokens and right answers (`live_model.py`, uses the model account).
 - `tests/` — pytest, async tests via the anyio plugin.
 
@@ -386,6 +400,7 @@ def test_rejects_non_loopback_host(tmp_path: Path) -> None:
 
 - [ ] Your changes should not slow down the existing groot performance. 
 - [ ] Tests added or updated in Arrange / Act / Assert form; `pytest`, `ruff` and `mypy` pass
+- [ ] What a user can see changed in both apps, or listed as a difference in `docs/design.md`
 - [ ] Business logic in the right layer (see `docs/architecture.md`)
 - [ ] New tools registered with an explicit permission level
 - [ ] Nothing new reaches the model or the log that the security invariants forbid

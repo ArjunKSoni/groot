@@ -19,14 +19,12 @@ It works from your calendar and mail through rules you own, on hardware you own.
 ---
 
 Groot is a single-user assistant that runs as a local service. Ask by voice or
-by typing, from a Mac, Linux, a terminal, or your phone through Discord.
+by typing, from a Mac, Linux, an Android phone, a terminal, or any phone through Discord.
 
 - **Your rules come first.** A rulebook you write filters mail before the model sees it.
 - **Outside changes need your yes.** Events, email and changes to other services are shown in full and run only once you confirm them.
 - **Any model.** Claude, OpenAI, your ChatGPT or Claude plan, or a compatible server of your own.
 - **Extensible.** Add any MCP server, with a permission level you set for each tool.
-
-Android work is in progress in [`clients/android`](clients/android/) with its [build and feature guide](docs/android.md).
 
 ## Features
 
@@ -36,7 +34,8 @@ Android work is in progress in [`clients/android`](clients/android/) with its [b
 | **Voice** | Hold a key to talk, or say "Hey Groot" and keep the conversation going | [Voice](docs/voice.md) |
 | **Reminders, to-dos, memory** | "Every weekday at 9, remind me to stretch" | [Features](docs/features.md#5-reminders-and-to-dos) |
 | **Briefings and alerts** | A morning summary, mail alerts and heads-ups about deadlines and clashes | [Briefings](docs/always-on.md) |
-| **From your phone** | Message your own Discord bot: it answers, acts once you press Run, and sends every notification | [Discord](docs/discord.md) |
+| **On an Android phone** | The whole of Groot in an app: ask, the board, reminders and settings, as on the Mac | [Android](docs/android.md) |
+| **From any phone** | Message your own Discord bot: it answers, acts once you press Run, and sends every notification | [Discord](docs/discord.md) |
 | **On several machines** | Ask on one, go on at another. Add a computer with a code: the same memory, settings and sign-ins, with no server in between | [Your devices](docs/devices.md) |
 | **Events and email** | "Move my 1:1 with Ariel to Friday" | [Events and email](docs/events-and-email.md) |
 | **Your Mac** | "What does this error mean?" "Open YouTube and play…" | [Mac control](docs/control.md) |
@@ -94,6 +93,7 @@ uv run groot ask "what's on tomorrow?"
 - [Set up your profile, model, reminders and background service](docs/setup.md)
 - [Connect Google Calendar and Gmail](docs/google-setup.md)
 - [Install on Ubuntu or a Raspberry Pi](docs/linux.md)
+- [Build the Android app](docs/android.md)
 - [Talk to Groot on Discord, from any phone](docs/discord.md)
 - [Run on an always-on box](docs/always-on.md)
 
@@ -125,7 +125,7 @@ See [Architecture](docs/architecture.md).
 
 ## Privacy and safety
 
-- **Local service.** It listens only on your machine and requires a token. Speech is recognized on the device. Your question, and what Groot looks up to answer it, go to the model you chose.
+- **Local service.** It listens only on your machine and requires a token. Speech is recognized on the device, but for a language an Android phone hasn't got. Your question, and what Groot looks up to answer it, go to the model you chose.
 - **Least access.** Google access is read-only until you turn on holds, event changes or sending. Groot never gets permission to change, draft or delete mail.
 - **Other people's text is data.** Mail, invites and screen contents are never treated as instructions.
 - **Your Mac, only when you ask.** Groot reads the screen or works in your apps only for something you asked for. Esc stops it, it asks before clicks that send, buy or delete, and screenshots are never kept.
@@ -140,10 +140,10 @@ Read more: [your data](docs/features.md#17-your-data) ·
 
 | | |
 | --- | --- |
-| **Set up** | [Setup](docs/setup.md) · [Google](docs/google-setup.md) · [Mac helper and voice](docs/voice.md) · [Discord](docs/discord.md) · [Linux](docs/linux.md) · [Your devices](docs/devices.md) · [Always-on box](docs/always-on.md) · [Claude plan (OCP)](docs/ocp.md) |
+| **Set up** | [Setup](docs/setup.md) · [Google](docs/google-setup.md) · [Mac helper and voice](docs/voice.md) · [Discord](docs/discord.md) · [Linux](docs/linux.md) · [Android](docs/android.md) · [Your devices](docs/devices.md) · [Always-on box](docs/always-on.md) · [Claude plan (OCP)](docs/ocp.md) |
 | **Use** | [Features](docs/features.md) · [Commands](docs/features.md#14-command-line-groot) · [Mail rules](docs/mail.md) · [Events and email](docs/events-and-email.md) · [Calendar holds](docs/holds.md) · [Mac control](docs/control.md) · [Notebook](docs/workspace.md) · [MCP servers](docs/mcp-servers.md) · [Made tools](docs/made-tools.md) · [Whiteboard](docs/board.md) |
 | **Tune** | [Every setting](docs/features.md#19-every-setting) · [Choosing a model](docs/model-comparison.md) · [Performance and tokens](docs/performance.md) · [Code mode](docs/code-mode.md) |
-| **Build** | [Architecture](docs/architecture.md) · [HTTP API](docs/features.md#15-http-api) · [Contributing](CONTRIBUTING.md) · [Agent guidelines](AGENTS.md) |
+| **Build** | [Architecture](docs/architecture.md) · [Design](docs/design.md) · [HTTP API](docs/features.md#15-http-api) · [Contributing](CONTRIBUTING.md) · [Agent guidelines](AGENTS.md) |
 
 ## Contributing
 

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from groot.config import Settings
 from groot.errors import ConfigError, NotifyError
+from groot.notify.android import AndroidNotifier
 from groot.notify.base import MultiNotifier, Notifier, NullNotifier
 from groot.notify.discord import DiscordNotifier
 from groot.notify.linux import LinuxNotifier
@@ -75,8 +76,6 @@ def _channel(name: str, settings: Settings) -> Notifier:
         case "linux":
             return LinuxNotifier(Reader(settings))
         case "android":
-            from groot.notify.android import AndroidNotifier
-
             return AndroidNotifier()
         case "discord":
             return DiscordNotifier(settings.discord_bot_token.get_secret_value())

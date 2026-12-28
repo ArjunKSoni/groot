@@ -1,6 +1,7 @@
 """Settings, read from GROOT_* environment variables, the repo's .env file and, with more
 than one device, the settings they share (`shared_settings_path`), in that order."""
 
+import os
 import sys
 from collections.abc import Callable
 from datetime import time
@@ -20,7 +21,8 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+# Where `config/` and `.env` are. The app on a phone has its code packed away, and says where.
+REPO_ROOT = Path(os.environ.get("GROOT_ROOT") or Path(__file__).resolve().parents[2])
 
 DATA_DIR = Path.home() / ".groot"
 SHARED_SETTINGS = "settings.env"

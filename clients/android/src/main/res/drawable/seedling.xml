@@ -1,0 +1,14 @@
+<!-- Groot in one colour: notifications, the tile, a themed icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="48" android:viewportHeight="48">
+    <group>
+        <path android:pathData="M22.5 11.5 A1.5 1.5 0 0 1 25.5 11.5 V20.5 A1.5 1.5 0 0 1 22.5 20.5 Z" android:fillColor="#FFFFFF" />
+        <group android:pivotX="24" android:pivotY="11" android:rotation="32">
+            <path android:pathData="M11 11 A6.5 4 0 1 0 24 11 A6.5 4 0 1 0 11 11 Z" android:fillColor="#FFFFFF" />
+        </group>
+        <group android:pivotX="24" android:pivotY="11" android:rotation="-32">
+            <path android:pathData="M24 11 A6.5 4 0 1 0 37 11 A6.5 4 0 1 0 24 11 Z" android:fillColor="#FFFFFF" />
+        </group>
+        <path android:pathData="M9 31 A15 15 0 1 0 39 31 A15 15 0 1 0 9 31 Z M14.5 29 A2.5 2.5 0 1 0 19.5 29 A2.5 2.5 0 1 0 14.5 29 Z M28.5 29 A2.5 2.5 0 1 0 33.5 29 A2.5 2.5 0 1 0 28.5 29 Z" android:fillColor="#FFFFFF" android:fillType="evenOdd" />
+    </group>
+</vector>

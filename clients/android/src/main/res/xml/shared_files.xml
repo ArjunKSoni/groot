@@ -1,0 +1,6 @@
+<!-- What the user can open in another app: the files in their workspaces, and what Groot
+     knows about them. Nothing else of Groot's leaves the app. -->
+<paths>
+    <files-path name="workspaces" path="groot/workspace-files/" />
+    <files-path name="profile" path="groot/profile.md" />
+</paths>

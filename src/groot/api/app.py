@@ -5,7 +5,7 @@ import contextlib
 import json
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, tzinfo
 from functools import partial
 from typing import Annotated, Any, Literal, TypeAlias
 
@@ -27,6 +27,7 @@ from groot.core.privacy import Deletable, Kept
 from groot.core.scheduler import Scheduler, schedules_from
 from groot.core.sync import KeptText
 from groot.core.workspaces import FILE_BYTES
+from groot.domain.board.data import told
 from groot.errors import DeviceError, GrootError, ToolError
 
 ServicesFactory: TypeAlias = Callable[[Settings], AbstractAsyncContextManager[Services]]
@@ -38,8 +39,8 @@ class ActionOutcome(BaseModel):
     output: str
 
     @classmethod
-    def of(cls, result: ActionResult) -> "ActionOutcome":
-        return cls(id=result.action.id, status=result.status.value, output=result.output)
+    def of(cls, result: ActionResult, tz: tzinfo) -> "ActionOutcome":
+        return cls(id=result.action.id, status=result.status.value, output=told(result.output, tz))
 
 
 class NewFact(BaseModel):
@@ -257,7 +258,7 @@ def create_app(
         except ActionError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
         svc.handler.decided(result, now())
-        return ActionOutcome.of(result)
+        return ActionOutcome.of(result, settings.tz)
 
     @app.post("/actions/{action_id}/reject", dependencies=protected)
     async def reject_action(action_id: str, svc: Svc) -> ActionOutcome:
@@ -266,7 +267,7 @@ def create_app(
         except ActionError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
         svc.handler.decided(result, now())
-        return ActionOutcome.of(result)
+        return ActionOutcome.of(result, settings.tz)
 
     @app.get("/history", dependencies=protected)
     async def history(svc: Svc, days: Annotated[int, Query(ge=1)] = 7) -> list[HistoryItem]:
@@ -319,29 +320,13 @@ def create_app(
         """The reminders still to come, soonest first."""
         return await svc.reminders.upcoming()
 
-    @app.get("/phone/reminders", dependencies=protected)
-    async def phone_reminders(svc: Svc) -> list[dict[str, Any]]:
-        """The upcoming reminders with their machine-readable due times."""
-        return await svc.reminders.upcoming()
-
-    @app.post("/phone/reminders/{reminder_id}/delivered", dependencies=protected)
-    async def phone_reminder_delivered(reminder_id: str, svc: Svc) -> Response:
-        """Records a reminder shown by this phone's exact alarm."""
-        try:
-            await svc.reminders.delivered(reminder_id)
-        except ToolError as exc:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-    @app.post("/phone/chatgpt-sign-in/complete", dependencies=protected)
-    async def phone_chatgpt_sign_in_complete(svc: Svc) -> Response:
-        """Selects this phone's own ChatGPT sign-in after its browser flow succeeds."""
-        from groot.llm.chatgpt import ChatGPTProvider
-
-        if not isinstance(svc.provider, ChatGPTProvider):
-            raise HTTPException(status.HTTP_409_CONFLICT, "ChatGPT is not the selected model.")
-        svc.provider.use_device_sign_in(settings.chatgpt_device_auth_path)
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    @app.post("/reminders/ring", dependencies=protected)
+    async def ring_reminders(svc: Svc) -> EventResult | None:
+        """This device's own alarm went off: says what is due, unless another of the devices
+        is there to do that."""
+        if settings.scheduler_enabled and not await svc.group.master.left_to_this_device():
+            return None
+        return await svc.handler.handle(TimerEvent(job="reminders"))
 
     @app.delete(
         "/reminders/{reminder_id}",
@@ -525,21 +510,34 @@ def create_app(
         except DeviceError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
 
+    joining: set[asyncio.Task[None]] = set()
+
     @app.post("/devices/join", dependencies=protected, status_code=status.HTTP_204_NO_CONTENT)
     async def join_devices(body: Joining, request: Request, svc: Svc) -> Response:
         """Joins the devices the code is from. Answers once the user has said yes or no over
         there; a client that goes before then has given up."""
-        joining = asyncio.create_task(svc.group.sync.join(body.code, body.how))
+        join = asyncio.create_task(svc.group.sync.join(body.code, body.how))
+        joining.add(join)
         try:
-            while not (await asyncio.wait({joining}, timeout=1))[0]:
+            while not (await asyncio.wait({join}, timeout=1))[0]:
                 if await request.is_disconnected():
                     raise HTTPException(status.HTTP_409_CONFLICT, "nobody waits for this any more")
-            await joining
+            if join.cancelled():
+                raise HTTPException(status.HTTP_409_CONFLICT, "you called it off")
+            join.result()
         except DeviceError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
         finally:
-            joining.cancel()
-            await asyncio.wait({joining})
+            joining.discard(join)
+            join.cancel()
+            await asyncio.wait({join})
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.delete("/devices/join", dependencies=protected, status_code=status.HTTP_204_NO_CONTENT)
+    async def stop_joining() -> Response:
+        """Calls it off, for a client that can't just go: the app on a phone."""
+        for join in joining:
+            join.cancel()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.post("/devices/leave", dependencies=protected)

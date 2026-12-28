@@ -216,6 +216,22 @@ async def test_due_reminders_are_sent_once() -> None:
     assert due.id not in {r.id for r in store.due(now)}
 
 
+async def test_a_reminder_is_sent_once_when_the_timer_and_an_alarm_come_together() -> None:
+    # Arrange
+    store = ReminderStore(None)
+    now = datetime.now(IST)
+    store.add("call the bank", now - timedelta(minutes=1), now - timedelta(hours=1))
+    notifier = RecordingNotifier()
+
+    # Act
+    async with hub_over(store) as hub:
+        job = ReminderJob(hub=hub, notifier=notifier)
+        await asyncio.gather(job.run(now), job.run(now))
+
+    # Assert
+    assert notifier.sent == [("Reminder", "call the bank")]
+
+
 async def test_a_failed_send_keeps_what_already_went_out() -> None:
     # Arrange
     class FailsSecond(RecordingNotifier):

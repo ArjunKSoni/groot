@@ -18,7 +18,7 @@ from groot.domain.board.blocks import (
     Text,
     Timeline,
 )
-from groot.domain.board.data import View, drawn, said, shown
+from groot.domain.board.data import View, drawn, said, shown, told
 from groot.domain.board.markup import parse
 from groot.domain.board.plain import plain
 from tests.conftest import IST
@@ -339,3 +339,27 @@ def test_every_kind_of_block_can_be_printed_in_a_terminal() -> None:
         "[a sketch: Here]",
     ):
         assert line in printed
+
+
+@pytest.mark.parametrize(
+    ("content", "lines"),
+    [
+        (
+            '{"created": {"id": "hold-af5d", "title": "Hold: Dentist", "when": "Tue, 15:00"}}',
+            ["Title: Hold: Dentist", "When: Tue, 15:00"],
+        ),
+        (
+            '{"flights": [{"to": "Lisbon", "at": "2026-12-29T10:30:00Z"}], "seats": [12, 14]}',
+            ["Flights:", "• To: Lisbon, At: Tue 29 Dec, 16:00", "Seats: 12, 14"],
+        ),
+        ('{"id": "OPS-7", "assignee": null}', ["Id: OPS-7"]),
+        ("[]", ["Nothing here right now."]),
+        ("commented on OPS-7", ["commented on OPS-7"]),
+    ],
+)
+def test_what_a_change_gave_back_is_told_in_words(content: str, lines: list[str]) -> None:
+    # Act
+    words = told(content, IST)
+
+    # Assert
+    assert words.splitlines() == lines

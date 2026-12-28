@@ -162,9 +162,9 @@ struct Proposal: Decodable {
     /// Whether it saves a tool Groot wrote for itself, which has a card of its own.
     var isMadeTool: Bool { tool.hasPrefix("toolbox__save_tool") }
 
-    /// The tool in words: `create_hold` is "Create hold".
+    /// The tool in words: `rules__create_hold` is "Create hold".
     var title: String {
-        guard isMadeTool, let name = arguments["name"]?.text else { return Self.words(tool) }
+        guard isMadeTool, let name = arguments["name"]?.text else { return MadeTool.words(tool) }
         return "\(arguments["tool_id"] == nil ? "New tool" : "Changed tool"): \(MadeTool.words(name))"
     }
 

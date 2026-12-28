@@ -1,7 +1,6 @@
-"""Android notifications through the native app notification manager."""
+"""Android notifications, shown by the app Groot runs in."""
 
-from java import jclass
-
+from groot.integrations.android import notify
 from groot.notify.base import Notifier
 
 
@@ -9,4 +8,4 @@ class AndroidNotifier(Notifier):
     name = "android"
 
     async def _deliver(self, title: str, body: str) -> None:
-        jclass("dev.groot.android.PhoneNotifications").show(title, body)
+        notify(title, body)

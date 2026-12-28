@@ -46,7 +46,9 @@ from groot.errors import (
     DeviceUnknown,
     DeviceUnreachable,
 )
+from groot.integrations import android
 from groot.llm.agent_cli import NAMES
+from groot.machine import on_android
 from groot.storage.devices import DeviceStore
 
 log = logging.getLogger(__name__)
@@ -80,6 +82,8 @@ Answer: TypeAlias = Callable[[str, Message], Awaitable[Message]]
 
 def this_machine() -> tuple[str, str]:
     """What it is called on the network, and its operating system."""
+    if on_android():
+        return android.phone()
     name = platform.node().split(".")[0] or "Groot"
     if version := platform.mac_ver()[0]:
         return name, f"macOS {version}"
@@ -92,6 +96,8 @@ def this_machine() -> tuple[str, str]:
 @cache
 def has_battery() -> bool:
     """Whether this machine runs on one: it is off more often than one that doesn't."""
+    if on_android():
+        return True
     if platform.system() == "Darwin":
         try:
             asked = subprocess.run(

@@ -120,17 +120,21 @@ struct LibraryProblem: View {
 struct LibraryField: View {
     let prompt, button: String
     let isBusy: Bool
+    /// For one somebody opened to type in: the cursor goes there at once.
+    var takesFocus = false
     /// Whether it was taken.
     let take: (String) async -> Bool
     @State private var draft = ""
+    @FocusState private var isFocused: Bool
 
     private var typed: String { draft.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
         HStack(spacing: 8) {
-            TextField(prompt, text: $draft).grootField().onSubmit(submit)
+            TextField(prompt, text: $draft).grootField().focused($isFocused).onSubmit(submit)
             Button(button, action: submit).buttonStyle(.primary).disabled(typed.isEmpty || isBusy)
         }
+        .onAppear { isFocused = takesFocus }
     }
 
     private func submit() {

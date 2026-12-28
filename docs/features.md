@@ -357,7 +357,7 @@ only that one. See [delivery and retries](always-on.md#1-choose-where-notificati
 | `init` | Creates the data folder, API token, `profile.md` and an example `rulebook.toml`. |
 | `serve` | Runs the service on `127.0.0.1:8765`. |
 | `google-login` | Signs in to the assistant's Google account. |
-| `chatgpt-login` / `chatgpt-logout` | Signs in with ChatGPT to use your plan for the model, or revokes that sign-in and deletes its tokens. |
+| `chatgpt-login` / `chatgpt-logout` | Signs in with ChatGPT to use your plan for the model, or revokes that sign-in and deletes its tokens. `--here` keeps the sign-in on this device alone, as the app on a phone does. |
 | `rules-check` | Validates and lists your mail rules. |
 | `notify-test` | Sends a test to each selected banner and to Discord, and reports each result; name one to test only it (`--json`). |
 | `quiet-hours` | What still arrives during your quiet hours, and what waits. |
@@ -369,13 +369,13 @@ only that one. See [delivery and retries](always-on.md#1-choose-where-notificati
 | `todos` | Lists your open to-dos (`--json` for the helper). |
 | `tasks` | Queued, running and recent tasks with their corrections and progress notes, and saved context (`--json`). `tasks stop <id>` stops one that goes on in the background. |
 | `todo-done <id>` | Marks a to-do done. |
-| `reminders` | Lists the reminders still to come (`--json` for the helper). `reminders cancel <id>` cancels one, with all its repeats. |
+| `reminders` | Lists the reminders still to come (`--json` for the helper). `reminders cancel <id>` cancels one, with all its repeats. `reminders ring` says what is due, unless another device does: a phone's alarm runs it. |
 | `memory` | What Groot has learned about you: list, `add "…"` or `forget <id>`. |
 | `timeline` | Questions, replies and what went wrong, redacted (`--steps`, `--search`, `--hours`). `--outputs` lists only what each tool returned. |
 | `tools` | The tools Groot made: list (`--json`), `show`, `on`, `off`, `back`, `delete`, `restore` a tool by id or name, `remove-access <tool> <site or folder>`, `cancel-timer <id>`. |
 | `tokens` | Tokens used per day and model over `--days` (`--json`). |
 | `privacy` | What Groot keeps about you, how much and for how long (`--json`). `delete journal` or `delete trace` empties one for good on all your devices, and `delete backups` what was on this one before it joined them, after asking. |
-| `devices` | Your devices, which are there, which is the master and what waits for one (`--json`). `add` shows a code for a new one and asks to let it in; `join` takes that code on the new one (`--add` brings along what it knows, `--replace` leaves it out). `order <names>` says which becomes master first, `cancel <id>` drops an agent run that waits. `replaced` lists what a later change on another device replaced, and `put-back <id>` puts one back. `remove <name>` removes one, with `--lost` if you no longer have it, and `leave` takes this one away. `accept` and `refuse` are for the helper ([Your devices](devices.md)). |
+| `devices` | Your devices, which are there, which is the master and what waits for one (`--json`). `add` shows a code for a new one and asks to let it in; `join` takes that code on the new one (`--add` brings along what it knows, `--replace` leaves it out), and `stop-joining` calls that off. `order <names>` says which becomes master first, `cancel <id>` drops an agent run that waits. `replaced` lists what a later change on another device replaced, and `put-back <id>` puts one back. `remove <name>` removes one, with `--lost` if you no longer have it, and `leave` takes this one away. `accept` and `refuse` are for the helper ([Your devices](devices.md)). |
 | `board` | What is on Groot's whiteboard (`--json`; `--watch` prints it again on every change, for the helper). `keep`, `let-go`, `remove`, `restore` or `refresh` a card by id, `clear` what you don't keep. |
 | `workspace` | Your workspaces and what is in them (`--json`). `show <id>` prints a document or a part of one, `find <words>` searches everything in them, `new <title>` makes one, `add <workspace> <files>` keeps copies of files in it, `delete <id>` deletes a document or a whole workspace for good, after asking. |
 | `run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `heads_up`, `reminders`, `made_tools`, `learn` or `purge` now. |
@@ -409,10 +409,8 @@ Local only, and every route except `/health` needs the bearer token from
 | `GET /todos` | Open to-dos. |
 | `POST /todos/{todo_id}/done` | Mark one done. |
 | `GET /reminders` | Reminders still to come. |
+| `POST /reminders/ring` | Say what is due now, unless another device is the one to say it: what a phone's alarm asks. |
 | `DELETE /reminders/{reminder_id}` | Cancel one, with all its repeats. |
-| `GET /phone/reminders` | Reminders due on this phone, for local alarm scheduling. |
-| `POST /phone/reminders/{reminder_id}/delivered` | Record that this phone delivered a reminder notification. |
-| `POST /phone/chatgpt-sign-in/complete` | Store a ChatGPT sign-in owned by this device. |
 | `GET /memory` | What Groot has learned about you. |
 | `POST /memory` | Save a fact you typed (`fact`). |
 | `DELETE /memory/{fact_id}` | Forget one. |
@@ -431,6 +429,7 @@ Local only, and every route except `/health` needs the bearer token from
 | `GET /devices` | This device and the others, which are there and what they can do, who waits to be let in, and the agent runs that wait for a device. |
 | `POST /devices/invitation` | A code for adding a device: works once, for 10 minutes. |
 | `POST /devices/join` | Join the devices a `code` is from, to `add` what is here or `replace` it (`how`). Answers once you have said yes or no over there and everything has been copied. |
+| `DELETE /devices/join` | Call off a join that still waits for the yes. |
 | `PUT /devices/order` | The order in which they become master, by their `here`. |
 | `POST /devices/{device_id}/{answer}` | `accept` or `refuse` the one that waits. |
 | `DELETE /devices/{device_id}` | Remove another device, for good. With `lost=true` the sign-ins it has end too. Returns what to sign in to again, and which keys only you can change. |
@@ -454,7 +453,8 @@ Local only, and every route except `/health` needs the bearer token from
 | **launchd** | `deploy/launchd/io.groot.agent.plist` runs the service as a user service without the helper ([setup](setup.md#launchd)). |
 | **On several machines** | Install it on each, then `groot devices add` on one and `groot devices join` on the other. From then on it is one Groot: the same memory, reminders, settings, sign-ins and conversation, and reminders ring while any of them is on ([docs/devices.md](devices.md)). |
 | **Always-on box** | `deploy/docker/` runs Groot in Docker on a machine that is always on, with the scheduler on ([docs/always-on.md](always-on.md)). |
-| **From your phone** | On [Discord](discord.md), or through Tailscale (`tailscale serve`, never `funnel`) and iPhone Shortcuts: ask, and review what is waiting for your OK ([docs/always-on.md](always-on.md#5-point-your-clients-at-the-box)). |
+| **On an Android phone** | The app is a whole Groot with the Mac's panel, board and settings, and one of your devices ([docs/android.md](android.md)). |
+| **From any phone** | On [Discord](discord.md), or through Tailscale (`tailscale serve`, never `funnel`) and iPhone Shortcuts: ask, and review what is waiting for your OK ([docs/always-on.md](always-on.md#5-point-your-clients-at-the-box)). |
 | **Everything in the repo** | OCP, its token and data live in `.ocp/`; the virtualenv in `.venv/`; the helper build in `clients/macos/build/`. Nothing is installed globally. |
 
 ## 17. Your data
@@ -514,7 +514,8 @@ Mail-derived records, proposals and history entries are deleted after
 - **The screen only when you ask**: the front window is captured only when you press ⌥⇧S or tick the box, and the whole display only after each step of a task you asked for, never on its own. Password fields are skipped, and the capture file is deleted as soon as it is read.
 - **Fills never submit**: typed at the cursor, no key pressed, terminals and password fields refused.
 - **Steps on your Mac only while you watch**: only during a question you asked from the helper, Esc stops them for good, and the helper's own rules (not the model) refuse terminals, password managers, System Settings and password fields, and ask you before Send/Buy/Delete/Shut Down-style clicks and Return in messaging apps. A task's screenshots are other people's text, and they are never saved.
-- **Your voice stays on your Mac**: speech is recognized on the device.
+- **Your voice stays on your Mac**: speech is recognized on the device. On Android it is too, but for
+  a language the phone hasn't got ([docs/android.md](android.md)).
 - **OCP locked down**: local only, Claude Code's own tools off, no cache, token kept out of process listings.
 - **Secrets never echoed**: errors from Discord or Google never include tokens.
 - **Small tool processes**: tool servers get only Groot's own settings, nothing else from your environment.
@@ -647,30 +648,30 @@ own `.env` still wins on it ([Your devices](devices.md#set-up-once)).
 Every client asks the same service, so answers, rules, reminders, to-dos, memory
 and briefings are the same everywhere. What differs is what the client itself can do:
 
-| | Mac helper | Ubuntu and Raspberry Pi | Terminal (`groot`) | iPhone Shortcut | Discord |
-| --- | --- | --- | --- | --- | --- |
-| Type a question | ⌥⇧Space | Terminal | `ask` | Yes | Yes |
-| Speak one question | Hold ⌥/ | `voice-ctl talk` | `voice-ctl talk` | Dictate | No |
-| Wake phrase and follow-ups | ⌥⇧/ | `voice-ctl arm`, or from the start on a Pi | `voice-ctl arm` | No | No |
-| Answer read aloud | Yes | Yes | `ask --speak` | Speak Text | No |
-| Stop an answer | Esc | `voice-ctl stop` | `voice-ctl stop` | No | `/stop` |
-| Talk over an answer | Yes; over music with the `apple` microphone | Yes, better with headphones | n/a | No | n/a |
-| Review and confirm writes | Panel | Terminal | `actions`, `confirm`, `reject` | Yes | Buttons, `/waiting` |
-| To-dos | ⌥⇧T, the board's Today | Terminal | `todos`, `todo-done` | `GET /todos` | Ask |
-| Reminders | The board's Today | Terminal | `reminders` | `GET /reminders` | Ask |
-| Tasks | The board's Today | Terminal | `tasks` | `GET /tasks` | Ask |
-| Changes Groot made | The board's Activity | Terminal | `history` | `GET /history` | Ask |
-| Memory | The board's Notebook | Terminal | `memory` | `GET /memory` | Ask |
-| Made tools | The board's Tools | Terminal | `tools` | `GET /tools` | Ask |
-| Groot's whiteboard | ⌥⇧W | Terminal | `board` | `GET /board` | No |
-| Read the notebook | The board's Notebook | Terminal | `workspace show` | `GET /workspaces/{ref}` | Ask |
-| Settings and MCP servers | Settings… | Terminal | `settings`, `mcp` | On the host | On the host |
-| Your devices | Settings… | Terminal | `devices` | On the host | On the host |
-| Google and ChatGPT sign-in | Settings… | Terminal | `google-login`, `chatgpt-login` | On the host | On the host |
-| What happened (logs) | Logs… | Terminal, `journalctl` | `timeline` | No | No |
-| Banner, spoken reminders | `macos` channel | `linux` channel | n/a | No | Message |
-| Questions about the screen | ⌥⇧S | No | No | No | No |
-| Fill a field, steps on the computer | Yes | No | No | No | No |
+| | Mac helper | Android app | Ubuntu and Raspberry Pi | Terminal (`groot`) | iPhone Shortcut | Discord |
+| --- | --- | --- | --- | --- | --- | --- |
+| Type a question | ⌥⇧Space | The panel | Terminal | `ask` | Yes | Yes |
+| Speak one question | Hold ⌥/ | The microphone | `voice-ctl talk` | `voice-ctl talk` | Dictate | No |
+| Wake phrase and follow-ups | ⌥⇧/ | No | `voice-ctl arm`, or from the start on a Pi | `voice-ctl arm` | No | No |
+| Answer read aloud | Yes | Yes, to a spoken question | Yes | `ask --speak` | Speak Text | No |
+| Stop an answer | Esc | Stop | `voice-ctl stop` | `voice-ctl stop` | No | `/stop` |
+| Talk over an answer | Yes; over music with the `apple` microphone | No | Yes, better with headphones | n/a | No | n/a |
+| Review and confirm writes | Panel | Panel | Terminal | `actions`, `confirm`, `reject` | Yes | Buttons, `/waiting` |
+| To-dos | ⌥⇧T, the board's Today | The board's Today | Terminal | `todos`, `todo-done` | `GET /todos` | Ask |
+| Reminders | The board's Today | The board's Today | Terminal | `reminders` | `GET /reminders` | Ask |
+| Tasks | The board's Today | The board's Today | Terminal | `tasks` | `GET /tasks` | Ask |
+| Changes Groot made | The board's Activity | The board's Activity | Terminal | `history` | `GET /history` | Ask |
+| Memory | The board's Notebook | The board's Notebook | Terminal | `memory` | `GET /memory` | Ask |
+| Made tools | The board's Tools | The board's Tools | Terminal | `tools` | `GET /tools` | Ask |
+| Groot's whiteboard | ⌥⇧W | The first screen | Terminal | `board` | `GET /board` | No |
+| Read the notebook | The board's Notebook | The board's Notebook | Terminal | `workspace show` | `GET /workspaces/{ref}` | Ask |
+| Settings and MCP servers | Settings… | Settings… | Terminal | `settings`, `mcp` | On the host | On the host |
+| Your devices | Settings… | Settings… | Terminal | `devices` | On the host | On the host |
+| Google and ChatGPT sign-in | Settings… | Settings… | Terminal | `google-login`, `chatgpt-login` | On the host | On the host |
+| What happened (logs) | Logs… | The board's Activity | Terminal, `journalctl` | `timeline` | No | No |
+| Banner, spoken reminders | `macos` channel | `android` channel, banner only | `linux` channel | n/a | No | Message |
+| Questions about the screen | ⌥⇧S | No | No | No | No | No |
+| Fill a field, steps on the computer | Yes | No | No | No | No | No |
 
 The last two rows are Mac-only on purpose. Reading the screen, typing into a
 field and clicking are guarded by code in the helper that knows the Mac: which

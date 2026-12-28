@@ -1,6 +1,6 @@
 # Architecture
 
-One local service sits between your triggers (a hotkey, a timer, your phone)
+One local service sits between your triggers (a hotkey, a timer, a chat app)
 and your data. The agent loop knows only two things: a model, through a
 neutral interface, and tools, through MCP. Everything else plugs into one of
 those.
@@ -35,22 +35,24 @@ those.
 
 | Package | Owns | Imports from groot |
 | --- | --- | --- |
-| `config.py`, `errors.py` | Settings and the error hierarchy | nothing |
+| `config.py`, `errors.py`, `machine.py` | Settings, the error hierarchy, and what kind of machine this is | nothing |
 | `domain/` | Shared concepts: `CalendarEvent`, `MailMessage`, verdicts, permission levels and the policy, text hygiene, request timings, what a card on the board is made of and written in (`board/`), what your devices tell each other (`devices.py`, `sync.py`, `signins.py`, `talk.py`) | config, errors |
-| `llm/` | The neutral model interface, the Anthropic, ChatGPT-plan, OpenAI and OpenAI-compatible (OCP) adapters, the ChatGPT sign-in, Claude Code and Codex run from their command lines (`agent_cli.py`), the registry | config, errors, domain |
-| `tools/` | The server registry (Groot's own `config/servers.toml` and yours in `~/.groot/servers.toml`), managing it (`manage.py`, for `groot mcp` and Settings), the one MCP connection (`connect.py`), what keeps a server you added from taking the others down (`link.py`), browser sign-in to servers you add (`oauth.py`), the hub, tools of a server that runs on another device (`known.py`, `elsewhere.py`), the servers you added as your devices share them (`shared.py`), and the sandbox for code the model writes (`sandbox.py`) | config, domain, llm |
+| `llm/` | The neutral model interface, the Anthropic, ChatGPT-plan, OpenAI and OpenAI-compatible (OCP) adapters, the ChatGPT sign-in, Claude Code and Codex run from their command lines (`agent_cli.py`), the registry | config, errors, domain, callback |
+| `tools/` | The server registry (Groot's own `config/servers.toml` and yours in `~/.groot/servers.toml`), managing it (`manage.py`, for `groot mcp` and Settings), the one MCP connection (`connect.py`), what keeps a server you added from taking the others down (`link.py`), browser sign-in to servers you add (`oauth.py`), the hub, tools of a server that runs on another device (`known.py`, `elsewhere.py`), the servers you added as your devices share them (`shared.py`), and the sandbox for code the model writes (`sandbox.py`) | config, domain, llm, callback |
 | `storage/` | SQLite schema and repositories: request log with stage timings, pending actions, the write log, alerts, briefings, what heads-ups told, the journal of what was asked and answered (its own `journal.db`), the conversation trace (its own `trace.db`, written on a background thread), which rows and files your devices share (`synced.py`, `shared.py`) and how two copies become the same (`sync.py`), your devices and who is the master (`devices.py`, `master.py`) | domain, llm |
 | `memory/` | Reading `profile.md`, what you wrote apart from what was learned, and the same as your devices share it (`shared.py`) | config |
 | `agent/` | The loop, what may go on in the background (`background.py`), prompts, instant commands, code mode (`code.py`, `code_run.py`, `signatures.py`), the tools Groot makes for itself (`made.py`) and who writes them (`writer.py`), long tasks (`plan.py`), what follows a private write (`follow.py`), mail triage | domain, llm, tools, storage |
 | `core/` | Events, `handle(event)`, answers of work in the background until a client has told them (`finished.py`), the whiteboard and its live cards (`board.py`), jobs, the scheduler, action confirmation, evals, the `groot perf` report, your devices (`group.py` holds its parts together, see [below](#your-devices-end-to-end)), what is due (`deadlines.py`), what quiet hours hold back (`quiet.py`), what is kept about you and deleting it (`privacy.py`), the workspaces and adding files to them (`workspaces.py`), listing and cancelling reminders (`reminders.py`), what a new conversation is told of earlier ones (`recap.py`), the chat in an app such as Discord (`chat.py`), the conversation timeline's wording (`timeline.py`) | agent and everything below it |
-| `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP, the sign-in for Drive, Docs and Sheets (`google/files.py`); the connection to Discord (`discord/bot.py`) and between your devices (`iroh/line.py`) | config, domain, errors, tools.connect, tools.registry |
-| `servers/` | First-party MCP servers (`rules`, `memory`, `recall`, `reminders`, `todos`, `tasks`, `workspace`, `whiteboard`, `computer`, `desk`), each runnable as `python -m` | domain, integrations, llm.agent_cli, memory, storage.journal, tools.registry |
+| `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP, the sign-in for Drive, Docs and Sheets (`google/files.py`); the connection to Discord (`discord/bot.py`) and between your devices (`iroh/line.py`); the app Groot runs in on a phone (`android.py`) | config, domain, errors, callback, tools.connect, tools.registry |
+| `servers/` | First-party MCP servers (`rules`, `memory`, `recall`, `reminders`, `todos`, `tasks`, `workspace`, `whiteboard`, `computer`, `desk`), each runnable as `python -m`, and all inside the service where no program can be started (`in_process.py`) | domain, integrations, llm.agent_cli, memory, storage.journal, tools.registry |
 | `voice/` | Shared microphone, local Voice ID, wake detection, endpointing, transcription, speech engines, steering a running task, client commands, starting again when a setting changed on another device (`follow.py`) | client, config, domain, errors |
+| `callback.py` | The browser's answer to a sign-in, and calling one off | errors |
 | `client.py` | Authenticated service requests for CLI and voice | api.auth, config, domain, errors |
-| `notify/` | Jobs deliver to each selected banner and to a connected Discord, each with one fixed destination | config, errors, domain, integrations.discord.account (whose bot it is), voice (the engines that read a reminder aloud) |
+| `notify/` | Jobs deliver to each selected banner and to a connected Discord, each with one fixed destination | config, errors, domain, integrations.discord.account (whose bot it is), integrations.android (the app that shows them), voice (the engines that read a reminder aloud) |
 | `settings_catalog.py`, `envfile.py`, `shared_settings.py` | Settings schema and validated atomic edits for CLI and Mac, and which settings your devices share | config, registries, errors, storage.files |
 | `bootstrap.py` | Wiring everything together: the only composition root | everything above |
 | `api/` | HTTP routes and bearer auth | core, bootstrap |
+| `service.py` | One run of the service, for `groot serve` and for the app on a phone | api, bootstrap |
 | `cli.py` | The `groot` command | anything |
 
 Dependencies point down this table and never form a cycle. Vendor SDKs are

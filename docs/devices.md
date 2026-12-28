@@ -1,7 +1,7 @@
 # Your devices
 
 Groot can run on more than one of your machines. Any mix works: a Mac and a Raspberry Pi, two
-Macs, a Linux box and a laptop. It is the same Groot on each: it knows the same things, goes on with
+Macs, a Linux box and a laptop, an [Android phone](android.md). It is the same Groot on each: it knows the same things, goes on with
 the same conversation and is set up once. No device is special, and you need no account and no VPN.
 
 Each device thinks for itself, on its own full copy of everything. So Groot is as fast on each as on
@@ -9,7 +9,7 @@ one alone, and works on when the others are off.
 
 ## Add a device
 
-1. Install Groot on the new machine ([Mac](voice.md#set-it-up), [Linux](linux.md)).
+1. Install Groot on the new machine ([Mac](voice.md#set-it-up), [Linux](linux.md), [Android](android.md)).
 2. On a device you already have, choose **Settings → Devices → Add a Device**, or run:
 
    ```
@@ -19,7 +19,7 @@ one alone, and works on when the others are off.
    It shows a code, which works once and for 10 minutes. Send it to the new machine any way you
    like, but only to yourself: whoever has it can ask to join.
 3. On the new machine, paste it under **Settings → Devices → Join**, or run `groot devices join`
-   and paste it there.
+   and paste it there. Changed your mind while it waits for the yes? **Cancel**, or `groot devices stop-joining`.
 4. The first device asks: *Let Office Mac (macOS 26.5) in?* Say yes.
 
 The new device then fetches everything, and you can use it: there is nothing to sign in to and nothing to set up.
@@ -141,7 +141,8 @@ Your Mac is controlled only from that Mac. No device can click, type or look at 
   are on hear of it within seconds, and the rest when they are next on. The removed device erases what it shared
   once it hears of it, and is on its own from then on.
 - **You no longer have it?** Choose **It's Lost**, or add `--lost`. Groot then also ends the sign-ins it holds, so you sign in once more on
-  any device, and names the keys only you can change, such as a Discord bot's token. It can't erase a device that never connects again:
+  any device, and names the keys only you can change, such as a Discord bot's token. A ChatGPT sign-in made on a phone is the phone's own:
+  end that one at OpenAI. Groot can't erase a device that never connects again:
   what Groot knows stays on it, how your voice sounds included, as safe as that device's own disk. Turn on disk encryption.
 - `groot devices leave` takes away the device you are on. It keeps a copy of everything but the sign-ins, so sign in there
   again if you go on using it.

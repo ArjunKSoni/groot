@@ -29,7 +29,17 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+    sourceSets {
+        main { assets.srcDir layout.buildDirectory.dir('bundled') }
+    }
 }
+
+// The registry, presets and example rulebook every other device reads from the repository.
+def bundleConfig = tasks.register('bundleConfig', Sync) {
+    from '../../config'
+    into layout.buildDirectory.dir('bundled/config')
+}
+tasks.named('preBuild') { dependsOn bundleConfig }
 
 chaquopy {
     defaultConfig {
@@ -64,12 +74,9 @@ dependencies {
     implementation 'androidx.activity:activity-compose:1.11.0'
     implementation 'androidx.compose.material3:material3'
     implementation 'androidx.compose.ui:ui'
-    implementation 'androidx.compose.ui:ui-tooling-preview'
     implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.9.3'
     implementation 'androidx.core:core-ktx:1.17.0'
-    implementation 'com.google.android.material:material:1.13.0'
     implementation 'com.google.zxing:core:3.5.3'
-    implementation files('libs/iroh-android-2.0.0.aar')
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20250517'
 }

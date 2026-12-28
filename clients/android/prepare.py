@@ -201,7 +201,6 @@ def main(variant: str) -> None:
             if source.is_file() and not destination.exists():
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, destination)
-    shutil.copytree(ROOT / "config", ANDROID / "src/main/assets/config", dirs_exist_ok=True)
 
 
 if __name__ == "__main__":

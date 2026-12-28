@@ -16,7 +16,7 @@ import sys
 import textwrap
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict
 from datetime import date, datetime, timedelta
 from functools import partial
@@ -92,36 +92,15 @@ def _worth_logging(request: logging.LogRecord) -> bool:
 
 
 def cmd_serve(settings: Settings, _: argparse.Namespace) -> None:
-    import uvicorn
-
-    from groot.api.app import create_app
-    from groot.bootstrap import open_services
+    from groot.service import Service
     from groot.settings_catalog import env_file
 
     log_to_stderr()
-    again = False
-
-    def restart() -> None:
-        nonlocal again
-        again = server.should_exit = True
-
-    app = create_app(settings, partial(open_services, env=env_file()), restart=restart)
-    server = uvicorn.Server(
-        uvicorn.Config(
-            app,
-            host=settings.host,
-            port=settings.port,
-            # No log config of uvicorn's own: its lines go through the format above.
-            log_config=None,
-            # A client waiting to hear of finished work must not hold up a restart.
-            timeout_graceful_shutdown=2,
-        )
-    )
-    server.run()
-    if again:
+    service = Service(settings, env_file())
+    if service.run():
         # The same process as far as whoever started it can tell (launchd, systemd, Docker).
         os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])
-    if not server.started:
+    if not service.started:
         raise SystemExit(3)
 
 
@@ -147,20 +126,21 @@ def cmd_google_login(settings: Settings, _: argparse.Namespace) -> None:
     print(f"Signed in with {', '.join(scopes)}.\nToken stored at {settings.google_token_path}")
 
 
-def cmd_chatgpt_login(settings: Settings, _: argparse.Namespace) -> None:
+def cmd_chatgpt_login(settings: Settings, args: argparse.Namespace) -> None:
     from groot.llm.chatgpt_auth import login
 
-    signed_in = login(settings.chatgpt_auth_path)
+    path = settings.chatgpt_device_auth_path if args.here else settings.chatgpt_auth_path
+    signed_in = login(path)
     print(f"Signed in with ChatGPT as {signed_in.email or 'your account'}.")
-    print(f"Token stored at {settings.chatgpt_auth_path}")
+    print(f"Token stored at {path}")
     if settings.llm_provider != "chatgpt":
         print("To use it, set GROOT_LLM_PROVIDER=chatgpt in .env and restart the service.")
 
 
-def cmd_chatgpt_logout(settings: Settings, _: argparse.Namespace) -> None:
+def cmd_chatgpt_logout(settings: Settings, args: argparse.Namespace) -> None:
     from groot.llm.chatgpt_auth import logout
 
-    if logout(settings.chatgpt_auth_path):
+    if logout(settings.chatgpt_device_auth_path if args.here else settings.chatgpt_auth_path):
         print("Signed out of ChatGPT: the sign-in is revoked and its tokens deleted.")
     else:
         print("Not signed in with ChatGPT.")
@@ -424,6 +404,10 @@ def cmd_reminders(settings: Settings, args: argparse.Namespace) -> None:
         client.request(settings, "DELETE", f"/reminders/{quote(args.reminder_id, safe='')}")
         print("Cancelled.")
         return
+    if args.action == "ring":
+        rang = client.request(settings, "POST", "/reminders/ring") is not None
+        print("Said what was due." if rang else "Another device says it.")
+        return
     reminders: list[dict[str, Any]] = client.request(settings, "GET", "/reminders")
     if args.json:
         print(json.dumps(reminders))
@@ -533,6 +517,8 @@ def cmd_devices(settings: Settings, args: argparse.Namespace) -> None:
             _add_device(settings, only_code=args.json)
         case "join":
             _join_devices(settings, args.how)
+        case "stop-joining":
+            client.request(settings, "DELETE", "/devices/join")
         case "order":
             _order_devices(settings, args.devices)
         case "replaced":
@@ -1515,8 +1501,15 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("init", help="create the data directory, API token, profile and rulebook")
     sub.add_parser("serve", help="run the local service")
     sub.add_parser("google-login", help="sign in to the assistant's Google account")
-    sub.add_parser("chatgpt-login", help="use your ChatGPT plan for the model, no API key")
-    sub.add_parser("chatgpt-logout", help="revoke the ChatGPT sign-in and delete its tokens")
+    for name, about in (
+        ("chatgpt-login", "use your ChatGPT plan for the model, no API key"),
+        ("chatgpt-logout", "revoke the ChatGPT sign-in and delete its tokens"),
+    ):
+        sub.add_parser(name, help=about).add_argument(
+            "--here",
+            action="store_true",
+            help="a sign-in this device keeps to itself: your other devices never get it",
+        )
     sub.add_parser("rules-check", help="validate your mail rulebook and list its rules")
     notify_test = sub.add_parser("notify-test", help="send a test message to each selected channel")
     notify_test.add_argument(
@@ -1590,6 +1583,9 @@ def _parser() -> argparse.ArgumentParser:
     reminders_sub = reminders.add_subparsers(dest="action")
     reminders_cancel = reminders_sub.add_parser("cancel", help="cancel one, and all its repeats")
     reminders_cancel.add_argument("reminder_id")
+    reminders_sub.add_parser(
+        "ring", help="say what is due, unless another device does (a phone's alarm)"
+    )
     tasks = sub.add_parser("tasks", help="queued, running and recent tasks, with notes")
     tasks.add_argument("--json", action="store_true", help="machine-readable, for the helper")
     tasks_sub = tasks.add_subparsers(dest="action")
@@ -1666,6 +1662,7 @@ def _parser() -> argparse.ArgumentParser:
         const="replace",
         help="use what the others have instead",
     )
+    devices_sub.add_parser("stop-joining", help="call off a join that waits for your yes")
     devices_order = devices_sub.add_parser(
         "order", help="which becomes master first: reminders, timers and sign-ins"
     )
@@ -1866,8 +1863,9 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
 }
 
 
-def main() -> None:
-    args = _parser().parse_args()
+def main(argv: Sequence[str] | None = None) -> None:
+    """`argv` is for an app that has Groot inside it; else what was typed."""
+    args = _parser().parse_args(argv)
     try:
         settings = Settings()
     except ValidationError as exc:

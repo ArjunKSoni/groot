@@ -9,6 +9,7 @@ Runs that find nothing due are quiet, so a check every minute does not fill the
 request log.
 """
 
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -48,8 +49,14 @@ class ReminderJob:
         self._hub = hub
         self._notifier = notifier
         self._aloud = aloud
+        self._delivering = asyncio.Lock()
 
     async def run(self, now: datetime) -> JobResult:
+        # The timer and a phone's alarm may both come for the same reminder.
+        async with self._delivering:
+            return await self._run()
+
+    async def _run(self) -> JobResult:
         if not self._notifier.enabled:
             return JobResult(summary="No notification channel configured.", quiet=True)
         feeds = [f for f in (REMINDERS, TODOS, RUNS) if self._hub.lookup(f.due_tool) is not None]

@@ -1,32 +1,95 @@
 # Groot on Android
 
-Groot for Android runs the shared Python agent and MCP service inside a Kotlin app. Android 13 or newer on 64-bit ARM is the target. Its data stays in app-private storage, and Android cloud and device-transfer backups are disabled.
+The app is a whole Groot, not a remote control for one. The same service that runs on your Mac runs
+inside it, on its own copy of what Groot knows, and it looks and reads like the Mac app
+([one product on every device](design.md)). It needs Android 13 or newer.
 
-## Build a debug APK
+It works by itself, with a model of its own under **Settings → Model**. Better, make it one of
+[your devices](devices.md): then it knows what your Mac knows, and goes on with the same
+conversation.
 
-Install Python 3.13, Python 3.11, `uv`, Rust with the `aarch64-linux-android` and `armv7-linux-androideabi` targets, JDK 17, Android SDK platform 36, and Android NDK 27.1. Set `ANDROID_HOME` and `ANDROID_NDK_HOME` to the installed SDK and NDK. From the repository root prepare and build the matching ABI:
+## What it does
+
+| | |
+| --- | --- |
+| **Ask** | Type at the foot of the board, or press the microphone. The answer comes back in the same panel; ask something else meanwhile, or stop it. |
+| **Say yes** | A write that waits for you is shown in full, with **Run**, **Reject** and **Later**, wherever it was asked for. |
+| **The board** | The cards Groot draws, and beside them Today, Notebook, Tools and Activity, with all that you can do there on the Mac. |
+| **Settings** | The same pages, sign-ins with Google and ChatGPT included. What only a computer does isn't listed. |
+| **Reminders** | They ring as notifications at their time, also when the app is closed: Android's own alarm wakes it. |
+| **From anywhere** | Choose Groot as the phone's digital assistant (**Settings → Voice → Choose the Assistant**), share a text to it, add its tile to the quick settings, or its widget to the home screen. |
+| **Away from the app** | A question you asked goes on, and its answer comes as a notification. **Stay connected**, in Settings → Devices, keeps Groot running for changes and notifications from your other devices. It uses more battery and Android shows a notification for it. |
+
+Your voice is recognized on the phone itself where Android can do that. For a language the phone
+hasn't got, its usual speech service is used, which may send what it hears to its maker.
+
+## Join your other devices
+
+On the Mac choose **Settings → Devices → Add a Device**. Read the code with the phone's camera or
+send it to yourself, paste it in the app under **Settings → Devices → Join**, and say yes on the
+Mac. The other way round works too.
+
+## What it doesn't do
+
+- **Look at the screen or use other apps.** Groot never taps, types or reads outside its own app.
+- **Run tools it made, code, Claude Code, Codex or MCP servers that are a command.** A phone has no
+  sandbox and starts no programs. With your computers as other devices, Groot asks them.
+- **Lead.** A phone sleeps too often to look after timers and sign-ins, so a computer does. Only one
+  that was on its own looks after them until a computer that joined takes over, about two minutes
+  later. When a reminder is due and no computer is there, the phone rings.
+- **The wake phrase and [Voice ID](voice-id.md).**
+
+A ChatGPT sign-in made on the phone stays on it. When you lose the phone, end that one at OpenAI:
+**It's Lost** on another device ends only the ones they share.
+
+## Build it
+
+You need `uv`, Python 3.11 beside the project's 3.13, Rust with the `aarch64-linux-android` and
+`armv7-linux-androideabi` targets, JDK 17, and the Android SDK (platform 36) with NDK 27.1. Set
+`ANDROID_HOME`, and `ANDROID_NDK_HOME` if the NDK is somewhere else. Then, from the repository root:
 
 ```sh
 uv sync --frozen
 uv run --frozen clients/android/prepare.py arm64
 clients/android/gradlew -p clients/android assembleArm64Debug
-
-uv run --frozen clients/android/prepare.py armv7
-clients/android/gradlew -p clients/android assembleArmv7Debug
 ```
 
-The arm64 APK is written to `clients/android/build/outputs/apk/arm64/debug/Groot-arm64-debug.apk`. The 32-bit ARM APK is written to `clients/android/build/outputs/apk/armv7/debug/Groot-armv7-debug.apk`. The armv7 flavor uses Chaquopy's Python 3.11 runtime because its 32-bit ABI support ends at Python 3.11; the arm64 flavor keeps Python 3.13. The Python source is kept parseable on Python 3.11. Preparation checks the native Python sources against `uv.lock`, cross-compiles Pydantic, jiter, rpds, CFFI, and cryptography for the selected ABI, and packages the matching iroh Android library. Release APK signing and Google developer verification are not configured here.
+`adb install -r clients/android/build/outputs/apk/arm64/debug/Groot-arm64-debug.apk` puts it on a
+phone. For an older phone with 32-bit Android, say `armv7` and `assembleArmv7Debug`. What
+`prepare.py` downloads is checked against `uv.lock` or a fixed hash, and stays in `.tools/android/`.
 
-## Current app surfaces
+There are two builds because Python for Android ended its 32-bit support at 3.11. So **the code in
+`src/groot` has to run on Python 3.11 too**. Release signing isn't set up: this is a debug build.
 
-- **Ask** sends typed questions to Groot. Android speech recognition and text-to-speech are available from the microphone button.
-- **Today** shows to-dos, upcoming reminders, and pending proposals with their full arguments.
-- **Board** shows cards and lets the user keep or remove them.
-- **Devices** makes a join code and QR image, accepts a pasted join code, shows connected devices, offers ChatGPT sign-in local to this phone, and has an opt-in foreground connection service.
-- Android exact alarms schedule the reminders Groot has synced to this phone. The notification records delivery through Groot's existing reminder server.
+## How it is built
 
-The app never elects the phone master or takes work from peers. The computer-control service has an Android accessibility declaration and a guarded local service skeleton. The agent does not yet receive phone-control tools. QR display is implemented, while camera scanning is still a pasted-code flow. Voice ID, controls for model/API-key settings, assistant-role enrollment, background task UI, resting presence, release signing, and emulator CI remain to be built and tested.
+```
+ clients/android (Kotlin)                 src/groot (the same as everywhere)
+ Panel · Board · Settings ──▶ Groot.kt ──▶ groot_android.py ──▶ cli.main([...]) ──HTTP──▶ service.py
+                                                                                              │
+ Phone.kt ◀── integrations/android.py ◀── notifications, sign-ins, iroh ◀─────────────────────┘
+```
 
-## Checks
+- The app has no logic of its own. A button runs the `groot` command the Mac's button runs, called
+  in the same process instead of started (`groot_android.py`), and reads its JSON.
+- `integrations/android.py` is the only code that calls into the app, and `Phone.kt` is all it can
+  call: a notification, the browser, the phone's name and the network.
+- The service's differences are in the shared code, behind `machine.on_android()`: Groot's own
+  servers run in its process (`servers/in_process.py`), settings that do nothing on a phone are
+  hidden (`settings_catalog.py`), and a phone never leads.
+- The alarms are the app's (`Alarms.kt`): one for the next reminder, set anew whenever the list
+  changes. When it rings, `groot reminders ring` decides whether this phone is the one to say it.
+- `config/` is packed from the repository when the app is built. Never copy it, or anything else
+  under `src/groot`, into `clients/android`.
+- Everything stays in the app's private storage and is left out of Android's backups. The service
+  hears only the phone itself and asks for its token, as on a computer.
 
-Python behavior is covered by the repository's pytest, Ruff, and mypy commands. `clients/android` is a normal Android Gradle application with an AndroidX Compose UI. For local app checks use `clients/android/gradlew -p clients/android testDebugUnitTest assembleDebug`.
+## Check it
+
+```sh
+clients/android/gradlew -p clients/android testArm64DebugUnitTest
+uv run pytest tests/test_android.py tests/test_design.py
+```
+
+The first tests the app's own logic, and the second the service as a phone runs it, and that the
+app still looks like the Mac's. Before a change to what you can see, read [design.md](design.md).
