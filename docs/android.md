@@ -61,6 +61,10 @@ phone. For an older phone with 32-bit Android, say `armv7` and `assembleArmv7Deb
 There are two builds because Python for Android ended its 32-bit support at 3.11. So **the code in
 `src/groot` has to run on Python 3.11 too**. Release signing isn't set up: this is a debug build.
 
+The app gets the Python libraries `uv sync` installed, without their compiled parts. Most work
+without them. Those that don't are in `COMPILED` in `prepare.py`, which builds them for the phone. A new
+dependency that needs its compiled part goes there too, or it fails on a phone only.
+
 ## How it is built
 
 ```
@@ -76,7 +80,7 @@ There are two builds because Python for Android ended its 32-bit support at 3.11
   call: a notification, the browser, the phone's name and the network.
 - The service's differences are in the shared code, behind `machine.on_android()`: Groot's own
   servers run in its process (`servers/in_process.py`), settings that do nothing on a phone are
-  hidden (`settings_catalog.py`), and a phone never leads.
+  hidden (`settings_catalog.py`), and a phone leaves what must happen once to a computer.
 - The alarms are the app's (`Alarms.kt`): one for the next reminder, set anew whenever the list
   changes. When it rings, `groot reminders ring` decides whether this phone is the one to say it.
 - `config/` is packed from the repository when the app is built. Never copy it, or anything else
@@ -89,7 +93,8 @@ There are two builds because Python for Android ended its 32-bit support at 3.11
 ```sh
 clients/android/gradlew -p clients/android testArm64DebugUnitTest
 uv run pytest tests/test_android.py tests/test_design.py
+uv run mypy --python-version 3.11 src/groot clients/android/src/main/python
 ```
 
 The first tests the app's own logic, and the second the service as a phone runs it, and that the
-app still looks like the Mac's. Before a change to what you can see, read [design.md](design.md).
+app still looks like the Mac's. The third finds what Python 3.11 hasn't got. Before a change to what you can see, read [design.md](design.md).
