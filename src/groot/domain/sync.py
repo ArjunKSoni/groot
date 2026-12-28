@@ -6,16 +6,16 @@ A version is a stamp and the device that gave it. Stamps are times that never ru
 and every device comes to the same end whatever reaches it first.
 """
 
-from typing import Annotated
+from typing import Annotated, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field
 
-type Value = str | int | float | None
-type Stamp = Annotated[int, Field(ge=0, lt=2**62)]
-type Site = Annotated[str, Field(min_length=1, max_length=64)]
-type Name = Annotated[str, Field(max_length=100)]
+Value: TypeAlias = str | int | float | None
+Stamp: TypeAlias = Annotated[int, Field(ge=0, lt=2**62)]
+Site: TypeAlias = Annotated[str, Field(min_length=1, max_length=64)]
+Name: TypeAlias = Annotated[str, Field(max_length=100)]
 # Which copy a device has of a database, and up to where another has read it.
-type Cursor = tuple[str, int]
+Cursor: TypeAlias = tuple[str, int]
 
 
 class _Frozen(BaseModel):

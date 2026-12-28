@@ -8,7 +8,7 @@ import base64
 import json
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Any, Protocol
+from typing import Annotated, Any, Protocol, TypeAlias
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 
@@ -19,9 +19,9 @@ NAME_LIMIT = 60
 CODE_PREFIX = "groot-"
 NOT_A_CODE = "that isn't a code for adding a device; copy the whole line Groot showed you"
 
-type DeviceId = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+DeviceId: TypeAlias = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 # One question or answer between devices.
-type Message = dict[str, Any]
+Message: TypeAlias = dict[str, Any]
 
 
 def clean_name(value: object) -> str:
@@ -30,7 +30,7 @@ def clean_name(value: object) -> str:
     return truncate(" ".join(text.split()), NAME_LIMIT) or "Unnamed"
 
 
-type Name = Annotated[str, BeforeValidator(clean_name)]
+Name: TypeAlias = Annotated[str, BeforeValidator(clean_name)]
 
 
 class _Frozen(BaseModel):

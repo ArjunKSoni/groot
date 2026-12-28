@@ -139,6 +139,49 @@ async def test_it_starts_with_the_device_the_code_came_from(tmp_path: Path) -> N
         assert {box.master.holder for box in boxes} == {"mac-data"}
 
 
+async def test_a_device_that_was_removed_starts_its_own_group_as_master(tmp_path: Path) -> None:
+    async with group(tmp_path, "mac", "pi") as boxes:
+        # Arrange
+        mac, pi = boxes
+        await mac.devices.remove(await pi.devices.id())
+        await pi.devices.ask_around()
+
+        # Act
+        code = await pi.devices.invite()
+        joining = asyncio.create_task(mac.devices.join(code))
+        while not joining.done():
+            await asyncio.sleep(0)
+            for newcomer in pi.devices.listing().waiting:
+                pi.devices.decide(newcomer.id, yes=True)
+        await joining
+
+        # Assert
+        assert {box.master.holder for box in boxes} == {"pi-data"}
+
+
+async def test_a_device_that_wakes_to_hear_it_was_removed_forgets_the_master(
+    tmp_path: Path,
+) -> None:
+    async with group(tmp_path, "mac", "pi") as boxes:
+        # Arrange
+        mac, pi = boxes
+        await sleeps(pi)
+        await mac.devices.remove(await pi.devices.id())
+        mac.network.later(seconds=60)
+        await wakes(pi)
+
+        # Act
+        for _ in range(12):
+            # Nobody asks but the master itself, as it wakes.
+            mac.network.later(seconds=5)
+            for _ in range(30):
+                await asyncio.sleep(0)
+
+        # Assert
+        assert pi.devices.others() == []
+        assert MasterStore(connect(tmp_path / "pi" / "groot.db")).read().holder == ""
+
+
 async def test_one_without_a_battery_takes_over_after_two_minutes(tmp_path: Path) -> None:
     async with group(tmp_path, "mac", "pi", batteries=["mac"]) as boxes:
         # Act
@@ -253,6 +296,21 @@ async def test_a_device_the_user_said_no_to_never_leads(tmp_path: Path) -> None:
 
         # Assert
         assert leading(boxes) == []
+
+
+async def test_a_phones_alarm_is_left_to_the_master_while_that_is_there(tmp_path: Path) -> None:
+    # Arrange
+    async with group(tmp_path, "mac", "phone", never=["phone"]) as boxes:
+        mac, phone = boxes
+        await go(boxes, 60)
+        # Act
+        with_the_mac = await phone.master.left_to_this_device()
+        await sleeps(mac)
+        phone.network.later(seconds=60)
+        without_it = await phone.master.left_to_this_device()
+
+    # Assert
+    assert (with_the_mac, without_it) == (False, True)
 
 
 async def test_cut_off_each_side_has_one_and_afterwards_there_is_one(tmp_path: Path) -> None:

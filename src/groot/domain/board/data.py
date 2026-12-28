@@ -9,7 +9,7 @@ import json
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from datetime import date, datetime, tzinfo
-from typing import Literal
+from typing import Literal, TypeAlias
 
 from groot.domain.board.blocks import (
     CHART_STYLES,
@@ -44,7 +44,7 @@ _DAY = re.compile(r"\d{4}-\d\d-\d\d")
 # How far back to go for the last whole value of something cut off.
 _TRIES = 5
 
-type _Row = Mapping[str, object]
+_Row: TypeAlias = Mapping[str, object]
 
 
 def drawn(
@@ -83,6 +83,16 @@ def shown(content: str, tz: tzinfo | None = None) -> tuple[Block, ...]:
         cut = () if end == content else (Text(text="The rest was not kept."),)
         return (*drawn(json.dumps(value), tz=tz), *cut)
     return _as_text(content)
+
+
+def told(content: str, tz: tzinfo | None = None) -> str:
+    """All a result says, as lines of text for whoever has no board to look at it on. Text
+    is kept as it is."""
+    try:
+        value = json.loads(content)
+    except ValueError:
+        return content
+    return "\n".join(_lines(value, tz)) or NOTHING
 
 
 def said(blocks: Sequence[Block]) -> str:
@@ -258,6 +268,32 @@ def _as_text(value: object) -> tuple[Block, ...]:
     if not isinstance(value, str):
         return (Code(text=json.dumps(value, ensure_ascii=False, indent=2), language="json"),)
     return parse(value, strict=False) or (Text(text=NOTHING),)
+
+
+def _lines(value: object, tz: tzinfo | None) -> Iterator[str]:
+    match value:
+        case dict():
+            empty: tuple[object, ...] = (None, "", [], {})
+            named = {str(name): item for name, item in value.items() if item not in empty}
+            for name, item in named.items():
+                if _IDS.search(name) and len(named) > 1:
+                    continue
+                inner = list(_lines(item, tz))
+                if isinstance(item, dict):
+                    yield from inner
+                elif isinstance(item, list) and any(isinstance(one, dict) for one in item):
+                    yield f"{words(name)}:"
+                    yield from inner
+                elif isinstance(item, list):
+                    yield f"{words(name)}: {', '.join(line.removeprefix('• ') for line in inner)}"
+                else:
+                    yield f"{words(name)}: {inner[0]}"
+        case list():
+            yield from (f"• {', '.join(_lines(item, tz))}" for item in value)
+        case str():
+            yield _when(value, tz)
+        case _:
+            yield _cell(value, tz)
 
 
 def _cell(value: object, tz: tzinfo | None) -> str:

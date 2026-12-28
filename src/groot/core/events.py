@@ -7,7 +7,7 @@ EventHandler.handle. Clients stay thin.
 import json
 import textwrap
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TypeAlias
 
 from pydantic import BaseModel, Field
 
@@ -69,7 +69,7 @@ class TimerEvent(BaseModel):
     job: JobName
 
 
-type Event = Annotated[UserMessage | TimerEvent, Field(discriminator="type")]
+Event: TypeAlias = Annotated[UserMessage | TimerEvent, Field(discriminator="type")]
 
 
 AGENT_RUN = "workspace__start_run"

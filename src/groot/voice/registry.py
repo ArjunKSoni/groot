@@ -6,6 +6,8 @@ Every engine is open to every client: which one runs is a setting
 GROOT_VOICE_MIC), never a client's choice.
 """
 
+from typing import TypeVar
+
 from groot.config import Settings
 from groot.errors import ConfigError
 from groot.voice.base import Microphone, Speaker, Synthesizer, Transcriber, WakeDetector
@@ -57,7 +59,10 @@ MICROPHONES: dict[str, type[Microphone]] = {
 }
 
 
-def _pick[T](engines: dict[str, type[T]], chosen: str, what: str) -> type[T]:
+_T = TypeVar("_T")
+
+
+def _pick(engines: dict[str, type[_T]], chosen: str, what: str) -> type[_T]:
     try:
         return engines[chosen]
     except KeyError:

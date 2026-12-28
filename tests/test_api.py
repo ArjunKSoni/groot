@@ -153,7 +153,7 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
             group = build_group(s, conn, env)
             board = Board(hub, agent.read_live, IST)
             hub.on_change, agent.follow = board.changed, board.follow
-            jobs: dict[JobName, Job] = {"morning_briefing": EchoJob()}
+            jobs: dict[JobName, Job] = {"morning_briefing": EchoJob(), "reminders": EchoJob()}
             work = Work(
                 group.devices,
                 hub,
@@ -164,7 +164,6 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
             )
             yield Services(
                 handler=EventHandler(s, agent, log, jobs, finished=finished),
-                provider=provider,
                 request_log=log,
                 actions=ActionExecutor(hub, store, ttl=timedelta(minutes=30)),
                 todos=TodoList(hub),
@@ -400,6 +399,21 @@ def test_todos_can_be_listed_and_ticked_off(settings: Settings) -> None:
         assert remaining == []
         assert again.status_code == 404
         assert unauthenticated.status_code == 401
+
+
+@pytest.mark.parametrize("scheduler", [True, False])
+def test_a_phones_alarm_rings_when_it_is_the_only_device(
+    settings: Settings, scheduler: bool
+) -> None:
+    # Arrange
+    timed = settings.model_copy(update={"scheduler_enabled": scheduler, "briefing_time": ""})
+
+    # Act
+    with build_client(timed, ScriptedProvider(timed, [])) as client:
+        response = client.post("/reminders/ring", headers=auth(timed))
+
+    # Assert
+    assert response.json()["answer"] == "briefing sent"
 
 
 def test_reminders_can_be_listed_and_cancelled(settings: Settings) -> None:
@@ -827,6 +841,22 @@ def test_the_chat_starts_with_the_service_once_a_bot_is_set_up(
     assert bool(begun) is starts
 
 
+def test_a_chat_that_cannot_be_loaded_says_so_in_the_log(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Arrange
+    monkeypatch.setitem(sys.modules, "groot.integrations.discord.bot", None)
+    settings = settings.model_copy(update={"discord_bot_token": SecretStr("token")})
+
+    # Act
+    with build_client(settings, ScriptedProvider(settings, [text_turn("pong!")])) as test_client:
+        response = test_client.post("/events", json={"text": "ping?"}, headers=auth(settings))
+
+    # Assert
+    assert response.json()["answer"] == "pong!"
+    assert "Discord is off until Groot restarts" in caplog.text
+
+
 @pytest.mark.parametrize(
     ("problem", "logged"),
     [
@@ -930,6 +960,27 @@ def test_a_device_the_user_refuses_stays_outside(
     # Assert
     assert joined.status_code == 409
     assert joined.json()["detail"] == "the user said no on the other device"
+    assert len(client.get("/devices", headers=here).json()["devices"]) == 1
+
+
+def test_a_join_the_user_calls_off_ends_at_once(
+    client: TestClient, settings: Settings, desk: tuple[TestClient, dict[str, str]]
+) -> None:
+    # Arrange
+    here = auth(settings)
+    newcomer, there = desk
+    code = client.post("/devices/invitation", headers=here).json()["code"]
+
+    # Act
+    with ThreadPoolExecutor() as pool:
+        joined = pool.submit(newcomer.post, "/devices/join", json={"code": code}, headers=there)
+        while not client.get("/devices", headers=here).json()["waiting"]:
+            time.sleep(0.05)
+        stopped = newcomer.delete("/devices/join", headers=there)
+
+    # Assert
+    assert stopped.status_code == 204
+    assert joined.result().json()["detail"] == "you called it off"
     assert len(client.get("/devices", headers=here).json()["devices"]) == 1
 
 

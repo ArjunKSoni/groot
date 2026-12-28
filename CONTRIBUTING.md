@@ -27,6 +27,7 @@ uv sync --locked --all-extras
 uv run --no-sync ruff check .
 uv run --no-sync ruff format --check .
 uv run --no-sync mypy
+uv run --no-sync mypy --python-version 3.11 src/groot clients/android/src/main/python
 uv run --no-sync pytest -ra
 uv build
 ```

@@ -156,13 +156,42 @@ def test_catalog_describes_every_setting_without_exposing_secrets(
 def test_catalog_says_whether_chatgpt_is_signed_in(settings: Settings, env: Path) -> None:
     # Arrange
     before = catalog(settings, env)["chatgpt_signed_in"]
-    settings.chatgpt_auth_path.write_text("{}")
+    settings.chatgpt_auth_path.write_text('{"host_id": "mac", "refresh_token": "r"}')
 
     # Act
     after = catalog(settings, env)["chatgpt_signed_in"]
 
     # Assert
     assert (before, after) == (False, True)
+
+
+def test_signed_out_of_chatgpt_is_not_signed_in(settings: Settings, env: Path) -> None:
+    # Arrange
+    settings.chatgpt_auth_path.write_text('{"host_id": "mac", "client_id": "groot"}')
+
+    # Act
+    signed_in = catalog(settings, env)["chatgpt_signed_in"]
+
+    # Assert
+    assert signed_in is False
+
+
+def test_a_phone_is_offered_only_what_has_an_effect_there(
+    env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    monkeypatch.setattr("groot.settings_catalog.sys.platform", "linux")
+    monkeypatch.setattr("groot.settings_catalog.on_android", lambda: True)
+    monkeypatch.setenv("GROOT_CAN_BE_MASTER", "false")
+
+    # Act
+    rows = {entry["name"]: entry for entry in catalog(Settings(_env_file=env), env)["settings"]}
+
+    # Assert
+    assert rows["notify_channel"]["choices"] == ["android"]
+    assert "llm_provider" in rows and "quiet_hours" in rows
+    assert not {"voice_tts", "voice_stt", "service_url", "can_be_master"} & rows.keys()
+    assert not {"instant_commands", "make_tools", "tool_writer", "servers_file"} & rows.keys()
 
 
 def test_voice_catalog_omits_mlx_engines_on_unsupported_machines(

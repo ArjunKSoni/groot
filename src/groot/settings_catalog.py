@@ -24,6 +24,7 @@ from groot import envfile
 from groot.config import NOTIFY_CHANNELS, Settings, is_everywhere
 from groot.core.quiet import preview
 from groot.errors import ConfigError, GrootError
+from groot.machine import on_android
 from groot.shared_settings import change_shared, checked, env_name
 
 if TYPE_CHECKING:
@@ -63,6 +64,24 @@ MAC_ONLY = {
 }
 LINUX_ONLY = {"notify_channel": {"linux"}}
 ANDROID_ONLY = {"notify_channel": {"android"}}
+# Settings for what only a computer does: act on its screen, run agents, code in the sandbox
+# and models of its own. They are the same on all devices, so any computer changes them.
+COMPUTER_ONLY = {
+    "agent_root",
+    "code_mode",
+    "control_max_steps",
+    "instant_commands",
+    "local_text_model",
+    "local_text_port",
+    "make_tools",
+    "reminders_aloud",
+    "session_effort",
+    "tool_writer",
+    "tool_writer_effort",
+    "tool_writer_model",
+}
+# Where the app keeps its own copies, which nobody can change there.
+IN_THE_APP = {"fixtures_dir", "servers_file"}
 
 
 def _choices(name: str) -> list[str]:
@@ -76,12 +95,26 @@ def _choices(name: str) -> list[str]:
         annotation = Settings.model_fields[name].annotation
         every = [str(c) for c in get_args(annotation)] if get_origin(annotation) is Literal else []
     if sys.platform == "darwin":
-        unavailable = LINUX_ONLY.get(name, set()) | ANDROID_ONLY.get(name, set())
-    elif sys.platform == "android":
-        unavailable = MAC_ONLY.get(name, set()) | LINUX_ONLY.get(name, set())
+        elsewhere = (LINUX_ONLY, ANDROID_ONLY)
+    elif on_android():
+        elsewhere = (MAC_ONLY, LINUX_ONLY)
     else:
-        unavailable = MAC_ONLY.get(name, set()) | ANDROID_ONLY.get(name, set())
-    return [choice for choice in every if choice not in unavailable]
+        elsewhere = (MAC_ONLY, ANDROID_ONLY)
+    return [
+        choice for choice in every if all(choice not in only.get(name, ()) for only in elsewhere)
+    ]
+
+
+def _is_for_this_machine(entry: dict[str, Any]) -> bool:
+    """The app on a phone has Android's own voice, and says itself where things are and what
+    a phone can't be: no page is to offer what has no effect there."""
+    if not on_android():
+        return True
+    if entry["name"] in COMPUTER_ONLY | IN_THE_APP:
+        return False
+    return not (
+        entry["scope"] == "client" or entry["group"] == "Voice" or entry["from_environment"]
+    )
 
 
 # How long Settings waits on one provider or device list before going without it.
@@ -160,6 +193,7 @@ def _choice_labels() -> dict[str, dict[str, str]]:
         "notify_channel": {
             "macos": "macOS",
             "linux": "Linux",
+            "android": "Android",
         },
         "device_relay": {
             "public": "Through iroh's public relays",
@@ -309,6 +343,8 @@ def _restarts(name: str, scope: str) -> str:
 
 
 def catalog(settings: Settings, path: Path) -> dict[str, Any]:
+    from groot.llm.chatgpt_auth import is_signed_in, sign_in_path
+
     suggested = _suggestions(settings)
     labels_by_name = _choice_labels()
     notes = _notes(settings)
@@ -354,9 +390,9 @@ def catalog(settings: Settings, path: Path) -> dict[str, Any]:
         "env_file": str(path),
         "shared": shared,
         "service_here": not settings.service_url,
-        "chatgpt_signed_in": settings.chatgpt_auth_path.exists(),
+        "chatgpt_signed_in": is_signed_in(sign_in_path(settings)),
         "quiet_hours": asdict(preview(settings)),
-        "settings": entries,
+        "settings": [entry for entry in entries if _is_for_this_machine(entry)],
     }
 
 

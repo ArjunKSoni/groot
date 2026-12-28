@@ -157,14 +157,23 @@ def next_finished(settings: Settings, after: str | None) -> dict[str, Any] | Non
     return found
 
 
+def next_board(settings: Settings, after: str | None) -> dict[str, Any] | None:
+    """The board, or with `after` once it is no longer as it was at that revision, waiting a
+    while for that. None when nothing has changed."""
+    query = "" if after is None else f"?after={after}&wait={FINISHED_WAIT:g}"
+    board: dict[str, Any] | None = request(
+        settings, "GET", f"/board{query}", timeout=FINISHED_WAIT + 10
+    )
+    return board
+
+
 def board_changes(settings: Settings) -> Iterator[dict[str, Any] | None]:
     """The board, and again each time it changes, for as long as the caller wants. None
     now and then in between: nothing has changed, or the service is away."""
     after: str | None = None
     while True:
-        query = "" if after is None else f"?after={after}&wait={FINISHED_WAIT:g}"
         try:
-            board = request(settings, "GET", f"/board{query}", timeout=FINISHED_WAIT + 10)
+            board = next_board(settings, after)
         except GrootError:
             # Restarting perhaps. The same board may have another revision afterwards.
             yield None

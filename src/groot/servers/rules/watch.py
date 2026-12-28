@@ -4,7 +4,7 @@ events that overlap. Internal: the model never sees this tool."""
 import re
 from datetime import datetime, timedelta
 from itertools import combinations
-from typing import Any
+from typing import Any, TypeAlias
 from zoneinfo import ZoneInfo
 
 from mcp.server.mcpserver import MCPServer
@@ -44,7 +44,7 @@ def register_watch_tool(server: MCPServer, source: CalendarSource, tz: ZoneInfo)
         }
 
 
-type _Meeting = tuple[CalendarEvent, datetime, datetime]
+_Meeting: TypeAlias = tuple[CalendarEvent, datetime, datetime]
 
 
 def _meetings(events: list[CalendarEvent], tz: ZoneInfo) -> list[_Meeting]:

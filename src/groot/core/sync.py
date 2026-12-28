@@ -20,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from json import loads
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeAlias
 
 from pydantic import ValidationError
 
@@ -39,7 +39,7 @@ from groot.storage.this_device import another_device
 log = logging.getLogger(__name__)
 
 # What a device that joins does with what it already has: brings it along, or lets it go.
-type Joining = Literal["add", "replace"]
+Joining: TypeAlias = Literal["add", "replace"]
 
 PULL, NEWS, FILE = "pull", "news", "file"
 # Seconds between two looks for changes, while another device is there, and how many times

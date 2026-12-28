@@ -19,7 +19,7 @@ from contextlib import AsyncExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Self
+from typing import Any, Self, TypeAlias
 
 import httpx2
 from mcp import Client, MCPError
@@ -82,7 +82,7 @@ class CallResult:
 
 
 # Signs requests to a server with your Google sign-in, or raises AuthError.
-type GoogleSigner = Callable[[ServerSpec], httpx2.Auth]
+GoogleSigner: TypeAlias = Callable[[ServerSpec], httpx2.Auth]
 
 _RUNS_UNASKED = frozenset({PermissionLevel.READ, PermissionLevel.PRIVATE_WRITE})
 

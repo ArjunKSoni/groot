@@ -11,7 +11,7 @@ import stat
 from collections.abc import Mapping, Sequence
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeAlias
 
 from groot.errors import VoiceError
 from groot.storage.files import write_private
@@ -21,7 +21,7 @@ SPEAKER_MODEL = "redimnet2-b3-mix"
 SIZE = 192
 BROKEN = "Voiceprint missing or damaged. Forget your voice and run groot voice-id learn."
 
-type Row = dict[str, Any]
+Row: TypeAlias = dict[str, Any]
 
 
 def read_rows(path: Path) -> list[Row] | None:

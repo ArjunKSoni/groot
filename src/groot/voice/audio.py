@@ -8,7 +8,7 @@ from abc import ABC, abstractmethod
 from array import array
 from collections.abc import Callable, Iterable
 from types import ModuleType
-from typing import Literal, Protocol
+from typing import Literal, Protocol, TypeVar
 
 from groot.errors import VoiceError
 
@@ -31,6 +31,9 @@ class Stream(Protocol):
     def close(self) -> None: ...
 
 
+_S = TypeVar("_S", bound=Stream)
+
+
 class Streams:
     """What is open, of the microphone and the speakers. PortAudio lists the devices
     once, when it starts: a headset that has gone since is still tried, and one that
@@ -41,7 +44,7 @@ class Streams:
         self._lock = threading.Lock()
         self._open = 0
 
-    def open[S: Stream](self, make: Callable[[ModuleType], S]) -> S:
+    def open(self, make: Callable[[ModuleType], _S]) -> _S:
         """The started stream `make` builds; raises VoiceError when there is none."""
         sounddevice = portaudio()
         with self._lock:
@@ -59,9 +62,7 @@ class Streams:
             self._open -= 1
             stream.close()
 
-    def _start_afresh[S: Stream](
-        self, make: Callable[[ModuleType], S], sounddevice: ModuleType
-    ) -> S:
+    def _start_afresh(self, make: Callable[[ModuleType], _S], sounddevice: ModuleType) -> _S:
         # It isn't running if it could not start the last time.
         with contextlib.suppress(sounddevice.PortAudioError):
             sounddevice._terminate()
@@ -71,7 +72,7 @@ class Streams:
         except (sounddevice.PortAudioError, ValueError) as exc:
             raise VoiceError(str(exc)) from exc
 
-    def _start[S: Stream](self, make: Callable[[ModuleType], S], sounddevice: ModuleType) -> S:
+    def _start(self, make: Callable[[ModuleType], _S], sounddevice: ModuleType) -> _S:
         stream = make(sounddevice)
         try:
             stream.start()

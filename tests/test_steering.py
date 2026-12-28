@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, TypeAlias
 
 import pytest
 from mcp.server.mcpserver import MCPServer
@@ -37,7 +37,7 @@ CLICK: tuple[str, dict[str, object]] = ("computer__click", {"x": 10, "y": 20})
 
 # A turn, or a function run when the model is asked that returns one; it may
 # wait, as a slow model does.
-type Step = ModelTurn | Callable[[], Any]
+Step: TypeAlias = ModelTurn | Callable[[], Any]
 
 
 class SlowSession(LLMSession):

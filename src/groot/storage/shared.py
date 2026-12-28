@@ -16,7 +16,7 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, TypeAlias
 
 from groot.domain.sync import Cursor
 from groot.errors import GrootError
@@ -200,7 +200,7 @@ class Kept:
     site: str
 
 
-type _Signature = tuple[tuple[str, int, int], ...]
+_Signature: TypeAlias = tuple[tuple[str, int, int], ...]
 
 
 def open_shared(path: Path) -> SyncedDatabase:

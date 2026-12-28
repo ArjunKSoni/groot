@@ -9,6 +9,7 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from typing import TypeAlias
 
 from groot.agent.signatures import arguments_in_order, shape
 from groot.agent.values import encodable, from_json, to_json, to_text
@@ -29,9 +30,9 @@ ERROR_CHARS = 4_000
 HANDS_ON = frozenset({PermissionLevel.LOCAL_CONTROL, PermissionLevel.LOCAL_INPUT})
 
 # Runs one call for the code, through every check: its tool and its arguments.
-type Call = Callable[[RegisteredTool, dict[str, object]], Awaitable[ToolOutcome]]
+Call: TypeAlias = Callable[[RegisteredTool, dict[str, object]], Awaitable[ToolOutcome]]
 # What the code calls.
-type Function = Callable[..., Awaitable[object]]
+Function: TypeAlias = Callable[..., Awaitable[object]]
 
 
 @dataclass(frozen=True)

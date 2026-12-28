@@ -17,6 +17,7 @@ import contextlib
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from typing import TypeAlias
 
 import openai
 from openai.resources.responses.responses import AsyncResponsesConnection
@@ -28,7 +29,7 @@ from groot.errors import GrootError, LLMError
 from groot.llm.base import TextSink
 from groot.llm.openai import AnswerText
 
-type Connect = Callable[[], Awaitable[AsyncResponsesConnection]]
+Connect: TypeAlias = Callable[[], Awaitable[AsyncResponsesConnection]]
 
 # How long to wait for the connection to open, and for the service to start answering.
 OPEN_SECONDS = 3.0

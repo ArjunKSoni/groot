@@ -1,13 +1,12 @@
 """This device's own id: a random name kept in the data folder, which says nothing about the
 machine or the user. It tells whose work something is, here or on another device."""
 
-import contextlib
-import os
 import re
 import uuid
 from pathlib import Path
 
 from groot.errors import ConfigError
+from groot.storage.files import exclusively, write_private
 
 FILE = "device-id"
 
@@ -22,15 +21,11 @@ def another_device(data_dir: Path) -> None:
 def this_device(data_dir: Path) -> str:
     path = data_dir / FILE
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with contextlib.suppress(FileExistsError):
-            # Written elsewhere first: nobody ever reads half of it.
-            draft = path.with_name(f"{FILE}-{os.getpid()}")
-            draft.write_text(uuid.uuid4().hex)
-            try:
-                os.link(draft, path)
-            finally:
-                draft.unlink()
+        if not path.exists():
+            # Android app storage forbids hard links. Publish the whole id under a lock.
+            with exclusively(path):
+                if not path.exists():
+                    write_private(path, uuid.uuid4().hex)
         known = path.read_text().strip()
     except OSError as exc:
         raise ConfigError(f"cannot keep this device's id in {path}: {exc.strerror}") from None

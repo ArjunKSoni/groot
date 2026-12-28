@@ -1,0 +1,8 @@
+<!-- The same in the dark. -->
+<resources>
+    <color name="accent">#7CCB69</color>
+    <color name="ground">#161A16</color>
+    <color name="sheet">#232824</color>
+    <color name="wash">#12EEF5E6</color>
+    <color name="secondary">#A3ADA4</color>
+</resources>

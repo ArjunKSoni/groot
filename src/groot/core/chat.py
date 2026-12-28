@@ -23,6 +23,7 @@ from groot.core.actions import ActionError, ActionExecutor
 from groot.core.events import EventResult, Proposal, UserMessage
 from groot.core.finished import Finished
 from groot.core.handler import EventHandler
+from groot.domain.board.data import told
 from groot.domain.intent import Intent, classify
 from groot.domain.permissions import PermissionLevel
 from groot.errors import ChatError, GrootError
@@ -130,11 +131,11 @@ class Chat:
         self.handler.decided(result, now)
         match result.status:
             case ActionStatus.EXECUTED:
-                return f"Done.\n{result.output}"
+                return f"Done.\n{told(result.output, self.tz)}"
             case ActionStatus.REJECTED:
                 return "Okay, it won't run."
             case _:
-                return f"That didn't work: {result.output}"
+                return f"That didn't work: {told(result.output, self.tz)}"
 
     async def waiting(self) -> int:
         """Offers everything that waits for a yes, wherever it was asked for."""

@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeAlias
 
 from groot.domain.sync import Cursor, Page, Part, Row, Value
 from groot.errors import SyncError
@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS _sync_coming (
 ) WITHOUT ROWID;
 """
 
-type Version = tuple[int, str]
+Version: TypeAlias = tuple[int, str]
 
 
 @dataclass(frozen=True)

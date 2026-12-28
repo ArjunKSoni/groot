@@ -8,7 +8,7 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal
+from typing import Literal, TypeAlias
 
 from groot.config import Settings
 from groot.core.sync import Sync
@@ -18,7 +18,7 @@ from groot.storage.journal import Journal
 from groot.storage.trace import Trace, TraceLog, trace_extent
 from groot.tools.hub import ToolHub
 
-type Deletable = Literal["journal", "trace", "backups"]
+Deletable: TypeAlias = Literal["journal", "trace", "backups"]
 
 
 @dataclass(frozen=True)

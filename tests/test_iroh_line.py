@@ -4,6 +4,7 @@ import asyncio
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack
+from typing import TypeAlias
 
 import iroh
 import pytest
@@ -12,7 +13,15 @@ from pydantic import SecretStr
 from groot.config import Settings
 from groot.domain.devices import Admission, Contact, Message
 from groot.errors import DeviceError, DeviceRemoved, DeviceUnknown, DeviceUnreachable
-from groot.integrations.iroh.line import ALPN, LIMIT, IrohLine, Relay, _packed, _unpacked
+from groot.integrations.iroh.line import (
+    ALPN,
+    LAST_WORDS_SECONDS,
+    LIMIT,
+    IrohLine,
+    Relay,
+    _packed,
+    _unpacked,
+)
 from tests.fake_network import until
 
 pytestmark = pytest.mark.anyio
@@ -39,7 +48,7 @@ class Echo:
         return {"echo": message}
 
 
-type Open = Callable[[Echo], Awaitable[IrohLine]]
+Open: TypeAlias = Callable[[Echo], Awaitable[IrohLine]]
 
 
 @pytest.fixture
@@ -219,6 +228,43 @@ async def test_answer_comes_back_over_the_connection_the_other_opened(line: Open
 
     # Assert
     assert reply == {"echo": {"ask": "back"}}
+
+
+async def test_a_goodbye_is_answered_by_one_that_hangs_up_for_good_on_it(line: Open) -> None:
+    # Arrange
+    class Last(Echo):
+        """Alone once the other has gone, so it closes its line."""
+
+        async def answer(self, device: str, message: Message) -> Message:
+            self.closing = asyncio.create_task(other.close())
+            await asyncio.sleep(0.01)
+            return await super().answer(device, message)
+
+    one, other = await line(Echo()), await line(Last())
+
+    # Act
+    reply = await one.ask(other.id, await other.contact(), {"ask": "leave"}, wait=5)
+
+    # Assert
+    assert reply == {"echo": {"ask": "leave"}}
+
+
+async def test_a_question_nobody_answers_does_not_hold_up_closing(line: Open) -> None:
+    # Arrange
+    there = Echo()
+    one, other = await line(Echo()), await line(there)
+    asking = asyncio.create_task(
+        one.ask(other.id, await other.contact(), {"ask": "news", "wait": 30}, wait=30)
+    )
+    await until(lambda: bool(there.heard))
+
+    # Act
+    async with asyncio.timeout(LAST_WORDS_SECONDS + 2):
+        await other.close()
+
+    # Assert
+    with pytest.raises(DeviceUnreachable):
+        await asking
 
 
 async def test_device_that_restarted_is_reached_again(line: Open) -> None:

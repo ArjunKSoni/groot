@@ -60,7 +60,7 @@ from groot.llm import chatgpt_auth
 from groot.llm.base import BaseLLMProvider, StructuredModel
 from groot.llm.openai_compatible import local_text_provider
 from groot.llm.registry import build_provider, build_writer
-from groot.notify.base import Notifier
+from groot.machine import on_android
 from groot.notify.registry import build_notifiers
 from groot.servers.reminders.store import ReminderStore
 from groot.servers.tasks.store import TaskStore
@@ -94,7 +94,6 @@ log = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class Services:
     handler: EventHandler
-    provider: BaseLLMProvider
     request_log: RequestLog
     actions: ActionExecutor
     todos: TodoList
@@ -229,9 +228,9 @@ async def open_services(
     env: Path | None = None,
     *,
     servers: LocalServerFactory | None = None,
-    banners: Notifier | None = None,
 ) -> AsyncIterator[Services]:
-    """`env` is the file the settings were read from, which more devices take apart."""
+    """`env` is the file the settings were read from, which more devices take apart. `servers`
+    makes Groot's own servers in this process, where none can be started beside it."""
     env = env or settings.data_dir / ".env"
     conn = connect(settings.db_path)
     try:
@@ -266,7 +265,7 @@ async def open_services(
                     group.devices,
                     presence,
                     finished,
-                    here=banners or here,
+                    here=here,
                     once=chat_app,
                     where=settings.notify_where,
                     chosen=settings.notify_device_names,
@@ -386,7 +385,6 @@ async def open_services(
                 group.sync.changed = Synced(settings, env, hub, board, agent, work, group.restarts)
                 yield Services(
                     handler=handler,
-                    provider=provider,
                     telling=notifier,
                     request_log=request_log,
                     actions=ActionExecutor(
@@ -590,34 +588,37 @@ def build_devices(settings: Settings, conn: sqlite3.Connection) -> Devices:
 async def talk_on_discord(settings: Settings, services: Services) -> None:
     """The user's chat with Groot on Discord, for as long as the service runs. Whatever
     goes wrong with it stays in it: the rest of Groot goes on."""
-    # Loaded only by those who use it: it brings an HTTP client of its own.
-    from groot.integrations.discord.bot import DiscordBot
-
-    bot = DiscordBot(settings.discord_bot_token.get_secret_value(), settings.discord_seen_path)
-    chat = Chat(
-        services.handler,
-        services.actions,
-        services.finished,
-        bot,
-        tz=settings.tz,
-        client="discord",
-    )
-    telling = asyncio.create_task(chat.tell_finished())
     try:
-        await bot.run(chat)
+        # Loaded only by those who use it: it brings an HTTP client of its own.
+        from groot.integrations.discord.bot import DiscordBot
+
+        bot = DiscordBot(settings.discord_bot_token.get_secret_value(), settings.discord_seen_path)
+        chat = Chat(
+            services.handler,
+            services.actions,
+            services.finished,
+            bot,
+            tz=settings.tz,
+            client="discord",
+        )
+        telling = asyncio.create_task(chat.tell_finished())
+        try:
+            await bot.run(chat)
+        finally:
+            telling.cancel()
+            await asyncio.gather(telling, return_exceptions=True)
     except ChatError as exc:
         log.error("Discord is off until Groot restarts: %s", exc)
     except Exception:
         log.exception("Discord is off until Groot restarts")
-    finally:
-        telling.cancel()
-        await asyncio.gather(telling, return_exceptions=True)
 
 
 def _why_none_run(settings: Settings, sandbox: Sandbox | None) -> str:
     """Why no made tool runs here, for the page that lists them. Empty when they do."""
     if not settings.make_tools:
         return "Making tools is turned off."
+    if sandbox is None and on_android():
+        return "Groot makes and runs its tools on your computers: a phone has no sandbox for them."
     if sandbox is None:
         return "The sandbox made tools run in doesn't start on this machine."
     return ""

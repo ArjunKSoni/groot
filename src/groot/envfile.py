@@ -1,12 +1,11 @@
 """Edit a single-line .env setting, preserving other lines and inline comments."""
 
-import os
 import re
 from collections.abc import Callable
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from groot.errors import ConfigError
+from groot.storage.files import write_private
 
 _PLAIN = re.compile(r"[\w@%+=:,./~-]*")
 _VALUE = re.compile(r"""(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[^'"].*?|)(\s+#.*)?$""")
@@ -48,11 +47,10 @@ def change(path: Path, key: str, value: str | None, validate: Callable[[Path], N
             lines.append(prefix.group() + encode(value) + (old[1] or ""))
     if not found and value is not None:
         lines.append(f"{key}={encode(value)}")
-    with NamedTemporaryFile(mode="w", dir=path.parent, delete_on_close=False) as file:
-        file.write("\n".join(lines) + ("\n" if lines else ""))
-        file.close()
-        candidate = Path(file.name)
+
+    def check(candidate: Path) -> None:
         validate(candidate)
         if (path.read_text() if path.exists() else "") != original:
             raise ConfigError(".env changed during the edit. Reload settings and try again.")
-        os.replace(candidate, path)
+
+    write_private(path, "\n".join(lines) + ("\n" if lines else ""), check)

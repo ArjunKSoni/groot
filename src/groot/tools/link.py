@@ -10,13 +10,15 @@ import asyncio
 import logging
 from collections.abc import Callable, Coroutine
 from contextlib import AbstractAsyncContextManager
-from typing import Any
+from typing import Any, TypeVar
 
 from mcp import Client, MCPError
 from mcp.types import CONNECTION_CLOSED
 
 from groot.errors import ToolError
 from groot.tools.connect import reason
+
+_T = TypeVar("_T")
 
 log = logging.getLogger(__name__)
 
@@ -36,7 +38,7 @@ class Link:
         self._client: Client | None = None
         self._keeper: asyncio.Task[None] | None = None
 
-    async def run[T](self, work: Callable[[Client], Coroutine[object, object, T]]) -> T:
+    async def run(self, work: Callable[[Client], Coroutine[object, object, _T]]) -> _T:
         """`work` with the connected client. Raises ToolError, saying why, when the server
         can't be reached or is lost meanwhile. Never tried twice: it may have been done."""
         client, keeper = await self._connected()

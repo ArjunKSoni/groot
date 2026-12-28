@@ -19,14 +19,15 @@ import time
 import uuid
 import webbrowser
 from dataclasses import dataclass
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, quote, urlencode, urlparse
+from urllib.parse import quote, urlencode
 
 import httpx2
 import jwt
 
+from groot.callback import wait_for_callback
+from groot.config import Settings
 from groot.domain.signins import Renewals
 from groot.errors import AuthError
 from groot.storage.files import exclusively, write_private
@@ -60,7 +61,7 @@ SIGNED_OUT_ERRORS = frozenset(
         "refresh_token_reused",
     }
 )
-LOGIN_HINT = "run `groot chatgpt-login`"
+LOGIN_HINT = "sign in under Settings → Model, or run `groot chatgpt-login`"
 # What the user's devices call this sign-in among them.
 SIGN_IN = "chatgpt"
 
@@ -141,7 +142,7 @@ def login(path: Path, *, port: int = REDIRECT_PORT) -> SignedIn:
         f"Opening your browser to sign in with ChatGPT. If it doesn't open, visit:\n{sign_in.url}\n"
     )
     webbrowser.open(sign_in.url)
-    callback = _wait_for_callback(port)
+    callback = wait_for_callback(port, CALLBACK_PATH)
     client_id = issued_client_id(sign_in, callback)
     response = httpx2.post(
         TOKEN_URL,
@@ -199,6 +200,12 @@ def _revoke(data: dict[str, Any]) -> bool:
 
 def is_signed_in(path: Path) -> bool:
     return "refresh_token" in _read(path)
+
+
+def sign_in_path(settings: Settings) -> Path:
+    """The sign-in this device uses: one it has to itself, or else the one your devices share."""
+    here = settings.chatgpt_device_auth_path
+    return here if is_signed_in(here) else settings.chatgpt_auth_path
 
 
 def verify_id_token(token: str, *, client_id: str, nonce: str) -> dict[str, Any]:
@@ -285,30 +292,6 @@ class ChatGPTTokens:
 
     def _renewed(self, renewal: asyncio.Task[str]) -> None:
         self._renewal = None
-
-
-def _wait_for_callback(port: int) -> dict[str, str]:
-    received: dict[str, str] = {}
-
-    class Callback(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:
-            parsed = urlparse(self.path)
-            ok = parsed.path == CALLBACK_PATH
-            if ok:
-                received.update({k: v[0] for k, v in parse_qs(parsed.query).items()})
-            self.send_response(200 if ok else 404)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.end_headers()
-            message = "Groot: you can close this tab." if ok else "Not found."
-            self.wfile.write(message.encode())
-
-        def log_message(self, format: str, *args: object) -> None:
-            return  # keep the authorization code out of the terminal
-
-    with HTTPServer((CALLBACK_HOST, port), Callback) as server:
-        while not received:
-            server.handle_request()
-    return received
 
 
 def _discovery() -> dict[str, Any]:

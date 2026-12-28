@@ -17,15 +17,19 @@ import json
 import logging
 from collections.abc import Coroutine
 from dataclasses import dataclass
-from typing import Any, Literal, Self
+from pathlib import Path
+from typing import Any, Literal, Self, TypeVar
 
 import iroh
 
 from groot.config import Settings
 from groot.domain.devices import Admission, Answers, Contact, Message
 from groot.errors import DeviceError, DeviceRemoved, DeviceUnknown, DeviceUnreachable
+from groot.integrations.android import lend_network
+from groot.machine import on_android
 
 log = logging.getLogger(__name__)
+_T = TypeVar("_T")
 
 ALPN = b"groot/devices/1"
 # The longest question or answer, in bytes: the longest document there can be fits.
@@ -33,6 +37,8 @@ LIMIT = 16 * 1024 * 1024
 # Seconds a device that connects has to show its key, and to finish a question.
 GREETING_SECONDS = 10.0
 READING_SECONDS = 60.0
+# How long closing waits for the answers under way, such as to a device that says goodbye.
+LAST_WORDS_SECONDS = 1.0
 # Seconds to wait for the relay when Groot has just come up, before going without it.
 RELAY_SECONDS = 5.0
 # Connections that haven't shown their key yet: more are turned away.
@@ -75,12 +81,15 @@ class IrohLine:
         # Devices that were removed: what was on its way to one isn't sent again.
         self._gone: set[str] = set()
         self._tasks: set[asyncio.Task[Any]] = set()
+        self._replies: set[asyncio.Task[None]] = set()
         self._greeting = asyncio.Semaphore(GREETINGS_AT_ONCE)
         self._relay_up = self._spawn(self._endpoint.online()) if relayed else None
         self._spawn(self._take_calls())
 
     @classmethod
     async def open(cls, key: bytes, answers: Answers, relay: Relay) -> "IrohLine":
+        if on_android():
+            lend_network(Path(iroh.__file__).parent / "libiroh_ffi.so")
         try:
             public = iroh.SecretKey.from_bytes(key).public().to_bytes()
             port = FIRST_PORT + int.from_bytes(public[:2]) % PORTS
@@ -136,6 +145,8 @@ class IrohLine:
             connection.close(_BYE, b"")
 
     async def close(self) -> None:
+        if replies := self._replies - {asyncio.current_task()}:
+            await asyncio.wait(replies, timeout=LAST_WORDS_SECONDS)
         for connection in self._connections.values():
             connection.close(_BYE, b"")
         self._connections.clear()
@@ -207,7 +218,9 @@ class IrohLine:
                 stream = await connection.accept_bi()
                 if self._turned_away(device, connection):
                     break
-                self._spawn(self._reply(device, stream))
+                reply = self._spawn(self._reply(device, stream))
+                self._replies.add(reply)
+                reply.add_done_callback(self._replies.discard)
         self._forget(device, connection)
 
     async def _reply(self, device: str, stream: iroh.BiStream) -> None:
@@ -223,6 +236,9 @@ class IrohLine:
                 reply = _packed({"error": "something went wrong in Groot over there"})
             await stream.send().write_all(reply)
             await stream.send().finish()
+            # Until the other side has all of it: what is still on its way when a connection
+            # closes is lost.
+            await stream.send().stopped()
         except (iroh.IrohError, TimeoutError):
             # The other side has gone, or sent too much: nobody waits for the answer.
             with contextlib.suppress(iroh.IrohError):
@@ -242,7 +258,7 @@ class IrohLine:
         if self._connections.get(device) is connection:
             del self._connections[device]
 
-    def _spawn[T](self, work: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
+    def _spawn(self, work: Coroutine[Any, Any, _T]) -> asyncio.Task[_T]:
         task = asyncio.create_task(work)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)

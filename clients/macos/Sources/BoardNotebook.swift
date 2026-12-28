@@ -130,7 +130,7 @@ private struct NotebookList: View {
                 IconButton(symbol: "folder.badge.plus", help: "Make a workspace") { isMaking.toggle() }
             }
             if isMaking {
-                LibraryField(prompt: "A new workspace, like “Job applications”", button: "Make", isBusy: spaces.busy) { title in
+                LibraryField(prompt: "A new workspace, like “Job applications”", button: "Make", isBusy: spaces.busy, takesFocus: true) { title in
                     let isMade = await spaces.make(title)
                     if isMade { isMaking = false }
                     return isMade

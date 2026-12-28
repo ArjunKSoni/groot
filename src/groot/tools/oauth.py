@@ -32,6 +32,7 @@ from mcp.shared.auth import (
 )
 from pydantic import AnyUrl
 
+from groot import callback
 from groot.domain.signins import Renewals
 from groot.errors import AuthError, ConfigError
 from groot.storage.files import exclusively, write_private
@@ -331,7 +332,9 @@ async def _wait_for_code(port: int = REDIRECT_PORT) -> AuthorizationCodeResult:
             f"port {port} is in use, so the sign-in can't finish; free it and try again"
         ) from None
     async with server:
-        received = await answer
+        while not (await asyncio.wait({answer}, timeout=callback.LOOK_SECONDS))[0]:
+            callback.check()
+        received = answer.result()
     if "error" in received:
         raise AuthError(f"the sign-in was refused ({received['error']})")
     if "code" not in received:

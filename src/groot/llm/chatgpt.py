@@ -19,7 +19,6 @@ import logging
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from pathlib import Path
 from typing import Any, Literal, cast
 
 import openai
@@ -54,7 +53,7 @@ from groot.llm.base import (
     ToolSpec,
     without_pictures,
 )
-from groot.llm.chatgpt_auth import LOGIN_HINT, RESOURCE, SIGN_IN, ChatGPTTokens
+from groot.llm.chatgpt_auth import LOGIN_HINT, RESOURCE, SIGN_IN, ChatGPTTokens, sign_in_path
 from groot.llm.chatgpt_connection import (
     OPEN_SECONDS,
     ConnectionLost,
@@ -110,26 +109,18 @@ class ChatGPTProvider(BaseLLMProvider):
     ) -> None:
         super().__init__(settings)
         self._client = client
-        shared = settings.shared_settings_path.exists()
-        local_auth = settings.chatgpt_device_auth_path.exists()
-        auth_path = settings.chatgpt_device_auth_path if local_auth else settings.chatgpt_auth_path
-        self.tokens = tokens or ChatGPTTokens(
-            auth_path, renewals=None if local_auth else LeftToTheService() if shared else None
-        )
-        self._local_auth = local_auth
+        path = sign_in_path(settings)
+        # A sign-in this device has to itself is nobody else's to renew.
+        self._own_sign_in = path == settings.chatgpt_device_auth_path
+        shared = settings.shared_settings_path.exists() and not self._own_sign_in
+        self.tokens = tokens or ChatGPTTokens(path, renewals=LeftToTheService() if shared else None)
         self._connect_after = 0.0
 
     def share_sign_in(self, renewals: Renewals) -> None:
-        if self._local_auth:
+        if self._own_sign_in:
             return
         self.tokens.renewals = renewals
         renewals.renews(SIGN_IN, self.tokens.access_token)
-
-    def use_device_sign_in(self, path: Path) -> None:
-        """Use a sign-in kept on this device without sharing or renewing it elsewhere."""
-        self._local_auth = True
-        self.tokens = ChatGPTTokens(path)
-        self._client = None
 
     @property
     def model(self) -> str:

@@ -15,7 +15,7 @@ import socket
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeAlias
 
 import httpx2
 
@@ -40,8 +40,8 @@ _TEXT_ENDINGS = ("+json", "+xml")
 # Addresses that carry an IPv4 one inside, which is what they lead to.
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
-type Address = ipaddress.IPv4Address | ipaddress.IPv6Address
-type Resolve = Callable[[str], Awaitable[Sequence[str]]]
+Address: TypeAlias = ipaddress.IPv4Address | ipaddress.IPv6Address
+Resolve: TypeAlias = Callable[[str], Awaitable[Sequence[str]]]
 
 
 async def resolve(host: str) -> Sequence[str]:

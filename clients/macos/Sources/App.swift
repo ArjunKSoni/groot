@@ -534,35 +534,34 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func decide(_ proposal: Proposal, run: Bool) {
         panel.hide()
         Task {
-            if run && proposal.isMadeTool {
-                tell("Running it. I’ll show you what it returns.")
-                await firstRun(proposal)
-                return
-            }
-            let output = await Groot.run(run ? ["confirm", proposal.id, "--yes"] : ["reject", proposal.id])
-            if output.status == 0 {
-                let outcome = output.stdout.split(separator: "\n").last.map(String.init) ?? ""
-                tell(outcome.isEmpty ? (run ? "Done." : "Rejected.") : outcome, title: run ? "Done" : "Rejected")
+            if run {
+                if proposal.isMadeTool { tell("Running it. I’ll show you what it returns.") }
+                await carryOut(proposal)
             } else {
-                let title = run ? "Couldn't run it" : "Couldn't reject it"
-                tell("\(title). \(output.error)", title: title, failed: true)
+                let output = await Groot.run(["reject", proposal.id])
+                if output.status == 0 {
+                    tell("Nothing has run.", title: "Rejected")
+                } else {
+                    tell("Couldn't reject it. \(output.error)", title: "Couldn't reject it", failed: true)
+                }
             }
             await refreshProposals()
         }
     }
 
-    /// Saves a tool Groot made and shows all that its first run returned: that is
+    /// Shows all that came of it. For a tool Groot made that is what its first run returned:
     /// the answer to what was asked.
-    private func firstRun(_ proposal: Proposal) async {
+    private func carryOut(_ proposal: Proposal) async {
         let output = await Groot.run(["confirm", proposal.id, "--json"])
-        let outcome = try? JSONDecoder().decode(ActionOutcome.self, from: Data(output.stdout.utf8))
-        if output.status == 0, let outcome {
-            let failed = outcome.status != "executed"
-            tell(outcome.output, title: failed ? "Couldn't run it" : MadeTool.words(proposal.arguments["name"]?.text ?? "Done"), failed: failed)
-        } else {
+        guard output.status == 0, let outcome = try? JSONDecoder().decode(ActionOutcome.self, from: Data(output.stdout.utf8))
+        else {
             tell("Couldn't run it. \(output.error)", title: "Couldn't run it", failed: true)
+            return
         }
-        await refreshProposals()
+        let failed = outcome.status != "executed"
+        let made = proposal.isMadeTool ? proposal.arguments["name"]?.text : nil
+        let text = outcome.output.isEmpty ? (failed ? "Couldn't run it." : "Done.") : outcome.output
+        tell(text, title: failed ? "Couldn't run it" : made.map(MadeTool.words) ?? "Done", failed: failed)
     }
 
     // MARK: Menu
