@@ -75,7 +75,7 @@ There are two builds because Python for Android ended its 32-bit support at 3.11
 
 The benchmark build runs with R8, resource shrinking and a Baseline Profile. It uses the local
 debug key so you can upgrade a debug build signed with that key and keep your data. Release
-builds still need a production signing key. For the 32-bit Galaxy A13, after preparing `armv7`, run
+builds are signed [on GitHub](#release-it). For the 32-bit Galaxy A13, after preparing `armv7`, run
 
 ```sh
 clients/android/gradlew -p clients/android assembleArmv7Benchmark
@@ -94,6 +94,47 @@ also wait for the selected model library or the network.
 The app gets the Python libraries `uv sync` installed, without their compiled parts. Most work
 without them. Those that don't are in `COMPILED` in `prepare.py`, which builds them for the phone. A new
 dependency that needs its compiled part goes there too, or it fails on a phone only.
+
+## Release it
+
+`.github/workflows/android-release.yml` builds the app, signs it and gives it to your testers through
+Firebase App Distribution. Push a tag; what follows `android-v` is the version testers see:
+
+```sh
+git tag android-v0.2 && git push origin android-v0.2
+```
+
+Or choose **Actions → Android release → Run workflow**, where you can write what is new, or build for
+older phones with 32-bit Android. A tag builds for 64-bit phones only: Firebase shows testers both
+alike, and the wrong one may not install.
+
+Set it up once:
+
+1. **Firebase.** The app there has to have the package name `dev.groot.android`. Open **App
+   Distribution**, press **Get started**, and make a group of testers with yourself in it.
+2. **A service account.** In the project's Google Cloud console, under **IAM & Admin → Service
+   Accounts**, make one with only the role **Firebase App Distribution Admin**, and download a JSON
+   key for it.
+3. **A signing key.** Keep the file and its password somewhere safe, outside the repository. An update
+   installs over the app only when it has the same key. Without it, testers have to remove Groot
+   first, and what it keeps on the phone goes with it.
+
+   ```sh
+   keytool -genkeypair -keystore groot-release.p12 -storetype PKCS12 -alias groot \
+     -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Groot"
+   ```
+
+4. **GitHub.** Under **Settings → Secrets and variables → Actions**, add:
+
+| | Name | Value |
+| --- | --- | --- |
+| Secret | `FIREBASE_SERVICE_ACCOUNT` | Everything in the JSON key file |
+| Secret | `ANDROID_KEYSTORE_BASE64` | What `base64 -i groot-release.p12` prints |
+| Secret | `ANDROID_KEYSTORE_PASSWORD` | The password you gave `keytool` |
+| Variable | `FIREBASE_APP_ID` | The App ID in Firebase's project settings, `1:…:android:…` |
+| Variable | `FIREBASE_TESTER_GROUPS` | The group's alias, or several with commas between |
+
+A debug build has another key, so remove it from the phone before you install the first release.
 
 ## How it is built
 

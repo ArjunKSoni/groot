@@ -11,8 +11,9 @@ android {
         applicationId 'dev.groot.android'
         minSdk 33
         targetSdk 36
-        versionCode 1
-        versionName '0.1'
+        // A release is given its own (.github/workflows/android-release.yml).
+        versionCode providers.gradleProperty('grootVersionCode').getOrElse('1').toInteger()
+        versionName providers.gradleProperty('grootVersionName').getOrElse('0.1')
     }
     flavorDimensions 'runtime'
     productFlavors {
