@@ -278,8 +278,11 @@ struct DevicesPane: View {
     @State private var typed = ""
     @State private var removing: GrootDevice?
     @State private var leaving = false
-    /// The code typed, while the user says what becomes of what is on this Mac.
+    /// The code, while the user says what becomes of what is on this Mac.
     @State private var joining: String?
+    @State private var scanning = false
+    /// What the camera read, until its sheet has closed: only then can another question open.
+    @State private var scanned: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -301,6 +304,15 @@ struct DevicesPane: View {
             }
         }
         .task { await model.watch() }
+        .sheet(isPresented: $scanning) {
+            if let scanned { join(with: scanned) }
+            scanned = nil
+        } content: {
+            CodeScanner { code in
+                scanned = code
+                scanning = false
+            }
+        }
         .alert(
             "Remove \(removing?.name ?? "")?",
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
@@ -340,6 +352,10 @@ struct DevicesPane: View {
         } message: {
             Text("Groot on this Mac goes on by itself. It needs a new code to come back.")
         }
+    }
+
+    private func join(with code: String) {
+        if model.listing?.hasData == false { model.join(with: code, bringing: true) } else { joining = code }
     }
 
     private func devices(_ listing: DeviceListing) -> some View {
@@ -485,7 +501,7 @@ struct DevicesPane: View {
             CardTitle("Add a device")
             Card {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("On the new device, paste this code in Settings → Devices, or run `groot devices join`. It works once, for 10 minutes.")
+                    Text("On the new device, scan this in Settings → Devices, or paste the code there. In a terminal, run `groot devices join`. It works once, for 10 minutes.")
                         .font(Typeface.detail)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -503,6 +519,7 @@ struct DevicesPane: View {
                         }
                         .buttonStyle(.secondary)
                     }
+                    CodePicture(code: code)
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
                         Text("Waiting for the new device…").font(Typeface.detail).foregroundStyle(.secondary)
@@ -521,7 +538,7 @@ struct DevicesPane: View {
                     Text(
                         listing.wasRemoved
                             ? "This Mac was removed from your other devices, and still has all it had. Add a Device on one of them shows a new code for it."
-                            : "Is Groot on another machine of yours? Choose Add a Device there, and paste its code here."
+                            : "Is Groot on another machine of yours? Choose Add a Device there, and scan or paste its code here."
                     )
                     .font(Typeface.detail)
                     .foregroundStyle(.secondary)
@@ -531,9 +548,11 @@ struct DevicesPane: View {
                         if model.joining {
                             Button("Cancel") { model.cancelJoin() }.buttonStyle(.secondary)
                         } else {
+                            if CodeCamera.isThere {
+                                Button("Scan…") { scanning = true }.buttonStyle(.secondary).disabled(model.busy)
+                            }
                             Button("Join") {
-                                let code = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-                                if listing.hasData { joining = code } else { model.join(with: code, bringing: true) }
+                                join(with: typed.trimmingCharacters(in: .whitespacesAndNewlines))
                                 typed = ""
                             }
                             .buttonStyle(.secondary)

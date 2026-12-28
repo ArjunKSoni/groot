@@ -35,9 +35,9 @@ the process.
 
 ## Join your other devices
 
-On the Mac choose **Settings → Devices → Add a Device**. Read the code with the phone's camera or
-send it to yourself, paste it in the app under **Settings → Devices → Join**, and say yes on the
-Mac. The other way round works too.
+On the Mac choose **Settings → Devices → Add a Device**. In the app choose **Settings → Devices →
+Scan…**, hold the phone to the code on the Mac's screen, and say yes on the Mac. The other way round
+works too: **Add a Device** on the phone, **Scan…** on the Mac. Without a camera, copy the code and paste it.
 
 ## What it doesn't do
 

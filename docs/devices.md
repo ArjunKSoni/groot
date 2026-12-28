@@ -16,11 +16,15 @@ one alone, and works on when the others are off.
    groot devices add
    ```
 
-   It shows a code, which works once and for 10 minutes. Send it to the new machine any way you
-   like, but only to yourself: whoever has it can ask to join.
-3. On the new machine, paste it under **Settings → Devices → Join**, or run `groot devices join`
-   and paste it there. Changed your mind while it waits for the yes? **Cancel**, or `groot devices stop-joining`.
+   It shows a code, which works once and for 10 minutes, in the apps as a picture too. Whoever has
+   it can ask to join, so show or send it only to yourself.
+3. On the new machine, choose **Settings → Devices → Scan…** and hold the picture to its camera, or
+   paste the code there. In a terminal, run `groot devices join` and paste it. Changed your mind while it waits for the yes? **Cancel**, or `groot devices stop-joining`.
 4. The first device asks: *Let Office Mac (macOS 26.5) in?* Say yes.
+
+It works both ways: a phone reads a Mac's screen, and a Mac's camera reads a phone's. A Mac sees less
+sharply, so hold the phone about a hand's length from it. The camera is on only until the code is read
+or you close the sheet, and no picture is kept or sent.
 
 The new device then fetches everything, and you can use it: there is nothing to sign in to and nothing to set up.
 

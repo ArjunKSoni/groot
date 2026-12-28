@@ -102,6 +102,8 @@ dependencies {
     implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.9.3'
     implementation 'androidx.core:core-ktx:1.17.0'
     implementation 'com.google.zxing:core:3.5.3'
+    implementation 'androidx.camera:camera-camera2:1.7.0'
+    implementation 'androidx.camera:camera-view:1.7.0'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20250517'
 }

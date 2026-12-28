@@ -328,6 +328,9 @@ code for one question, and the made tools kept for next time.
   the screen nor anything they said. A run carrying
   it starts tainted; a step taints it. Screenshots
   never show Groot's own windows or an off-limits app, and are never stored.
+- The camera is on only while the user has the sheet open that reads another device's code
+  (`Scan.swift`, `Scan.kt`). The app looks for the code itself and passes on nothing else: no picture is
+  kept, sent or shown to the model. A scanned code only does what a pasted one does.
 - Settings → Privacy (`core/privacy.py`) lists what is kept as counts and dates, never
   contents. Deleting the journal or the trace there is the user's own click: never a
   tool. Something new that keeps the user's words must be listed there.

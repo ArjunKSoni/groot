@@ -20,6 +20,8 @@
 	<string>26.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Groot reads the code of another of your devices, while you hold it to the camera. No picture is kept.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Groot listens while you hold the talk key, arm wake-word listening, or answer a step confirmation. Speech stays on this Mac.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

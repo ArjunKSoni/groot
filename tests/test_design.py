@@ -10,6 +10,7 @@ import pytest
 
 from groot.core.chat import _CONSEQUENCES
 from groot.domain.board.blocks import Block
+from groot.domain.devices import CODE_PREFIX
 
 ROOT = Path(__file__).resolve().parents[1]
 MAC = ROOT / "clients/macos/Sources"
@@ -251,6 +252,11 @@ def test_what_a_yes_means_is_said_in_the_same_words(folder: Path, name: str) -> 
         "Kept until you take it off",
         "Open this address in your browser?",
         "Add a Device",
+        "Scan…",
+        "scan this in Settings → Devices, or paste the code there",
+        "Hold its code to the camera, close enough to fill the picture.",
+        "The code, for a camera",
+        "Groot may not use the camera.",
         "Match System",
         "In the morning briefing",
     ],
@@ -264,6 +270,16 @@ def test_the_same_things_are_called_the_same(words: str) -> None:
 
     # Assert
     assert places == {"mac": True, "phone": True}
+
+
+def test_a_camera_looks_for_the_codes_groot_makes() -> None:
+    # Act
+    mac = re.search(r'static let prefix = "([^"]+)"', source(MAC, "Scan.swift"))
+    phone = re.search(r'const val PREFIX = "([^"]+)"', source(PHONE, "Scan.kt"))
+
+    # Assert
+    assert mac and phone
+    assert mac[1] == phone[1] == CODE_PREFIX
 
 
 def test_every_file_the_guide_names_is_there() -> None:
