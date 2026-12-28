@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -197,3 +198,17 @@ def test_a_phone_is_never_told_to_use_a_terminal(monkeypatch: pytest.MonkeyPatch
 
     # Assert
     assert hint == "sign in under Settings → Model"
+
+
+def test_a_release_has_a_build_for_every_phone() -> None:
+    # Arrange
+    gradle = (ROOT / "clients/android/build.gradle").read_text()
+    release = (ROOT / ".github/workflows/android-release.yml").read_text()
+
+    # Act
+    built = re.findall(r"^        (\w+) \{\n            dimension 'runtime'", gradle, re.MULTILINE)
+    released = re.findall(r"^          - variant: (\w+)$", release, re.MULTILINE)
+
+    # Assert
+    assert len(built) == 2
+    assert released == built

@@ -104,9 +104,11 @@ Firebase App Distribution. Push a tag; what follows `android-v` is the version t
 git tag android-v0.2 && git push origin android-v0.2
 ```
 
-Or choose **Actions → Android release → Run workflow**, where you can write what is new, or build for
-older phones with 32-bit Android. A tag builds for 64-bit phones only: Firebase shows testers both
-alike, and the wrong one may not install.
+Or choose **Actions → Android release → Run workflow**, where you can write what is new.
+
+Each release has two builds, and testers see both in the same list. `0.2` is for most phones.
+`0.2-32bit` is only for older ones with 32-bit Android, where the other one doesn't install. The notes
+say so too. If one build fails, the other is still sent: choose **Re-run failed jobs** for the rest.
 
 Set it up once:
 

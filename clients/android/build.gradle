@@ -23,6 +23,8 @@ android {
         }
         armv7 {
             dimension 'runtime'
+            // Testers see both builds of a release in one list.
+            versionNameSuffix '-32bit'
             ndk { abiFilters 'armeabi-v7a' }
         }
     }

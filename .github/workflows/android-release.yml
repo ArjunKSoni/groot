@@ -1,4 +1,5 @@
-# Builds the signed Android app and gives it to the testers in Firebase App Distribution.
+# Builds the signed Android app, once for 64-bit phones and once for older ones, and gives
+# both to the testers in Firebase App Distribution.
 # What has to be set up first: docs/android.md, "Release it".
 name: Android release
 
@@ -7,11 +8,6 @@ on:
     tags: ["android-v*"]
   workflow_dispatch:
     inputs:
-      variant:
-        description: Which phones it is for (armv7 is for older ones with 32-bit Android)
-        type: choice
-        options: [arm64, armv7]
-        default: arm64
       notes:
         description: What is new, for the testers (empty for the last commit's title)
         type: string
@@ -27,13 +23,22 @@ env:
   UV_VERSION: "0.11.21"
   FIREBASE_TOOLS_VERSION: "16.0.1"
   NDK_VERSION: "27.1.12297006"
-  VARIANT: ${{ inputs.variant || 'arm64' }}
 
 jobs:
   release:
-    name: Build and distribute
+    name: Build and distribute ${{ matrix.variant }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: arm64
+            phones: For most phones (64-bit Android).
+          - variant: armv7
+            phones: Only for older phones with 32-bit Android, where the other one doesn't install.
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      VARIANT: ${{ matrix.variant }}
     steps:
       - name: Check that the release is set up
         env:
@@ -99,13 +104,14 @@ jobs:
           APP_ID: ${{ vars.FIREBASE_APP_ID }}
           GROUPS_TO_TELL: ${{ vars.FIREBASE_TESTER_GROUPS }}
           SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          PHONES: ${{ matrix.phones }}
           NOTES: ${{ inputs.notes }}
         run: |
           export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/firebase.json"
           trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
           (umask 077; printf '%s' "$SERVICE_ACCOUNT" > "$GOOGLE_APPLICATION_CREDENTIALS")
           unset SERVICE_ACCOUNT
-          printf '%s\n' "${NOTES:-$(git log -1 --format=%s)}" > "$RUNNER_TEMP/notes.txt"
+          printf '%s\n\n%s\n' "$PHONES" "${NOTES:-$(git log -1 --format=%s)}" > "$RUNNER_TEMP/notes.txt"
           groups=()
           if [[ -n "$GROUPS_TO_TELL" ]]; then
             groups=(--groups "$GROUPS_TO_TELL")
