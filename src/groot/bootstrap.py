@@ -15,7 +15,7 @@ from groot.agent.code import CodeMode, kept_for_code
 from groot.agent.loop import AgentLoop
 from groot.agent.made import SAVE_TOOL, MadeTools
 from groot.agent.plan import START_OVER_TOKENS
-from groot.config import Settings, is_service
+from groot.config import REPO_ROOT, Settings, is_service
 from groot.core import shared_files
 from groot.core.actions import ActionExecutor
 from groot.core.board import Board
@@ -122,8 +122,14 @@ async def open_hub(
 ) -> AsyncIterator[ToolHub]:
     """`known`: the tools of servers that don't work here, if other devices run them."""
     registry = load_registry(settings.servers_file, settings.added_servers_path)
+    catalog = None
+    if local is not None:
+        from groot.servers.in_process import bundled_tools
+
+        catalog = bundled_tools(REPO_ROOT / "config" / "android-tools.json")
     async with ToolHub.from_specs(
         registry.active(),
+        catalog=catalog,
         auth_dir=settings.mcp_auth_dir,
         google=GoogleFiles.from_settings(settings).signer,
         renewals=renewals or beside_the_service(settings),
@@ -137,7 +143,12 @@ async def open_hub(
         for name, reason in hub.away.items():
             log.info("%s runs on another device: %s", name, reason)
         servers = sorted({tool.server.name for tool in hub.registered()})
-        log.info("connected %d tools from %s", len(hub.registered()), ", ".join(servers) or "none")
+        log.info(
+            "%s %d tools from %s",
+            "registered" if catalog else "connected",
+            len(hub.registered()),
+            ", ".join(servers) or "none",
+        )
         yield hub
 
 

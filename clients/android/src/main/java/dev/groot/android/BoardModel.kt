@@ -62,6 +62,16 @@ class BoardModel(private val app: GrootApp) {
         private set
     var loaded by mutableStateOf(false)
         private set
+    var hasPreview by mutableStateOf(false)
+        private set
+
+    /** Never let a late preview replace the live edition or make an old card look new. */
+    fun preview(saved: List<BoardCard>) {
+        if (loaded) return
+        cards = saved
+        hasPreview = true
+    }
+
     var section by mutableStateOf(BoardSection.BOARD)
         private set
     /** What Groot drew last, ringed for a moment. */
@@ -93,6 +103,11 @@ class BoardModel(private val app: GrootApp) {
             snapshotFlow { app.isVisible }.first { it }
             val output = Groot.board(revision)
             if (!output.ok) {
+                if (!loaded && app.isAwake) {
+                    cards = emptyList()
+                    hasPreview = false
+                    problem = output.error
+                }
                 delay(AWAY)
                 continue
             }
@@ -113,6 +128,8 @@ class BoardModel(private val app: GrootApp) {
         cards = found
         if (!loaded) {
             loaded = true
+            hasPreview = false
+            problem = ""
             // What the live cards show takes asking, now that there may be some.
             look()
         }
@@ -168,7 +185,7 @@ class BoardModel(private val app: GrootApp) {
     }
 
     private suspend fun read() = when (section) {
-        BoardSection.BOARD -> if (cards.any { it.isLive }) run("refresh") else Unit
+        BoardSection.BOARD -> if (loaded && cards.any { it.isLive }) run("refresh") else Unit
         BoardSection.TODAY -> today.reload()
         BoardSection.NOTEBOOK -> notebook.reload()
         BoardSection.TOOLS -> tools.reload()
@@ -206,6 +223,7 @@ class BoardModel(private val app: GrootApp) {
 
     /** Whoever wrote a card, a tap shows where it leads first. */
     fun openLink(address: String) {
+        if (section == BoardSection.BOARD && !loaded) return
         question = BoardQuestion("Open this address in your browser?", address, "Open") { Phone.browse(address) }
     }
 

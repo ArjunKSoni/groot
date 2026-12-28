@@ -11,20 +11,15 @@ import os
 import sys
 import threading
 import time
-import webbrowser
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import certifi
-
-from groot import callback, cli, client, envfile
 from groot.config import Settings
 from groot.errors import GrootError
-from groot.integrations.android import PhoneBrowser
-from groot.servers.in_process import in_process
-from groot.service import Service
-from groot.settings_catalog import env_file
+
+if TYPE_CHECKING:
+    from groot.service import Service
 
 # How long a start may take: on a slow phone, right after an update.
 START_SECONDS = 90.0
@@ -32,6 +27,28 @@ LOOKS = 0.05
 
 _starting = threading.Lock()
 _running: "_Running | None" = None
+
+
+def preview(timezone: str) -> str | None:
+    """Show the saved board before importing the service or connecting any tools."""
+    from groot.tools.registry import load_registry
+
+    settings = Settings(timezone=timezone)
+    registry = load_registry(settings.servers_file, settings.added_servers_path)
+    if not any(
+        s.name == "whiteboard" and s.module == "groot.servers.whiteboard" for s in registry.active()
+    ):
+        return None
+    from groot.servers.whiteboard.store import BoardStore
+
+    saved = BoardStore.preview(settings.board_path)
+    if not saved:
+        return json.dumps({"cards": []})
+
+    from groot.core.timeline import tool_words
+
+    cards = [card.display(settings.tz) | {"source": tool_words(card.face.live)} for card in saved]
+    return json.dumps({"cards": cards})
 
 
 class _Running:
@@ -47,6 +64,10 @@ class _Running:
         again = True
         while again:
             try:
+                from groot.servers.in_process import in_process
+                from groot.service import Service
+                from groot.settings_catalog import env_file
+
                 self._once()
                 settings = Settings()
                 with ExitStack() as stack:
@@ -62,6 +83,9 @@ class _Running:
 
     def _once(self) -> None:
         """What the installers do on a computer."""
+        from groot import cli, envfile
+        from groot.settings_catalog import env_file
+
         with _streams.own(""):
             cli.main(["init"])
         if not envfile.has(env_file(), "GROOT_NOTIFY_CHANNEL"):
@@ -90,6 +114,13 @@ def start(timezone: str) -> None:
         moved = os.environ.get("GROOT_TIMEZONE") != timezone
         os.environ["GROOT_TIMEZONE"] = timezone
         if _running is None:
+            import webbrowser
+
+            import certifi
+
+            from groot import cli
+            from groot.integrations.android import PhoneBrowser
+
             os.environ["SSL_CERT_FILE"] = certifi.where()
             webbrowser.register("phone", None, PhoneBrowser(), preferred=True)
             cli.log_to_stderr()
@@ -118,6 +149,8 @@ def _run(*, again: bool) -> None:
 def run(arguments: str, given: str) -> str:
     """Runs a `groot` command, a JSON list, with `given` on its stdin. Returns what it
     printed, or raises with what it said went wrong."""
+    from groot import cli
+
     _ready()
     with _streams.own(given) as (out, err), _can_be_called_off(arguments):
         try:
@@ -137,6 +170,8 @@ def call_off(arguments: str) -> None:
 
 def ask(event: str) -> str:
     """Sends a question, a JSON object, and returns the whole result once it is answered."""
+    from groot import client
+
     _ready()
     settings = Settings()
     asked = json.loads(event) | {"client": "android", "device": client.device_id(settings)}
@@ -145,6 +180,8 @@ def ask(event: str) -> str:
 
 def finished(after: str | None) -> str | None:
     """The next answer to something that went on in the background, waiting a while for it."""
+    from groot import client
+
     _ready()
     work = client.next_finished(Settings(), after)
     return None if work is None else json.dumps(work)
@@ -152,6 +189,8 @@ def finished(after: str | None) -> str | None:
 
 def board(after: str | None) -> str | None:
     """The board, or with `after` once it has changed, waiting a while for that."""
+    from groot import client
+
     _ready()
     found = client.next_board(Settings(), after)
     return None if found is None else json.dumps(found)
@@ -169,6 +208,8 @@ _waiting: dict[str, threading.Event] = {}
 
 @contextmanager
 def _can_be_called_off(arguments: str) -> Iterator[None]:
+    from groot import callback
+
     off = _waiting[arguments] = threading.Event()
     token = callback.called_off.set(off.is_set)
     try:

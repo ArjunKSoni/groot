@@ -3,7 +3,7 @@
 // (src/main/python/groot_android.py).
 package dev.groot.android
 
-import android.content.Context
+import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.system.Os
 import android.util.Log
@@ -12,11 +12,13 @@ import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import java.io.File
+import java.io.IOException
 import java.time.ZoneId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
@@ -29,13 +31,13 @@ object Groot {
         val orEmpty get() = text.orEmpty()
     }
 
-    private lateinit var app: Context
+    private lateinit var app: GrootApp
     private var bridge: PyObject? = null
     private val loading = Mutex()
     // Commands go on when nobody waits for them any more, as a process would.
     private val calls = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    fun prepare(context: Context) {
+    fun prepare(context: GrootApp) {
         app = context
     }
 
@@ -81,6 +83,8 @@ object Groot {
                 }
             }
             Output(module.callAttr(name, *given)?.toString().orEmpty())
+        } catch (problem: IOException) {
+            Output(null, "Could not prepare the app files. Check the available storage and try again.")
         } catch (problem: PyException) {
             Output(null, problem.message.orEmpty().removePrefix("GrootError: ").ifEmpty { "it failed" })
         }
@@ -89,7 +93,9 @@ object Groot {
     private fun load(): PyObject {
         val began = SystemClock.elapsedRealtime()
         val home = File(app.filesDir, "groot")
-        copy("config", File(home, "config"))
+        val config = File(home, "config")
+        val installed = app.packageManager.getPackageInfo(app.packageName, PackageManager.PackageInfoFlags.of(0))
+        installConfig(config, installed.lastUpdateTime.toString()) { copy("config", config) }
         // Read as Groot's own code is loaded, so they come before Python.
         Os.setenv("GROOT_ROOT", home.path, true)
         Os.setenv("GROOT_DATA_DIR", home.path, true)
@@ -98,7 +104,16 @@ object Groot {
         if (!Python.isStarted()) Python.start(AndroidPlatform(app))
         val python = SystemClock.elapsedRealtime()
         val module = Python.getInstance().getModule("groot_android")
-        Log.i("Groot", "Runtime ${python - began} ms, imports ${SystemClock.elapsedRealtime() - python} ms")
+        // The database is the only saved copy. Leave live data and edits to the running service.
+        val saved = try {
+            module.callAttr("preview", ZoneId.systemDefault().id)?.toString()
+        } catch (_: PyException) {
+            // Old schema or broken settings. Normal startup can migrate or offer a repair.
+            null
+        }
+        val cards = saved?.let { Output(it).read { text -> JSONObject(text).objects("cards").map(::BoardCard) } }
+        if (cards != null) app.scope.launch { app.board.preview(cards) }
+        Log.i("Groot", "Runtime ${python - began} ms, preview ${SystemClock.elapsedRealtime() - python} ms")
         return module
     }
 
@@ -110,6 +125,14 @@ object Groot {
             for (name in inside) copy("$asset/$name", File(target, name))
         }
     }
+}
+
+/** The version code is shared by debug builds. Android changes the install time on every update. */
+internal fun installConfig(directory: File, version: String, copy: () -> Unit) {
+    val marker = File(directory, ".installed")
+    if (marker.isFile && marker.readText() == version && File(directory, "servers.toml").isFile) return
+    copy()
+    marker.writeText(version)
 }
 
 // What the commands print, read. A field that isn't there is empty, never an error.

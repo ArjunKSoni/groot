@@ -73,6 +73,7 @@ Each of these has a reason. Anything else that differs is a mistake.
 | The rounded face is Nunito | Apple's isn't free to ship |
 | An answer that comes while the app is away is a notification | There is nothing else to see it on |
 | Ask from anywhere: the assistant gesture, sharing into Groot, a tile and a widget | What a phone has in place of hotkeys |
+| On a cold start the question field opens first and saved cards appear read-only until the service answers | The phone starts the service inside the app. On the Mac it usually runs already. |
 | **Stay connected**, in Settings → Devices | Android puts an app to sleep |
 | No **Made by Groot** page, and no settings about what only a computer does | A phone has no sandbox, agents or voice engines: `COMPUTER_ONLY` in `settings_catalog.py` hides them |
 | Nothing about Voice ID, the screen, or doing things in other apps | The phone app doesn't do these |

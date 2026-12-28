@@ -190,19 +190,11 @@ def build_server(store: BoardStore, *, tz: ZoneInfo, retention: timedelta) -> MC
         return {
             "cards": [
                 {
-                    "id": card.id,
-                    "title": card.face.title,
-                    "kept": card.kept,
-                    "wide": card.face.wide,
-                    "changed": card.changed_at.astimezone(tz).isoformat(timespec="milliseconds"),
+                    **card.display(tz),
                     "live": card.face.live,
                     "arguments": card.face.arguments,
                     "view": card.face.view,
                     "fields": card.face.fields,
-                    "blocks": [
-                        block.model_dump(mode="json")
-                        for block in parse(card.face.body, strict=False)
-                    ],
                 }
                 for card in store.up()
             ]
