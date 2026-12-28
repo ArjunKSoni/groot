@@ -418,7 +418,7 @@ LAPTOP = {
     "seen_at": None,
     "here": "laptop-data",
     "master": False,
-    "needs_update": False,
+    "problem": "",
     "can": [],
 }
 PI = LAPTOP | {
@@ -661,7 +661,10 @@ def test_it_is_said_when_none_of_the_devices_is_always_on(
     settings: Settings, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # Arrange
-    Together(monkeypatch, listed(LAPTOP, PI | {"needs_update": True}, always_on=False))
+    Together(
+        monkeypatch,
+        listed(LAPTOP, PI | {"problem": "It has another version of Groot."}, always_on=False),
+    )
 
     # Act
     cmd_devices(settings, _parser().parse_args(["devices"]))
@@ -717,3 +720,31 @@ def test_leaving_names_who_could_not_be_told(
     # Assert
     assert service.asked == [("POST", "/devices/leave", None)]
     assert "Office" in capsys.readouterr().out
+
+
+def refused(monkeypatch: pytest.MonkeyPatch, settings: Settings, detail: object) -> None:
+    settings.api_token_path.write_text("token")
+    answer = httpx2.Response(409, json={"detail": detail})
+    monkeypatch.setattr(httpx2, "request", lambda *_, **__: answer)
+
+
+def test_what_the_service_says_went_wrong_is_the_whole_error(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    refused(monkeypatch, settings, "the code has run out; make a new one")
+
+    # Act & Assert
+    with pytest.raises(GrootError, match=r"^the code has run out; make a new one$"):
+        client.request(settings, "POST", "/devices/join")
+
+
+def test_a_request_that_is_not_valid_is_never_repeated_in_the_error(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    refused(monkeypatch, settings, [{"input": "my secret question"}])
+
+    # Act & Assert
+    with pytest.raises(GrootError, match=r"^service error 409: request failed$"):
+        client.request(settings, "POST", "/events")

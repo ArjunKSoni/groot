@@ -10,6 +10,8 @@ struct Kept: Decodable, Identifiable {
     let oldest: String?
     /// What deleting it all does; empty when it can't be deleted here.
     let deleting: String
+    /// What bringing it back does; empty when there is nothing to bring back.
+    let bringing_back: String
     /// The user's other devices that have yet to hear of a deletion.
     let still_on: [String]
 
@@ -55,6 +57,19 @@ final class PrivacyModel: ObservableObject {
         }
     }
 
+    func bringBack(_ entry: Kept) {
+        busy = true
+        failed = false
+        message = "Bringing back…"
+        Task {
+            defer { busy = false }
+            let output = await Groot.run(["privacy", "bring-back", "--yes"])
+            guard output.status == 0 else { return fail("Not brought back. \(output.error)") }
+            await reload()
+            if !failed { message = "Brought back." }
+        }
+    }
+
     private func fail(_ text: String) {
         failed = true
         message = text
@@ -69,6 +84,7 @@ struct PrivacyPane: View {
     /// Opens the board where one kind is looked through and taken away one by one.
     let openBoard: (BoardPlace) -> Void
     @State private var deleting: Kept?
+    @State private var bringingBack: Kept?
 
     private static let places: [String: BoardPlace] = [
         "memory": .aboutYou, "todos": .today, "reminders": .today, "made_tools": .tools, "workspace": .notebook,
@@ -114,6 +130,16 @@ struct PrivacyPane: View {
         } message: { entry in
             Text("\(entry.deleting) This can't be undone.")
         }
+        .alert(
+            "Bring back what was here?",
+            isPresented: Binding(get: { bringingBack != nil }, set: { if !$0 { bringingBack = nil } }),
+            presenting: bringingBack
+        ) { entry in
+            Button("Bring Back") { model.bringBack(entry) }
+            Button("Cancel", role: .cancel) {}
+        } message: { entry in
+            Text(entry.bringing_back)
+        }
     }
 
     private func row(_ entry: Kept) -> some View {
@@ -136,7 +162,14 @@ struct PrivacyPane: View {
                 Button("Show on the Board") { openBoard(place) }
                     .buttonStyle(.secondary)
                     .accessibilityLabel("Show \(entry.title) on the board")
-            } else if !entry.deleting.isEmpty {
+            }
+            if !entry.bringing_back.isEmpty {
+                Button("Bring Back…") { bringingBack = entry }
+                    .buttonStyle(.secondary)
+                    .disabled(model.busy)
+                    .accessibilityLabel("Bring back \(entry.title)")
+            }
+            if Self.places[entry.id] == nil, !entry.deleting.isEmpty {
                 Button("Delete…") { deleting = entry }
                     .buttonStyle(.secondary)
                     .disabled(model.busy)

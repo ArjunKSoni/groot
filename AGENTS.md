@@ -212,6 +212,11 @@ What Groot keeps is the same on every device by itself: a new table is a line in
 file one in `core/shared_files.py`, a new setting is everywhere unless it says `here`. Stores know nothing of it.
 Any two devices merge directly, and the later change stays: never add an order that one device decides.
 What a store drops for its age it drops inside `by_age` (`storage/sync.py`), or it is a deletion on every device.
+**No device ever loses what it has because of what another one says or has**: not when it is removed, when versions differ,
+when a file is gone, or when joining breaks off. Joining is whole or not at all, with a copy put aside first on both sides
+(`core/backups.py`). What another device can do to this one is in `tests/test_data_safety.py`: add the new way there first.
+A new shared column is named in `storage/synced.py`: what a database happens to have besides isn't shared, and makes no other version.
+Raise `FORMAT` (`domain/devices.py`) when an older Groot couldn't safely belong with a new one.
 The loop knows nothing of devices, and only the hub knows where a tool runs (`tools/elsewhere.py`,
 `core/work.py`). What is handed over is one call that has been through `_execute` here, never a conversation, and the
 device that does it checks it again: only tools of servers the user added, at its own registry's level, and a change only
@@ -262,8 +267,8 @@ code for one question, and the made tools kept for next time.
   shares it (`core/sync.py`) sends it to another one: never to a tool, a log or the model. Logs name
   databases and counts, never what was sent. A conversation is in their memory only (`core/talks.py`), its taint with it.
 - A sign-in that changes when it is renewed is renewed by the master alone, and only when it knows it has the newest
-  (`Master.may_renew`): a spent one could end it for all. A removed device erases what was shared; a lost one's sign-ins
-  are ended (`core/lost.py`).
+  (`Master.may_renew`): a spent one could end it for all. So a device that is removed or leaves keeps none of those
+  (`RENEWED`), and all else. A lost one's sign-ins are ended (`core/lost.py`).
 - No first-party outbound tool that runs unasked: nothing of Groot's own fetches
   URLs or calls webhooks, but for one: a made tool may GET from a host the user
   approved for that tool, through the toolbox gate, and nowhere else. The only first-party tool that sends messages is

@@ -15,8 +15,9 @@ from groot.voice.speaker.file import VoiceprintFile
 SETTING, SERVER, PROFILE = SettingsFile.kind, ServersFile.kind, ProfileFile.kind
 VOICEPRINT = VoiceprintFile.kind
 CHATGPT, GOOGLE, GOOGLE_FILES, SERVER_SIGN_IN = "chatgpt", "google", "google files", "mcp sign-in"
-# What opens the user's accounts: it stays with the devices that belong together.
-SIGN_INS = (CHATGPT, GOOGLE, GOOGLE_FILES, SERVER_SIGN_IN)
+# Sign-ins that change with each renewal, which ends the one before: of two devices that go their
+# own ways only one can keep them.
+RENEWED = (CHATGPT, SERVER_SIGN_IN)
 # Google's access can be had by each device for itself, with the one sign-in.
 ACCESS = ("access_token", "expires_at")
 # How the names of the files with a sign-in to a server end.
@@ -34,7 +35,7 @@ def renewed_as(kind: str, key: str) -> str | None:
 def shared_files(settings: Settings, env: Path) -> Sequence[SharedFile]:
     return [
         ProfileFile(settings.profile_path),
-        WholeFile("rulebook", settings.rulebook_path, keeps=True),
+        WholeFile("rulebook", settings.rulebook_path, keeps=True, stays=True),
         SettingsFile(settings.shared_settings_path, env),
         ServersFile(settings.added_servers_path),
         JsonFile(CHATGPT, settings.chatgpt_auth_path, own=("host_id",)),
@@ -43,5 +44,5 @@ def shared_files(settings: Settings, env: Path) -> Sequence[SharedFile]:
         Folder(SERVER_SIGN_IN, settings.mcp_auth_dir, TOKENS),
         VoiceprintFile(settings.voice_id_path),
         # Which messages were answered: another device goes on from there.
-        WholeFile("discord-seen", settings.discord_seen_path),
+        WholeFile("discord-seen", settings.discord_seen_path, stays=True),
     ]

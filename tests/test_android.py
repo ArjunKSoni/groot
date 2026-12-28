@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from groot.machine import or_run
+
 ROOT = Path(__file__).parents[1]
 BRIDGE = ROOT / "clients/android/src/main/python"
 
@@ -70,7 +72,7 @@ print(json.dumps({
     assert {"computer", "desk", "reminders", "rules", "whiteboard"} <= own
     assert "I have two cats" in str(said["memory"])
     assert said["cards"] == []
-    assert "409" in str(said["refused"])
+    assert "no action 'nothing'" in str(said["refused"])
 
 
 def test_a_service_that_cannot_start_says_why_and_leaves_the_settings(
@@ -184,3 +186,14 @@ print(json.dumps({"preview": preview, "exists": Settings().board_path.exists()})
 
     # Assert
     assert said == {"preview": {"cards": []}, "exists": False}
+
+
+def test_a_phone_is_never_told_to_use_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Arrange
+    monkeypatch.setattr("groot.machine.on_android", lambda: True)
+
+    # Act
+    hint = "sign in under Settings → Model" + or_run("chatgpt-login")
+
+    # Assert
+    assert hint == "sign in under Settings → Model"

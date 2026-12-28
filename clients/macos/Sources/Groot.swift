@@ -15,9 +15,13 @@ enum Groot {
         let stderr: String
 
         /// The CLI's own one-line error ("groot: ..."), without the prefix.
+        /// What went wrong, as a sentence: it stands alone or after one.
         var error: String {
             let line = stderr.split(separator: "\n").last.map(String.init) ?? "it failed"
-            return line.hasPrefix("groot: ") ? String(line.dropFirst(7)) : line
+            let said = line.hasPrefix("groot: ") ? String(line.dropFirst(7)) : line
+            // Not the name of a file, which starts as it does.
+            guard said.prefix(while: { $0 != " " }).allSatisfy(\.isLetter) else { return said }
+            return said.prefix(1).uppercased() + said.dropFirst()
         }
     }
 

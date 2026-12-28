@@ -72,6 +72,7 @@ class Home:
             restart=self._restart,
             clock=lambda: self.network.now,
             look_every=0.005,
+            sleep=lambda _: asyncio.sleep(0),
         )
 
     def settings_now(self) -> Settings:

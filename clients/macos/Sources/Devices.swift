@@ -11,13 +11,12 @@ struct GrootDevice: Decodable, Identifiable {
     let can: [String]
     /// It looks after what must happen once, for the time being.
     let master: Bool
-    /// It has another version of Groot, so no data is shared with it.
-    let needsUpdate: Bool
+    /// Why data isn't shared with it, or not all, as a sentence. Empty: everything is.
+    let problem: String
 
     enum CodingKeys: String, CodingKey {
-        case id, name, system, this, live, can, master
+        case id, name, system, this, live, can, master, problem
         case seenAt = "seen_at"
-        case needsUpdate = "needs_update"
     }
 
     /// "This Mac", "There now" or "Last seen Mon 28 Dec 2026, 14:10".
@@ -82,10 +81,10 @@ struct DeviceListing: Decodable {
     static func selfTest() -> Bool {
         let sent = """
             {"devices": [
-            {"id": "", "name": "Laptop", "system": "macOS 26.6", "this": true, "live": true, "seen_at": "2026-12-28T00:37:08.555822+05:30", "can": ["Claude Code"], "master": true, "needs_update": false},
-            {"id": "ab", "name": "Pi", "system": "Debian 13", "this": false, "live": true, "seen_at": null, "can": [], "master": false, "needs_update": false},
-            {"id": "cd", "name": "Office", "system": "Ubuntu", "this": false, "live": false, "seen_at": "2026-12-28T00:37:08.555822+05:30", "can": [], "master": false, "needs_update": true},
-            {"id": "ef", "name": "New", "system": "Ubuntu", "this": false, "live": false, "seen_at": null, "can": [], "master": false, "needs_update": false}],
+            {"id": "", "name": "Laptop", "system": "macOS 26.6", "this": true, "live": true, "seen_at": "2026-12-28T00:37:08.555822+05:30", "can": ["Claude Code"], "master": true, "problem": ""},
+            {"id": "ab", "name": "Pi", "system": "Debian 13", "this": false, "live": true, "seen_at": null, "can": [], "master": false, "problem": ""},
+            {"id": "cd", "name": "Office", "system": "Ubuntu", "this": false, "live": false, "seen_at": "2026-12-28T00:37:08.555822+05:30", "can": [], "master": false, "problem": "It has another version of Groot. Update both to share data again."},
+            {"id": "ef", "name": "New", "system": "Ubuntu", "this": false, "live": false, "seen_at": null, "can": [], "master": false, "problem": ""}],
             "waiting": [{"id": "aa", "name": "Desk", "system": "Ubuntu"}], "inviting_until": "2026-12-28T00:47:08+05:30", "was_removed": false, "always_on": true, "has_data": false,
             "work": [{"id": "r1", "title": "Tidy the parser", "needs": "Claude Code", "asked": "2026-12-28T00:37:08+05:30"}]}
             """
@@ -165,6 +164,11 @@ final class DevicesModel: ObservableObject {
             // While joining or restarting, the last list says more than an error.
             if listing == nil { fail("Couldn't load your devices. \(output.error)") }
             return
+        }
+        // What was said last, such as that this Mac had joined, is no longer so.
+        if found.wasRemoved, listing?.wasRemoved == false, !busy {
+            failed = false
+            message = ""
         }
         listing = found
         if found.invitingUntil == nil { code = nil }
@@ -307,9 +311,9 @@ struct DevicesPane: View {
             Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text(
-                "Your other devices stop talking to it at once. One you still have erases what it shares once it is "
-                    + "back. If it’s lost, the sign-ins it has end, and you sign in again once. What Groot knows stays on "
-                    + "it, how your voice sounds included, as safe as that device’s own lock.")
+                "Your other devices stop talking to it at once. Nothing on it is deleted: it goes on by itself, and may "
+                    + "ask you to sign in to ChatGPT again. If it’s lost, the sign-ins it has end, and you sign in again "
+                    + "once. What Groot knows stays on it, how your voice sounds included, as safe as that device’s own lock.")
         }
         .alert(
             "One thing left to do",
@@ -328,7 +332,7 @@ struct DevicesPane: View {
             Button("Use What the Others Have") { model.join(with: code, bringing: false) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("Your memory, to-dos and workspaces can join those on your other devices, or make way for them. A copy of what is here now is kept either way.")
+            Text("Your memory, to-dos and workspaces can join those on your other devices, or make way for them. A copy of what is here now is kept either way, and Settings → Privacy brings it back.")
         }
         .alert("Leave your other devices?", isPresented: $leaving) {
             Button("Leave", role: .destructive) { model.leave() }
@@ -433,10 +437,11 @@ struct DevicesPane: View {
                 Text(([device.system, device.presence] + device.can).joined(separator: "  ·  "))
                     .font(Typeface.detail)
                     .foregroundStyle(.secondary)
-                if device.needsUpdate {
-                    Text("It has another version of Groot. Update both to share data again.")
+                if !device.problem.isEmpty {
+                    Text(device.problem)
                         .font(Typeface.detail)
                         .foregroundStyle(Palette.problem)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -515,7 +520,7 @@ struct DevicesPane: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(
                         listing.wasRemoved
-                            ? "This Mac was removed from your other devices. Add a Device on one of them shows a new code for it."
+                            ? "This Mac was removed from your other devices, and still has all it had. Add a Device on one of them shows a new code for it."
                             : "Is Groot on another machine of yours? Choose Add a Device there, and paste its code here."
                     )
                     .font(Typeface.detail)

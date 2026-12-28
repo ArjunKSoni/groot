@@ -24,6 +24,10 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** What went wrong, as a sentence: it stands alone or after one. The name of a file stays as it is. */
+fun asSentence(said: String): String =
+    if (said.substringBefore(' ').all(Char::isLetter)) said.replaceFirstChar(Char::uppercase) else said
+
 object Groot {
     /** What a command printed, or in `error` what it said went wrong. */
     class Output(val text: String?, val error: String = "") {
@@ -86,7 +90,7 @@ object Groot {
         } catch (problem: IOException) {
             Output(null, "Could not prepare the app files. Check the available storage and try again.")
         } catch (problem: PyException) {
-            Output(null, problem.message.orEmpty().removePrefix("GrootError: ").ifEmpty { "it failed" })
+            Output(null, asSentence(problem.message.orEmpty().removePrefix("GrootError: ").ifEmpty { "it failed" }))
         }
     }.await()
 

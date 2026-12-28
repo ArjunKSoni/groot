@@ -35,14 +35,21 @@ class Group:
         await self.sync.close()
         await self.devices.close()
 
+    def busy(self) -> bool:
+        """Whether anything goes on between the devices that a restart would cut off."""
+        return self.master.busy() or self.sync.joining or self.devices.inviting
+
     async def listing(self) -> DevicesView:
         view = self.devices.listing()
-        holder, apart = self.master.holder, self.sync.apart()
+        holder = self.master.holder
         return view.model_copy(
             update={
                 "devices": [
                     device.model_copy(
-                        update={"master": device.here == holder, "needs_update": device.id in apart}
+                        update={
+                            "master": device.here == holder,
+                            "problem": self.sync.problem(device.id),
+                        }
                     )
                     for device in view.devices
                 ],

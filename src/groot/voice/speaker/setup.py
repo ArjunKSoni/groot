@@ -77,6 +77,7 @@ def privacy(settings: Settings) -> dict[str, Any]:
         count=count,
         oldest=oldest,
         deleting=forgetting(settings) if count != 0 else "",
+        bringing_back="",
         still_on=[],
     )
 

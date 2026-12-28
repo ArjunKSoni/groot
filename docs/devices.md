@@ -25,8 +25,15 @@ one alone, and works on when the others are off.
 The new device then fetches everything, and you can use it: there is nothing to sign in to and nothing to set up.
 
 If Groot already knows things on the new machine, it asks what to do with them: **Bring Them Along** adds them to
-what your others have, and **Use What the Others Have** leaves them out. A copy goes to `backups/` in its data folder either
-way, and stays there for `GROOT_RETENTION_DAYS`. In a terminal: `groot devices join --add` or `--replace`.
+what your others have, and **Use What the Others Have** leaves them out. In a terminal: `groot devices join --add` or `--replace`.
+
+Joining works whole or not at all. Both devices must have a Groot that can be together, which is checked before you are asked
+for a yes. What the others have is fetched first, and only then does what was here make way. If the connection breaks off
+before that, everything is as it was. And a device whose others have nothing yet keeps what it has, whatever you chose.
+
+**A copy is kept.** Before a device shares anything, the new one and the one it joins alike, a copy of what it has goes to `backups/`
+in its data folder. It stays there for `GROOT_RETENTION_DAYS`. **Settings → Privacy → Bring Back…**, or `groot privacy bring-back`, adds
+what is in it and no longer on your devices, and changes nothing else. Sign-ins and settings aren't brought back.
 
 ```
 $ groot devices
@@ -60,6 +67,9 @@ earlier one stays beside it as *… (other version)*.
 **Deleting past conversations or the timeline** deletes them on every device. **Settings → Privacy** names those that haven't
 heard of it yet. What grows old goes on each device by that device's own settings: one that keeps past conversations for a week
 deletes none from another that keeps them for a year.
+
+**A lost file is no deletion.** When `profile.md`, `rulebook.toml`, `servers.toml` or `settings.env` is gone from one device's data folder,
+Groot writes it again from what your devices share. To let go of what is in one, take it out of the file, or use Settings.
 
 **Memories about one device.** Say "the Living-room-Pi has the big speaker", and Groot thinks of it when you are on
 that device. On the others it can still look it up.
@@ -138,14 +148,17 @@ Your Mac is controlled only from that Mac. No device can click, type or look at 
 ## Remove one
 
 - `groot devices remove "Office-Mac"`, or **Remove…** in Settings, on any other device. Those that
-  are on hear of it within seconds, and the rest when they are next on. The removed device erases what it shared
-  once it hears of it, and is on its own from then on.
+  are on hear of it within seconds, and the rest when they are next on. **Nothing on the removed device is deleted**: once
+  it hears of it, it goes on by itself with all it has. Only the sign-ins that two devices can't both renew stay with the others, so sign
+  in to ChatGPT and your MCP servers there again if you go on using it. Both then ring the same reminders and answer the same
+  Discord bot: turn off there what you don't want twice.
 - **You no longer have it?** Choose **It's Lost**, or add `--lost`. Groot then also ends the sign-ins it holds, so you sign in once more on
   any device, and names the keys only you can change, such as a Discord bot's token. A ChatGPT sign-in made on a phone is the phone's own:
-  end that one at OpenAI. Groot can't erase a device that never connects again:
-  what Groot knows stays on it, how your voice sounds included, as safe as that device's own disk. Turn on disk encryption.
-- `groot devices leave` takes away the device you are on. It keeps a copy of everything but the sign-ins, so sign in there
-  again if you go on using it.
+  end that one at OpenAI. Groot erases nothing on another device:
+  what Groot knows stays on it, how your voice sounds included, as safe as that device's own disk. Turn on disk encryption, and erase a
+  lost Mac or phone with Apple's Find My or Google's Find Hub.
+- `groot devices leave` takes away the device you are on. It keeps everything, but for the same sign-ins.
+- **Giving a machine away?** Remove it, then delete its data folder (`~/.groot`), or the app on a phone.
 
 A removed device can come back only with a new code.
 
@@ -259,6 +272,10 @@ introduces devices, so theirs and yours never see each other.
 
 ## When versions differ
 
-Two devices with different versions of Groot may not understand each other's data. They then stop sharing it rather than guess, and
-**Settings → Devices** says which has another version. Both still answer, and still agree on who is master. Update both, and
-they catch up.
+Two devices with different versions of Groot may keep some things in different ways: one knows more about a to-do than the other, say.
+They then stop sharing those rather than guess, and go on sharing the rest. **Settings → Devices** says what isn't shared with which
+device. Nothing is lost by it. Both still answer, and still agree on who is master. Update both, and they catch up.
+
+**Update all of them.** A Groot from 28 December 2026 or earlier erases all it has when it is removed from the others. One with this version
+doesn't let such a one join, nor join it, and never tells it that it was removed. But two old ones still do that to each other: update each
+before you remove any.

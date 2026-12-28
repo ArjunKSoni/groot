@@ -201,6 +201,23 @@ async def test_who_was_removed_during_a_question_hears_why(line: Open) -> None:
         await asking
 
 
+async def test_an_earlier_groot_is_not_told_to_erase_itself(
+    line: Open, caller: Callable[[IrohLine], Awaitable[iroh.Connection]]
+) -> None:
+    # Arrange: it looks for the word "removed", and erases all it has when it finds it.
+    there = await line(Echo(Admission.REMOVED))
+
+    # Act
+    connection = await caller(there)
+    await connection.closed()
+
+    # Assert
+    reason = connection.close_reason() or ""
+    assert "off-the-list" in reason
+    assert "removed" not in reason
+    assert "unknown" not in reason
+
+
 async def test_device_removed_during_a_connection_is_no_longer_heard(line: Open) -> None:
     # Arrange
     there = Echo()

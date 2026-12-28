@@ -34,6 +34,8 @@ class Kept:
     oldest: str | None = None
     # What deleting it all does, to be read before saying yes. Empty: not from here.
     deleting: str = ""
+    # What bringing it back does, likewise.
+    bringing_back: str = ""
     # The user's other devices that have yet to hear of a deletion, by name.
     still_on: tuple[str, ...] = ()
 
@@ -134,7 +136,7 @@ class Privacy:
             return
         if kind == "backups":
             if self._sync is not None:
-                await asyncio.to_thread(self._sync.delete_backups)
+                await asyncio.to_thread(self._sync.backups.delete)
             return
         if self._settings.trace_enabled:
             await self._clear(self._trace)
@@ -150,6 +152,11 @@ class Privacy:
         # Off, so nothing has it open: what an earlier time left goes with its file.
         for file in self._settings.data_dir.glob(f"{self._settings.trace_db_path.name}*"):
             file.unlink(missing_ok=True)
+
+    async def bring_back(self) -> None:
+        """Adds what was here before this device shared it with others, and isn't any more."""
+        if self._sync is not None:
+            await self._sync.bring_back()
 
     async def _clear(self, trace: Trace) -> None:
         if not await asyncio.to_thread(trace.clear):
@@ -177,16 +184,18 @@ class Privacy:
                     count=len(replaced),
                 )
             )
-        if backups := self._sync.backups():
+        if backups := self._sync.backups.all():
             found.append(
                 Kept(
                     "backups",
-                    "From before this device joined",
-                    "A copy of what was here when this device joined your others.",
+                    "From before you had several devices",
+                    "A copy of what was on this device before it shared anything with your others.",
                     str(backups[0].parent),
                     _days(self._settings.retention_days),
                     count=len(backups),
                     deleting="The copy goes. What the device shares now stays.",
+                    bringing_back="What is in the copy and no longer here is added on all your "
+                    "devices, including things you deleted since. Nothing here is changed.",
                 )
             )
         return found

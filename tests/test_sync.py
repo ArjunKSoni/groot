@@ -100,7 +100,7 @@ async def test_what_a_newcomer_had_is_backed_up(tmp_path: Path, how: str) -> Non
         await pi.join(mac, "add" if how == "add" else "replace")
 
         # Assert
-        (backup,) = pi.sync.backups()
+        (backup,) = pi.sync.backups.all()
         assert "I run on Mondays" in (backup / "profile.md").read_text()
         assert (backup / "todos.db").stat().st_mode & 0o777 == 0o600
 
@@ -153,22 +153,6 @@ async def test_a_change_passes_through_a_device_both_reach(tmp_path: Path) -> No
 
         # Assert
         await until(lambda: mac.todo() == ["Call Ariel"])
-
-
-async def test_a_device_with_another_version_is_said_to_need_an_update(tmp_path: Path) -> None:
-    async with homes(tmp_path, "mac", "pi", joined=False) as (mac, pi):
-        # Arrange
-        with mac.todos._conn as conn:
-            conn.execute("ALTER TABLE todos ADD COLUMN colour TEXT")
-        mac.add("Buy milk")
-
-        # Act
-        with pytest.raises(DeviceError, match="update"):
-            await pi.join(mac)
-
-        # Assert
-        assert pi.todo() == []
-        assert pi.sync.apart() == {await mac.sync.id()}
 
 
 async def test_a_file_in_a_workspace_is_copied_and_deleted_with_it(tmp_path: Path) -> None:
@@ -266,24 +250,6 @@ async def test_a_copy_of_a_device_gets_an_id_of_its_own_and_can_then_join(tmp_pa
     assert pi.restarts == 1
     assert pi.todo() == ["Buy milk"]
     assert not pi.sync.shares()
-
-
-async def test_a_removed_device_erases_what_was_shared(tmp_path: Path) -> None:
-    async with homes(tmp_path, "mac", "pi") as (mac, pi):
-        # Arrange
-        mac.add("Buy milk")
-        mac.learn("I drink tea")
-        await until(lambda: pi.todo() == ["Buy milk"] and pi.facts() == ["I drink tea"])
-
-        # Act
-        await mac.devices.remove(await pi.sync.id())
-        await pi.meet()
-
-        # Assert
-        assert pi.todo() == []
-        assert pi.facts() == []
-        assert pi.restarts == 2
-        assert mac.todo() == ["Buy milk"]
 
 
 async def test_a_device_that_leaves_keeps_its_copy(tmp_path: Path) -> None:
@@ -485,7 +451,7 @@ async def test_servers_and_sign_ins_come_along(tmp_path: Path) -> None:
             assert path.stat().st_mode & 0o777 == 0o600
 
 
-async def test_a_device_that_leaves_takes_no_sign_in_along(tmp_path: Path) -> None:
+async def test_a_device_that_leaves_takes_no_sign_in_that_two_cannot_renew(tmp_path: Path) -> None:
     async with homes(tmp_path, "mac", "pi", joined=False) as (mac, pi):
         # Arrange
         tokens = json.dumps({"refresh_token": "r", "client_id": "c"})
@@ -498,7 +464,7 @@ async def test_a_device_that_leaves_takes_no_sign_in_along(tmp_path: Path) -> No
 
         # Assert
         assert not pi.settings.chatgpt_auth_path.exists()
-        assert not pi.settings.google_token_path.exists()
+        assert pi.settings.google_token_path.exists()
         assert mac.settings.chatgpt_auth_path.exists()
 
 
@@ -566,14 +532,14 @@ async def test_a_backup_and_replaced_texts_go_after_their_time(tmp_path: Path) -
         month = timedelta(days=30)
         soon = datetime.now(UTC) + timedelta(days=1)
         await pi.sync.purge(soon, month)
-        kept = pi.sync.backups()
+        kept = pi.sync.backups.all()
 
         # Act
         await pi.sync.purge(soon + month, month)
 
         # Assert
         assert len(kept) == 1
-        assert pi.sync.backups() == []
+        assert pi.sync.backups.all() == []
 
 
 async def test_a_device_that_keeps_less_deletes_nothing_from_the_others(tmp_path: Path) -> None:

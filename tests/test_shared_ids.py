@@ -101,7 +101,9 @@ def test_a_shared_database_can_still_be_upgraded(tmp_path: Path) -> None:
     conn = sqlite3.connect(path)
     scripts = ["CREATE TABLE notes (id TEXT PRIMARY KEY, text TEXT, colour TEXT);"]
     upgrade(conn, scripts)
-    SyncedDatabase("x", path, (Table("notes", ("id",), cells=True),)).attach("a")
+    SyncedDatabase(
+        "x", path, (Table("notes", ("id",), ("id", "text", "colour"), cells=True),)
+    ).attach("a")
 
     # Act
     upgrade(conn, [*scripts, "ALTER TABLE notes DROP COLUMN colour;"])

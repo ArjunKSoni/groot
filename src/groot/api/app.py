@@ -368,6 +368,17 @@ def create_app(
         """What Groot keeps about the user and for how long: counts, never contents."""
         return await svc.privacy.listing()
 
+    @app.post(
+        "/privacy/backups/back", dependencies=protected, status_code=status.HTTP_204_NO_CONTENT
+    )
+    async def bring_back(svc: Svc) -> Response:
+        """Add what was on this device before it shared it with others, and isn't any more."""
+        try:
+            await svc.privacy.bring_back()
+        except DeviceError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
     @app.delete("/privacy/{kind}", dependencies=protected, status_code=status.HTTP_204_NO_CONTENT)
     async def delete_kept(kind: Deletable, svc: Svc) -> Response:
         """Delete all past conversations, the whole timeline, or what was put aside when this

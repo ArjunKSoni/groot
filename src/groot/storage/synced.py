@@ -1,7 +1,9 @@
 """Which of Groot's databases are the same on every device, and what is particular to each.
 
-A table that isn't here stays on its device. A new one, or a new column, that should be
-everywhere needs nothing more than its line below.
+A table or a column that isn't here stays on its device. A new one that should be everywhere
+needs nothing more than its line, or its name, below. Naming them, rather than taking what a
+database happens to have, keeps two devices alike when one of them has a column left over from
+a version that was only tried.
 """
 
 import hashlib
@@ -121,20 +123,60 @@ def _find_place(db: sqlite3.Connection, row: Mapping[str, Any], column: str) -> 
 
 
 TABLES: dict[str, tuple[Table, ...]] = {
-    "todos": (Table("todos", ("id",), cells=True, keep=("text",)),),
-    "reminders": (Table("reminders", ("id",), cells=True, keep=("text",)),),
+    "todos": (
+        Table(
+            "todos",
+            ("id",),
+            (
+                "id",
+                "text",
+                "due_at",
+                "created_at",
+                "done_at",
+                "nudged_at",
+                "workspace_ref",
+            ),
+            cells=True,
+            keep=("text",),
+        ),
+    ),
+    "reminders": (
+        Table(
+            "reminders",
+            ("id",),
+            (
+                "id",
+                "text",
+                "due_at",
+                "created_at",
+                "delivered_at",
+                "repeat",
+                "between_hours",
+                "until",
+                "first_at",
+                "workspace_ref",
+            ),
+            cells=True,
+            keep=("text",),
+        ),
+    ),
     "tasks": (
-        Table("tasks", ("id",), cells=True),
-        Table("notes", ("id",)),
-        Table("parts", ("task_id", "position")),
+        Table(
+            "tasks",
+            ("id",),
+            ("id", "title", "status", "created_at", "updated_at", "owner", "device"),
+            cells=True,
+        ),
+        Table("notes", ("id",), ("id", "task_id", "kind", "text", "created_at")),
+        Table("parts", ("task_id", "position"), ("task_id", "position", "text", "status", "found")),
     ),
     "notebook": (
         Table(
             "entries",
             ("id",),
+            # Without `rowid`: its number in this device's search index.
+            ("id", *SNAPSHOT, "created", "updated", "revision"),
             cells=True,
-            # Its number in the search index.
-            local=("rowid",),
             keep=tuple(name for name in SNAPSHOT if name not in ("kind", "container")),
             same=(
                 "kind = :kind AND kind IN ('space', 'section') AND container IS :container"
@@ -148,38 +190,204 @@ TABLES: dict[str, tuple[Table, ...]] = {
         Table(
             "history",
             ("id", "revision"),
+            ("id", "revision", "snapshot"),
             keep=("snapshot",),
             set_aside=_renumbered,
             of=("id", "entries"),
         ),
-        Table("runs", ("id",)),
-        Table("files", ("entry",), keep=("folder",), set_aside=_as_document),
+        Table(
+            "runs",
+            ("id",),
+            (
+                "id",
+                "agent",
+                "title",
+                "space",
+                "state",
+                "started",
+                "ended",
+                "report",
+                "error",
+                "inputs",
+                "resumes",
+                "owner",
+                "told",
+                "device",
+            ),
+        ),
+        Table(
+            "files",
+            ("entry",),
+            ("entry", "folder", "name", "size"),
+            keep=("folder",),
+            set_aside=_as_document,
+        ),
     ),
-    "board": (Table("cards", ("id",), cells=True, keep=("face",)),),
+    "board": (
+        Table(
+            "cards",
+            ("id",),
+            ("id", "face", "previous", "kept", "created_at", "changed_at", "down_at"),
+            cells=True,
+            keep=("face",),
+        ),
+    ),
     "toolbox": (
         Table(
             "tools",
             ("id",),
+            (
+                "id",
+                "name",
+                "plan",
+                "previous",
+                "is_on",
+                "created_at",
+                "changed_at",
+                "runs",
+                "last_run_at",
+                "last_error",
+                "deleted_at",
+                "folders_on",
+            ),
             cells=True,
             keep=("plan",),
             same="name = :name AND deleted_at IS NULL AND :deleted_at IS NULL",
             another=_another_tool,
         ),
-        Table("timers", ("id",), cells=True),
+        Table(
+            "timers",
+            ("id",),
+            (
+                "id",
+                "tool_id",
+                "title",
+                "arguments",
+                "tell",
+                "wording",
+                "once",
+                "due_at",
+                "first_at",
+                "repeat",
+                "between_hours",
+                "until",
+                "seen",
+                "told_on",
+                "told",
+                "failures",
+                "paused",
+            ),
+            cells=True,
+        ),
     ),
     "groot": (
-        Table("request_log", ("id",)),
-        Table("request_timing", ("request_id", "stage")),
-        Table("pending_actions", ("id",)),
-        Table("alerted_messages", ("message_id",)),
-        Table("briefings", ("id",)),
-        Table("write_log", ("id",)),
-        Table("told", ("key",)),
-        Table("preparation", ("id",)),
-        Table("device_places", ("here",)),
+        Table(
+            "request_log",
+            ("id",),
+            (
+                "id",
+                "created_at",
+                "client",
+                "event_type",
+                "provider",
+                "model",
+                "outcome",
+                "tools_called",
+                "input_tokens",
+                "output_tokens",
+                "cache_read_tokens",
+                "cache_write_tokens",
+                "latency_ms",
+                "screen",
+                "followup",
+                "images",
+                "cold_input",
+            ),
+        ),
+        Table("request_timing", ("request_id", "stage"), ("request_id", "stage", "ms", "count")),
+        Table(
+            "pending_actions",
+            ("id",),
+            (
+                "id",
+                "created_at",
+                "request_id",
+                "tool",
+                "arguments",
+                "permission",
+                "tainted",
+                "status",
+                "decided_at",
+                "result",
+                "device",
+            ),
+        ),
+        Table("alerted_messages", ("message_id",), ("message_id", "alerted_at")),
+        Table(
+            "briefings",
+            ("id",),
+            (
+                "id",
+                "created_at",
+                "local_date",
+                "events",
+                "rulebook_surfaced",
+                "judged_surfaced",
+                "sent",
+            ),
+        ),
+        Table(
+            "write_log", ("id",), ("id", "created_at", "request_id", "tool", "permission", "ref")
+        ),
+        Table("told", ("key",), ("key", "told_at", "in_briefing")),
+        Table(
+            "preparation",
+            ("id",),
+            (
+                "id",
+                "created_at",
+                "provider",
+                "model",
+                "input_tokens",
+                "cache_read_tokens",
+                "cache_write_tokens",
+                "output_tokens",
+            ),
+        ),
+        Table("device_places", ("here",), ("here", "added_at", "place")),
     ),
-    "journal": (Table("entries", ("id",)),),
-    "trace": (Table("requests", ("id",)), Table("steps", ("id",), of=("request_id", "requests"))),
+    "journal": (
+        Table(
+            "entries",
+            ("id",),
+            ("id", "at", "said", "answered", "tainted", "remember", "learned"),
+        ),
+    ),
+    "trace": (
+        Table(
+            "requests",
+            ("id",),
+            (
+                "id",
+                "parent",
+                "started_at",
+                "client",
+                "kind",
+                "text",
+                "answer",
+                "outcome",
+                "latency_ms",
+                "error",
+                "details",
+            ),
+        ),
+        Table(
+            "steps",
+            ("id",),
+            ("id", "request_id", "at", "kind", "name", "status", "duration_ms", "detail"),
+            of=("request_id", "requests"),
+        ),
+    ),
 }
 # Those with an index of their words, which keeps deleted ones until its parts are merged.
 INDEXED = ("notebook", "journal")

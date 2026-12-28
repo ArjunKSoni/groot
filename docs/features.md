@@ -374,7 +374,7 @@ only that one. See [delivery and retries](always-on.md#1-choose-where-notificati
 | `timeline` | Questions, replies and what went wrong, redacted (`--steps`, `--search`, `--hours`). `--outputs` lists only what each tool returned. |
 | `tools` | The tools Groot made: list (`--json`), `show`, `on`, `off`, `back`, `delete`, `restore` a tool by id or name, `remove-access <tool> <site or folder>`, `cancel-timer <id>`. |
 | `tokens` | Tokens used per day and model over `--days` (`--json`). |
-| `privacy` | What Groot keeps about you, how much and for how long (`--json`). `delete journal` or `delete trace` empties one for good on all your devices, and `delete backups` what was on this one before it joined them, after asking. |
+| `privacy` | What Groot keeps about you, how much and for how long (`--json`). `delete journal` or `delete trace` empties one for good on all your devices, and `delete backups` what was on this one before it shared it with them, after asking. `bring-back` adds what is in those copies and no longer here. |
 | `devices` | Your devices, which are there, which is the master and what waits for one (`--json`). `add` shows a code for a new one and asks to let it in; `join` takes that code on the new one (`--add` brings along what it knows, `--replace` leaves it out), and `stop-joining` calls that off. `order <names>` says which becomes master first, `cancel <id>` drops an agent run that waits. `replaced` lists what a later change on another device replaced, and `put-back <id>` puts one back. `remove <name>` removes one, with `--lost` if you no longer have it, and `leave` takes this one away. `accept` and `refuse` are for the helper ([Your devices](devices.md)). |
 | `board` | What is on Groot's whiteboard (`--json`; `--watch` prints it again on every change, for the helper). `keep`, `let-go`, `remove`, `restore` or `refresh` a card by id, `clear` what you don't keep. |
 | `workspace` | Your workspaces and what is in them (`--json`). `show <id>` prints a document or a part of one, `find <words>` searches everything in them, `new <title>` makes one, `add <workspace> <files>` keeps copies of files in it, `delete <id>` deletes a document or a whole workspace for good, after asking. |
@@ -425,7 +425,8 @@ Local only, and every route except `/health` needs the bearer token from
 | `POST /workspaces/{space}/files` | Keep a copy of a file, sent as the body, under `name`. 25 MB at most. |
 | `DELETE /workspaces/{ref}` | Delete a document, or a workspace with everything in it, for good. |
 | `GET /privacy` | What Groot keeps about you and for how long: counts and dates, never contents. |
-| `DELETE /privacy/{kind}` | Delete all past conversations (`journal`) or the whole timeline (`trace`) on all your devices, or what was on this one before it joined them (`backups`). |
+| `DELETE /privacy/{kind}` | Delete all past conversations (`journal`) or the whole timeline (`trace`) on all your devices, or what was on this one before it shared it with them (`backups`). |
+| `POST /privacy/backups/back` | Add what was on this device before it shared it with others, and isn't any more. |
 | `GET /devices` | This device and the others, which are there and what they can do, who waits to be let in, and the agent runs that wait for a device. |
 | `POST /devices/invitation` | A code for adding a device: works once, for 10 minutes. |
 | `POST /devices/join` | Join the devices a `code` is from, to `add` what is here or `replace` it (`how`). Answers once you have said yes or no over there and everything has been copied. |
@@ -479,7 +480,7 @@ the repo, set it to the full path of `.groot/` here, which git ignores.
 | `settings.env` | The settings, model keys and tokens all your devices share, once you have several (owner-only). |
 | `sync.db` | What your devices last agreed on for the files they share, and the texts a later change replaced, for `GROOT_RETENTION_DAYS` (owner-only). |
 | `known-tools.json` | What the tools of a server look like that runs on another of your devices: names, descriptions and what they take. |
-| `backups/` | What was here before this device joined others, for `GROOT_RETENTION_DAYS`. Sign-ins aren't in it. |
+| `backups/` | What was here before this device shared it with others, for `GROOT_RETENTION_DAYS`. Sign-ins aren't in it. |
 | `discord-seen` | The id of the last Discord message Groot heard, so those written while it was away are found. |
 | `device-id` | A random id, so that what finished in the background is told where you asked. |
 | `mail-labels.jsonl`, `bakeoff-*.md` | Eval labels and bakeoff reports. |

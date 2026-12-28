@@ -391,7 +391,7 @@ async def open_services(
                 )
                 stack.push_async_callback(handler.talks.close)
                 handler.presence = presence
-                group.restarts.idle = lambda: handler.idle and not group.master.busy()
+                group.restarts.idle = lambda: handler.idle and not group.busy()
                 group.restarts.at_work = work.at_work
                 group.sync.changed = Synced(settings, env, hub, board, agent, work, group.restarts)
                 yield Services(

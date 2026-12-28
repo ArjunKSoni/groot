@@ -50,8 +50,8 @@ class Device(sent: JSONObject) {
     val isLive = sent.optBoolean("live")
     /** It looks after what must happen once, for the time being. */
     val isMaster = sent.optBoolean("master")
-    /** It has another version of Groot, so no data is shared with it. */
-    val needsUpdate = sent.optBoolean("needs_update")
+    /** Why data isn't shared with it, or not all, as a sentence. Empty: everything is. */
+    val problem = sent.text("problem")
     /** What it can do that not every device can. */
     val can = sent.texts("can")
     private val seenAt = sent.textOrNull("seen_at")
@@ -146,6 +146,11 @@ class DevicesModel(private val app: GrootApp) {
             // While joining or restarting, the last list says more than an error.
             if (listing == null) fail("Couldn't load your devices. ${output.error}")
             return
+        }
+        // What was said last, such as that this phone had joined, is no longer so.
+        if (found.wasRemoved && listing?.wasRemoved == false && !busy) {
+            failed = false
+            message = ""
         }
         listing = found
         if (!found.isInviting) code = null
@@ -257,9 +262,9 @@ fun DevicesPane(model: DevicesModel) {
     removing?.let { device ->
         GrootAlert(
             "Remove ${device.name}?",
-            "Your other devices stop talking to it at once. One you still have erases what it shares once it is back. If it’s " +
-                "lost, the sign-ins it has end, and you sign in again once. What Groot knows stays on it, how your voice " +
-                "sounds included, as safe as that device’s own lock.",
+            "Your other devices stop talking to it at once. Nothing on it is deleted: it goes on by itself, and may ask you " +
+                "to sign in to ChatGPT again. If it’s lost, the sign-ins it has end, and you sign in again once. What Groot " +
+                "knows stays on it, how your voice sounds included, as safe as that device’s own lock.",
             { removing = null },
         ) {
             GrootButton("I Still Have It") { removing = null; model.remove(device, isLost = false) }
@@ -276,7 +281,7 @@ fun DevicesPane(model: DevicesModel) {
         GrootAlert(
             "Groot already knows things on this phone",
             "Your memory, to-dos and workspaces can join those on your other devices, or make way for them. A copy of what is " +
-                "here now is kept either way.",
+                "here now is kept either way, and Settings → Privacy brings it back.",
             { joining = null },
         ) {
             GrootButton("Bring Them Along", ButtonKind.PRIMARY) { joining = null; model.join(code, bringing = true) }
@@ -321,7 +326,7 @@ private fun DeviceRow(
     Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
         TitleAndTags(device.name, listOfNotNull("Master for now".takeIf { device.isMaster && !listing.isAlone }))
         Detail((listOf(device.system, device.presence) + device.can).joinToString("  ·  "))
-        if (device.needsUpdate) Detail("It has another version of Groot. Update both to share data again.", color = palette.problem)
+        if (device.problem.isNotEmpty()) Detail(device.problem, color = palette.problem)
     }
     if (listing.isAlone) return@Row
     // What the Mac has as buttons, and as dragging a row.
@@ -413,7 +418,7 @@ private fun JoinCard(listing: DeviceListing, model: DevicesModel, ask: (String) 
             Column(Modifier.padding(14.dp), Arrangement.spacedBy(10.dp)) {
                 Detail(
                     if (listing.wasRemoved)
-                        "This phone was removed from your other devices. Add a Device on one of them shows a new code for it."
+                        "This phone was removed from your other devices, and still has all it had. Add a Device on one of them shows a new code for it."
                     else "Is Groot on another machine of yours? Choose Add a Device there, and paste its code here.")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     GrootField(typed, { typed = it }, Modifier.weight(1f), "groot-…", "The code", !model.joining, isCode = true)

@@ -122,7 +122,7 @@ async def test_a_voice_can_be_learned_again_after_it_was_forgotten(tmp_path: Pat
         assert load(pi.settings).average @ USER < 0.999
 
 
-async def test_a_removed_device_keeps_no_voiceprint(tmp_path: Path) -> None:
+async def test_a_removed_device_still_knows_the_voice(tmp_path: Path) -> None:
     async with homes(tmp_path, "mac", "pi") as (mac, pi):
         # Arrange
         learn(mac, USER)
@@ -131,10 +131,10 @@ async def test_a_removed_device_keeps_no_voiceprint(tmp_path: Path) -> None:
         # Act
         await mac.devices.remove(await pi.sync.id())
         await pi.meet()
-        await until(lambda: not pi.settings.voice_id_path.exists())
 
         # Assert
-        assert mics(mac) == {("mac", "Built-in")}
+        assert not pi.sync.shares()
+        assert mics(mac) == mics(pi) == {("mac", "Built-in")}
 
 
 async def test_no_backup_holds_the_voice(tmp_path: Path) -> None:

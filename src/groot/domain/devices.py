@@ -15,6 +15,9 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationEr
 from groot.domain.text import truncate
 from groot.errors import DeviceError
 
+# How the devices talk. Raised when one with an earlier Groot couldn't safely belong with one
+# that has this: up to 1, one that was removed erased all it had.
+FORMAT = 2
 NAME_LIMIT = 60
 CODE_PREFIX = "groot-"
 NOT_A_CODE = "that isn't a code for adding a device; copy the whole line Groot showed you"
@@ -193,13 +196,13 @@ class Follower:
         """This device is about to join others."""
 
     async def left(self) -> None:
-        """This device went its own way: what it has of the user's accounts goes."""
+        """This device went its own way, with all it has."""
 
     async def alone(self) -> None:
         """There is no other device any more."""
 
     async def removed(self) -> None:
-        """The user took this device off the list on another one."""
+        """The user took this device off the list on another one. What is on it stays."""
 
 
 class OpenLine(Protocol):

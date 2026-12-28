@@ -19,7 +19,7 @@ import secrets
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypeAlias
@@ -95,11 +95,12 @@ class Table:
 
     name: str
     key: tuple[str, ...]
+    # Which of its columns are shared, the key's included. Any other means something on this
+    # device only.
+    columns: tuple[str, ...]
     # Whether two devices may change one row at a time, each a column of its own. If not, a
     # row is one thing: a line of a log.
     cells: bool = False
-    # Columns that mean something on this device only.
-    local: tuple[str, ...] = ()
     # Columns whose overwritten text is worth handing back.
     keep: tuple[str, ...] = ()
     # Which rows have the name a row wants, and what tells two of one name apart.
@@ -234,8 +235,9 @@ class SyncedDatabase:
                 self._conn = None
 
     def shape(self) -> str:
-        """Which tables and columns there are. Only databases of one shape can be the same."""
+        """Which tables and columns are shared. Only databases of one shape can be the same."""
         with self._lock:
+            self._columns.clear()
             columns = {name: sorted(self._of(table)) for name, table in self.tables.items()}
         return hashlib.sha256(json.dumps(columns, sort_keys=True).encode()).hexdigest()[:16]
 
@@ -436,6 +438,44 @@ class SyncedDatabase:
 
     # What the user undoes, and what is no longer needed
 
+    def bring_back(self, copy: Path) -> bool:
+        """Adds the rows of an earlier copy of this database that aren't here, as a change
+        made now. What is here stays as it is. Whether there were any."""
+        with self._lock, closing(sqlite3.connect(f"{copy.as_uri()}?mode=ro", uri=True)) as before:
+            before.row_factory = sqlite3.Row
+            with self._writing():
+                return any([self._add_missing(table, before) for table in self.tables.values()])
+
+    def _add_missing(self, table: Table, before: sqlite3.Connection) -> bool:
+        db, key = self._db(), _key_of(table, "")
+        there = _columns_of(before, table.name)
+        columns = [column for column in self._of(table) if column in there]
+        if not set(table.key) <= set(columns):
+            return False
+        here = {row[0] for row in db.execute(f"SELECT {key} FROM {table.name}")}
+        added = False
+        for row in before.execute(f"SELECT {key} _key, {', '.join(columns)} FROM {table.name}"):
+            if row["_key"] not in here:
+                added = self._add(table, {name: row[name] for name in columns}) or added
+        return added
+
+    def _add(self, table: Table, row: Mapping[str, Any]) -> bool:
+        """Adds a row, under another name when its own is taken."""
+        for number in range(1, MOST_OF_ONE_NAME):
+            values = {**row, **(table.another(row, number) if table.another and number > 1 else {})}
+            marks = ", ".join("?" * len(values))
+            try:
+                self._db().execute(
+                    f"INSERT INTO {table.name} ({', '.join(values)}) VALUES ({marks})",
+                    tuple(values.values()),
+                )
+            except sqlite3.IntegrityError:
+                if table.another is None:
+                    return False
+                continue
+            return True
+        return False
+
     def put_back(self, lost: Lost) -> bool:
         """Writes a lost text again, as a change made now. False when its row is gone."""
         table = self.tables[lost.table]
@@ -519,9 +559,8 @@ class SyncedDatabase:
     def _of(self, table: Table) -> tuple[str, ...]:
         """The shared columns, the key's included."""
         if table.name not in self._columns:
-            info = self._db().execute(f"PRAGMA table_info({table.name})").fetchall()
             self._columns[table.name] = tuple(
-                column["name"] for column in info if column["name"] not in table.local
+                column for column in _columns_of(self._db(), table.name) if column in table.columns
             )
         return self._columns[table.name]
 
@@ -916,6 +955,10 @@ def _triggers(table: Table, parts: Mapping[str, tuple[str, ...]]) -> dict[str, s
         f" DELETE FROM _sync_rows WHERE tbl = '{table.name}' AND pk = {old}; END"
     )
     return noted | {f"{PREFIX}{table.name}_age": aged}
+
+
+def _columns_of(conn: sqlite3.Connection, table: str) -> list[str]:
+    return [column[1] for column in conn.execute(f"PRAGMA table_info({table})")]
 
 
 def _key_of(table: Table, prefix: str) -> str:

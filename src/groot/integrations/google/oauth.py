@@ -20,12 +20,13 @@ import httpx2
 
 from groot.callback import wait_for_callback
 from groot.errors import AuthError
+from groot.machine import or_run
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 CALLBACK_PATH = "/oauth2/callback"
-LOGIN_HINT = "sign in under Settings → MCP Servers, or run `groot google-login`"
+LOGIN_HINT = "sign in under Settings → MCP Servers" + or_run("google-login")
 
 CALENDAR_READ = "https://www.googleapis.com/auth/calendar.events.readonly"
 GMAIL_READ = "https://www.googleapis.com/auth/gmail.readonly"

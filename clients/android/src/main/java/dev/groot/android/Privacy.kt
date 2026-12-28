@@ -39,6 +39,8 @@ class Kept(sent: JSONObject) {
     private val oldest = sent.textOrNull("oldest")
     /** What deleting it all does; empty when it can't be deleted here. */
     val deleting = sent.text("deleting")
+    /** What bringing it back does; empty when there is nothing to bring back. */
+    val bringingBack = sent.text("bringing_back")
     /** The user's other devices that have yet to hear of a deletion. */
     val stillOn = sent.texts("still_on")
 
@@ -84,6 +86,18 @@ class PrivacyModel {
         busy = false
     }
 
+    suspend fun bringBack() {
+        busy = true
+        failed = false
+        message = "Bringing back…"
+        val output = Groot.run("privacy", "bring-back", "--yes")
+        if (output.ok) {
+            reload()
+            if (!failed) message = "Brought back."
+        } else fail("Not brought back. ${output.error}")
+        busy = false
+    }
+
     private fun fail(text: String) {
         failed = true
         message = text
@@ -100,12 +114,13 @@ private val PLACES = mapOf(
 fun PrivacyPane(model: PrivacyModel, openBoard: (BoardPlace) -> Unit) {
     val scope = rememberCoroutineScope()
     var deleting by remember { mutableStateOf<Kept?>(null) }
+    var bringingBack by remember { mutableStateOf<Kept?>(null) }
     LaunchedEffect(Unit) { model.reload() }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         CardTitle("What is kept now")
         Card {
             when {
-                model.loaded -> Rows(model.kept) { entry -> KeptRow(entry, model.busy, openBoard) { deleting = entry } }
+                model.loaded -> Rows(model.kept) { entry -> KeptRow(entry, model.busy, openBoard, { bringingBack = entry }) { deleting = entry } }
                 model.failed -> NoAnswer { scope.launch { model.reload() } }
                 else -> Box(Modifier.padding(14.dp)) { Working() }
             }
@@ -113,6 +128,12 @@ fun PrivacyPane(model: PrivacyModel, openBoard: (BoardPlace) -> Unit) {
         Row(Modifier.padding(4.dp), Arrangement.spacedBy(6.dp)) {
             Symbol(Icons.hidden, size = 16.dp)
             Detail("Never kept: what Groot typed into a field for you, and pictures of a screen.")
+        }
+    }
+    bringingBack?.let { entry ->
+        BringBack(entry, { bringingBack = null }) {
+            bringingBack = null
+            scope.launch { model.bringBack() }
         }
     }
     deleting?.let { entry ->
@@ -128,6 +149,16 @@ fun PrivacyPane(model: PrivacyModel, openBoard: (BoardPlace) -> Unit) {
     }
 }
 
+/** Asked before what was here is added again. */
+@Composable
+private fun BringBack(entry: Kept, dismiss: () -> Unit, yes: () -> Unit) =
+    GrootAlert("Bring back what was here?", entry.bringingBack, dismiss) {
+        Buttons {
+            GrootButton("Cancel", onClick = dismiss)
+            GrootButton("Bring Back", ButtonKind.PRIMARY, onClick = yes)
+        }
+    }
+
 /** In place of a list the service didn't give. */
 @Composable
 fun NoAnswer(retry: () -> Unit) = Row(
@@ -138,7 +169,9 @@ fun NoAnswer(retry: () -> Unit) = Row(
 }
 
 @Composable
-private fun KeptRow(entry: Kept, isBusy: Boolean, openBoard: (BoardPlace) -> Unit, delete: () -> Unit) = Column(
+private fun KeptRow(
+    entry: Kept, isBusy: Boolean, openBoard: (BoardPlace) -> Unit, bringBack: () -> Unit, delete: () -> Unit,
+) = Column(
     Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp), Arrangement.spacedBy(3.dp),
 ) {
     Text(entry.title, style = Typeface.body)
@@ -148,6 +181,8 @@ private fun KeptRow(entry: Kept, isBusy: Boolean, openBoard: (BoardPlace) -> Uni
     if (entry.stillOn.isNotEmpty()) Fact("Not deleted yet on", "${entry.stillOn.joinToString(", ")}, until it is back")
     val place = PLACES[entry.id]
     Buttons {
+        if (entry.bringingBack.isNotEmpty())
+            GrootButton("Bring Back…", enabled = !isBusy, label = "Bring back ${entry.title}", onClick = bringBack)
         if (place != null) GrootButton("Show on the Board", label = "Show ${entry.title} on the board") { openBoard(place) }
         else if (entry.deleting.isNotEmpty()) GrootButton("Delete…", enabled = !isBusy, label = "Delete ${entry.title}", onClick = delete)
     }

@@ -5,29 +5,35 @@ others are told that there is something new; each asks for what it doesn't have 
 (`storage/sync.py`), from any device that is there. So a device that was away catches up
 from whoever it meets first, and nothing ever waits for the network.
 
+Nothing another device says makes this one let go of what it has. Being removed only ends the
+sharing. A device that joins, and takes the others' data instead of its own, has all of that
+here first. And before a device shares anything, a copy is put aside (`core/backups.py`).
+
 With one device none of this runs. What goes over the line is only read by the user's own
 devices (`core/devices.py`), and nothing of it is ever logged: names of databases and counts.
 """
 
 import asyncio
 import base64
+import json
 import logging
 import shutil
 import sqlite3
+import threading
 from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from json import loads
 from pathlib import Path
 from typing import Any, Literal, TypeAlias
 
 from pydantic import ValidationError
 
 from groot.config import Settings
-from groot.core.devices import Devices
-from groot.core.shared_files import PROFILE, SIGN_INS, renewed_as
-from groot.domain.devices import Follower, Hello, Message
+from groot.core.backups import SETTINGS, Backups
+from groot.core.devices import Ask, Devices
+from groot.core.shared_files import PROFILE, RENEWED, renewed_as
+from groot.domain.devices import FORMAT, Follower, Hello, Message
 from groot.domain.sync import Cursor, Page
 from groot.errors import DeviceCopied, DeviceError, DeviceUnreachable, SyncError
 from groot.settings_catalog import banners, change
@@ -54,7 +60,10 @@ ASK_AGAIN_AFTER = timedelta(seconds=9)
 REPLY_BYTES = 400_000
 FILE_CHUNK = 1_000_000
 NOTEBOOK, JOURNAL, TRACE = "notebook", "journal", "trace"
-BACKUPS = "backups"
+# Where the others' data waits until all of it is here, and how often a newcomer that is cut
+# off asks again, with so many seconds in between.
+ARRIVING = "arriving"
+TRIES, TRY_AGAIN_AFTER = 5, 2.0
 # Where what the user said or asked for is, so that a device with nothing in it is new.
 OF_THE_USER = {
     "todos": "todos",
@@ -63,7 +72,19 @@ OF_THE_USER = {
     "toolbox": "tools",
     JOURNAL: "entries",
 }
-NEEDS_UPDATE = "it has another version of Groot; update both to share data again"
+# What there is in each database, for the user.
+IN_WORDS = {
+    STORE: "memory, settings and sign-ins",
+    "todos": "to-dos",
+    "reminders": "reminders",
+    "tasks": "tasks",
+    NOTEBOOK: "the notebook",
+    "board": "the whiteboard",
+    "toolbox": "made tools",
+    "groot": "activity",
+    JOURNAL: "past conversations",
+    TRACE: "the timeline",
+}
 
 
 @dataclass(frozen=True)
@@ -77,6 +98,18 @@ class KeptText:
     text: str
     # The name of the device it was written on.
     by: str
+
+
+@dataclass(frozen=True)
+class _Arrived:
+    """All that another device has, waiting in a file."""
+
+    device: str
+    path: Path
+    # Which databases are the same here and there, and whether anything in them is worth
+    # letting go of what is here for.
+    names: frozenset[str]
+    has_data: bool
 
 
 class Sync(Follower):
@@ -93,6 +126,7 @@ class Sync(Follower):
         restart: Callable[[], None],
         clock: Callable[[], datetime],
         look_every: float = LOOK_EVERY,
+        sleep: Callable[[float], Coroutine[Any, Any, None]] = asyncio.sleep,
     ) -> None:
         """`make` makes every database that isn't there yet, and brings the others up to
         date: those of a server that is off are the same everywhere too."""
@@ -107,13 +141,25 @@ class Sync(Follower):
         self._restart = restart
         self._clock = clock
         self._look_every = look_every
+        self._sleep = sleep
+        self.backups = Backups(
+            settings, {db.name: db for db in databases}, shared, env=env, clock=clock
+        )
         self._site = devices.here
         self._attaching = asyncio.Lock()
+        # Held on the threads that read and write what is shared, which nothing can stop:
+        # none of that goes on once this device is on its own.
+        self._gate = threading.Lock()
         self._attached = False
-        self._newcomer: Joining | None = None
+        # What joins others right now, if anything does.
+        self._joining: asyncio.Task[Any] | None = None
         self._had_timers = False
-        self._shape = ""
-        self._apart: set[str] = set()
+        # The files of the workspaces that make way for the others'.
+        self._let_go: set[str] = set()
+        # What each database here is made of; and of each device that has some made of other
+        # things, which.
+        self._shapes: dict[str, str] = {}
+        self._apart: dict[str, frozenset[str]] = {}
         self._looking: asyncio.Task[None] | None = None
         # Of each device: what is being asked of it, whether it has news meanwhile, and when
         # it was last asked.
@@ -139,11 +185,17 @@ class Sync(Follower):
     async def start(self) -> None:
         """Goes on where it was. Alone, the databases are as if there had never been others."""
         if self._devices.others():
+            await asyncio.to_thread(self.backups.finish)
             await self._ready()
         else:
-            await asyncio.to_thread(self._detach)
+            await self._go_alone()
 
     async def close(self) -> None:
+        if (joining := self._joining) is not None:
+            # It puts everything back first, which needs the databases.
+            if not joining.cancelling():
+                joining.cancel()
+            await asyncio.wait({joining})
         tasks = [*self._pulls.values(), *self._beside]
         if self._looking is not None:
             tasks.append(self._looking)
@@ -156,12 +208,15 @@ class Sync(Follower):
     # What the user does
 
     async def join(self, code: str, how: Joining) -> None:
-        """Joins other devices, with a copy of what is here put aside first."""
-        self._newcomer = how
+        """Joins other devices. If it doesn't come to that, all is here as it was."""
+        if self._joining is not None:
+            raise DeviceError("this device is already waiting to be let in")
+        self._joining = asyncio.current_task()
         self._had_timers = checked(self._env).scheduler_enabled
         try:
-            device = await self._devices.join(code, self._prepare)
-            await self._first_copy(device)
+            device = await self._devices.join(code, partial(self._prepare, how))
+            # It belongs with them now: that goes on also when nobody waits for it any more.
+            await asyncio.shield(self._do(self._first_copy(device)))
         except DeviceCopied as exc:
             await asyncio.to_thread(another_device, self._settings.data_dir)
             self._restart()
@@ -169,8 +224,17 @@ class Sync(Follower):
                 f"{exc}. It has one of its own now, and Groot starts again: use the code once "
                 "more in a few seconds"
             ) from None
+        except BaseException:
+            if not self._devices.others():
+                await self._go_alone()
+            raise
         finally:
-            self._newcomer = None
+            self._joining = None
+
+    @property
+    def joining(self) -> bool:
+        """Whether this device is on its way to others, its first copy of all they have included."""
+        return self._joining is not None
 
     async def has_data(self) -> bool:
         """Whether anything of the user's is on this device yet."""
@@ -197,11 +261,28 @@ class Sync(Follower):
 
     async def take_in(self) -> None:
         """Has what was just written to a file ready for the others."""
-        await asyncio.to_thread(self._shared.look, now=True)
 
-    def apart(self) -> set[str]:
-        """The devices that share no data for now, having another version of Groot."""
-        return set(self._apart)
+        def look() -> None:
+            with self._gate:
+                if self._attached:
+                    self._shared.look(now=True)
+
+        await asyncio.to_thread(look)
+
+    def apart(self) -> dict[str, frozenset[str]]:
+        """The devices with another version of Groot, and the databases that aren't shared
+        with each for now."""
+        return dict(self._apart)
+
+    def problem(self, device: str) -> str:
+        """What isn't shared with a device and why, for the user. Empty: everything is."""
+        apart = self._apart.get(device, frozenset())
+        if not apart:
+            return ""
+        if apart >= self._databases.keys():
+            return "It has another version of Groot. Update both to share data again."
+        what = ", ".join(words for name, words in IN_WORDS.items() if name in apart)
+        return f"It has another version of Groot. Update both to share these again: {what}."
 
     def cleared(self, store: str) -> None:
         """The user deleted all of a database here."""
@@ -220,23 +301,25 @@ class Sync(Follower):
         read = {d.name: self._shared.read_by(d.id).get(store) for d in self._devices.others()}
         return [name for name, at in read.items() if at is None or at[0] != epoch or at[1] < upto]
 
-    def backups(self) -> list[Path]:
-        """What was here before this device joined others, the latest first."""
-        return sorted((self._settings.data_dir / BACKUPS).glob("*"), reverse=True)
+    async def bring_back(self) -> None:
+        """Adds what was here before this device shared it, and isn't any more."""
+
+        def add() -> set[str]:
+            self._make()
+            with self._gate:
+                return self.backups.bring_back()
+
+        for name in sorted(await asyncio.to_thread(add)):
+            self.changed(name)
 
     async def purge(self, now: datetime, retention: timedelta) -> None:
         """Drops what was kept or backed up longer ago than that."""
-        await asyncio.to_thread(self._purge, now, retention)
 
-    def _purge(self, now: datetime, retention: timedelta) -> None:
-        before = now - retention
-        self._shared.purge_kept(before.astimezone(UTC).isoformat())
-        for backup in self.backups():
-            if datetime.fromtimestamp(backup.stat().st_mtime, UTC) < before:
-                shutil.rmtree(backup)
+        def drop() -> None:
+            self._shared.purge_kept((now - retention).astimezone(UTC).isoformat())
+            self.backups.purge(now - retention)
 
-    def delete_backups(self) -> None:
-        shutil.rmtree(self._settings.data_dir / BACKUPS, ignore_errors=True)
+        await asyncio.to_thread(drop)
 
     def shares(self) -> bool:
         """Whether there are other devices to share with."""
@@ -261,17 +344,24 @@ class Sync(Follower):
         kept = next((one for one in self._shared.kept() if one.id == kept_id), None)
         if kept is None:
             raise DeviceError("that is no longer kept")
-        lost = Lost(kept.store, kept.table, kept.key, kept.column, loads(kept.value), 0, kept.site)
-        if not await asyncio.to_thread(self._databases[kept.store].put_back, lost):
-            raise DeviceError("what it was part of has been deleted")
-        await asyncio.to_thread(self._shared.let_go, kept_id)
-        for name in await asyncio.to_thread(self._in_files, [kept.store]):
+        for name in await asyncio.to_thread(self._put_back, kept):
             self.changed(name)
+
+    def _put_back(self, kept: Kept) -> list[str]:
+        value = json.loads(kept.value)
+        lost = Lost(kept.store, kept.table, kept.key, kept.column, value, 0, kept.site)
+        with self._gate:
+            if kept.store == STORE and not self._attached:
+                self._shared.start_over()
+            if not self._databases[kept.store].put_back(lost):
+                raise DeviceError("what it was part of has been deleted")
+            self._shared.let_go(kept.id)
+            return self._in_files([kept.store])
 
     # Who comes and goes
 
     def heard(self, device: str, hello: Hello) -> None:
-        if self._newcomer is not None:
+        if self._joining is not None:
             # It is about to get everything (`join`).
             return
         asked = self._asked.get(device)
@@ -279,80 +369,107 @@ class Sync(Follower):
             self._pull_soon(device)
 
     def dropped(self, device: str) -> None:
-        self._apart.discard(device)
+        self._apart.pop(device, None)
         self._turns.pop(device, None)
         self._asked.pop(device, None)
         if (pull := self._pulls.pop(device, None)) is not None:
             pull.cancel()
 
     async def left(self) -> None:
-        # The others go on with the sign-ins: two that renew one would end it.
-        await self._stop_looking()
-        await asyncio.to_thread(self._detach)
-        await asyncio.to_thread(self._shared.forget_files, SIGN_INS)
+        await self._go_alone()
+        # The others go on with these: two that renew one would end it.
+        await asyncio.to_thread(self._shared.forget_files, RENEWED)
 
     async def alone(self) -> None:
-        await self._stop_looking()
-        await asyncio.to_thread(self._detach)
+        await self._go_alone()
 
     async def removed(self) -> None:
-        """The user took this device off the list: what was shared is erased here."""
-        await self._stop_looking()
-        await asyncio.to_thread(self._erase)
+        """The user took this device off the list on another one. Whatever that one has or
+        hasn't got, what is here is the user's, and stays."""
+        await self.left()
         self._restart()
 
     # Getting ready
 
-    async def _prepare(self) -> None:
-        """What a newcomer does before anything of the others reaches it."""
-        await asyncio.to_thread(self._back_up)
-        await self._ready()
+    async def _prepare(self, how: Joining, device: str, ask: Ask) -> None:
+        """What a newcomer does before it belongs with the others."""
+        arrived = await self._get_ahead(device, ask) if how == "replace" else None
+        async with self._attaching:
+            await asyncio.to_thread(self._attach_newcomer, arrived)
 
     async def _ready(self) -> None:
         async with self._attaching:
+            if not self._devices.others():
+                raise DeviceError("this device shares nothing: it is on its own")
             if not self._attached:
                 await asyncio.to_thread(self._attach)
-                self._attached = True
             if self._looking is None:
                 self._looking = asyncio.create_task(self._look_forever())
 
-    def _attach(self) -> None:
-        newcomer = self._newcomer is not None
-        self._make()
-        move_out(
-            self._env,
-            self._settings.shared_settings_path,
-            backup=self._backup_folder() / "settings-before.env",
-            newcomer=newcomer,
-        )
-        for name, db in self._databases.items():
-            if self._newcomer == "replace" and name != STORE:
-                db.empty()
-            if name != STORE:
-                db.attach(self._site, newcomer=newcomer)
-        self._shared.start(self._site, newcomer=newcomer, replace=self._newcomer == "replace")
-        if self._newcomer == "replace":
-            shutil.rmtree(self._settings.workspace_files, ignore_errors=True)
-        self._shape = "-".join(f"{name}:{db.shape()}" for name, db in self._databases.items())
-        self._told = {name: db.upto() for name, db in self._databases.items()}
-        # From the start: Groot may have stopped before it was done with that.
-        self._swept = dict.fromkeys(self._databases, 0)
-        for name in self._databases:
-            self._sweep(name)
+    async def _go_alone(self) -> None:
+        await self._stop_looking()
+        await self._stop_asking()
+        async with self._attaching:
+            await asyncio.to_thread(self._detach)
 
-    def _detach(self) -> None:
-        self._attached = False
+    def _attach_newcomer(self, arrived: _Arrived | None) -> None:
+        # Not for nothing: a device that joined the wrong way round loses nothing by it.
+        instead = arrived if arrived is not None and arrived.has_data else None
+        if instead is not None and NOTEBOOK in instead.names:
+            self._let_go = self._folders()
         for db in self._databases.values():
+            # What was noted among others says nothing to these.
             if db.attached():
                 db.detach()
-        move_back(self._env, self._settings.shared_settings_path)
+        self._attach(newcomer=True, instead=instead.names if instead else frozenset())
+        if instead is not None:
+            self._take_ahead(instead)
+        if arrived is not None:
+            arrived.path.unlink(missing_ok=True)
 
-    def _erase(self) -> None:
-        self._attached = False
-        self._shared.forget_files()
-        for db in self._databases.values():
-            db.empty()
-        shutil.rmtree(self._settings.workspace_files, ignore_errors=True)
+    def _attach(self, *, newcomer: bool = False, instead: frozenset[str] = frozenset()) -> None:
+        """Shares what is here from now on. The databases to be had from the others `instead`
+        make way."""
+        with self._gate:
+            self._make()
+            if not self._shared.db.attached():
+                backup = self.backups.make()
+                if newcomer:
+                    self.backups.begin(backup, instead)
+                move_out(
+                    self._env,
+                    self._settings.shared_settings_path,
+                    backup=backup / SETTINGS,
+                    newcomer=newcomer,
+                )
+            for name, db in self._databases.items():
+                if name == STORE:
+                    continue
+                if name in instead:
+                    db.empty()
+                db.attach(self._site, newcomer=newcomer)
+            # The last one: with it, all of them are.
+            self._shared.start(self._site, newcomer=newcomer, replace=STORE in instead)
+            self._shapes = self._made_of()
+            self._told = {name: db.upto() for name, db in self._databases.items()}
+            # From the start: Groot may have stopped before it was done with that.
+            self._swept = dict.fromkeys(self._databases, 0)
+            for name in self._databases:
+                self._sweep(name)
+            self._attached = True
+
+    def _made_of(self) -> dict[str, str]:
+        return {name: db.shape() for name, db in self._databases.items()}
+
+    def _detach(self) -> None:
+        with self._gate:
+            self._attached = False
+            (self._settings.data_dir / ARRIVING).unlink(missing_ok=True)
+            self.backups.undo()
+            for db in self._databases.values():
+                if db.attached():
+                    db.detach()
+            move_back(self._env, self._settings.shared_settings_path)
 
     async def _stop_looking(self) -> None:
         looking, self._looking = self._looking, None
@@ -360,49 +477,83 @@ class Sync(Follower):
             looking.cancel()
             await asyncio.gather(looking, return_exceptions=True)
 
-    def _back_up(self) -> None:
-        """A copy of what this device shares from now on, sign-ins aside."""
-        folder = self._backup_folder()
-        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-        for db in self._databases.values():
-            if db.name != STORE:
-                copy = folder / db.path.name
-                copy.touch(mode=0o600)
-                with db.reading() as conn:
-                    target = sqlite3.connect(copy)
-                    conn.backup(target)
-                    target.close()
-        for path in (
-            self._settings.profile_path,
-            self._settings.rulebook_path,
-            self._settings.added_servers_path,
-        ):
-            if path.exists():
-                shutil.copyfile(path, folder / path.name)
-                (folder / path.name).chmod(0o600)
-        if self._settings.workspace_files.exists():
-            shutil.copytree(self._settings.workspace_files, folder / "workspace-files")
+    async def _stop_asking(self) -> None:
+        going = [task for task in self._pulls.values() if task is not asyncio.current_task()]
+        for task in going:
+            task.cancel()
+        await asyncio.gather(*going, return_exceptions=True)
+        self._pulls.clear()
+        self._turns.clear()
+        self._asked.clear()
+        self._apart.clear()
 
-    def _backup_folder(self) -> Path:
-        at = self._clock().astimezone(self._settings.tz)
-        return self._settings.data_dir / BACKUPS / at.strftime("%Y-%m-%d-%H%M%S")
+    # A newcomer's first copy
+
+    async def _get_ahead(self, device: str, ask: Ask) -> _Arrived:
+        """All that the others have, before anything here makes way for it."""
+        await asyncio.to_thread(self._make)
+        shapes = await asyncio.to_thread(self._made_of)
+        path = self._settings.data_dir / ARRIVING
+        path.unlink(missing_ok=True)
+        path.touch(mode=0o600)
+        names: frozenset[str] = frozenset()
+        at: dict[str, Cursor] = {}
+        has_data, more = False, True
+        with path.open("w") as file:
+            while more:
+                reply = await self._ask_again(
+                    ask, {"ask": PULL, "format": FORMAT, "shapes": shapes, "at": at}
+                )
+                names = _alike(shapes, reply)
+                pages = _read_pages(reply.get("pages", {}))
+                await asyncio.to_thread(file.write, json.dumps(reply) + "\n")
+                at |= {name: (page.epoch, page.upto) for name, page in pages.items()}
+                has_data = has_data or any(_of_the_user(name, page) for name, page in pages.items())
+                more = bool(reply.get("more"))
+        return _Arrived(device, path, names, has_data)
+
+    async def _ask_again(self, ask: Ask, message: Message) -> Message:
+        """Asks until there is an answer, for as long as somebody would wait for it."""
+        for _ in range(TRIES - 1):
+            try:
+                return await ask(message, PULL_SECONDS)
+            except DeviceUnreachable:
+                await self._sleep(TRY_AGAIN_AFTER)
+        try:
+            return await ask(message, PULL_SECONDS)
+        except DeviceUnreachable:
+            raise DeviceError(
+                "the connection broke off before everything was here, so nothing here was "
+                "changed; try again with a new code"
+            ) from None
+
+    def _take_ahead(self, arrived: _Arrived) -> None:
+        with self._gate, arrived.path.open() as file:
+            for line in file:
+                reply = json.loads(line)
+                pages, has = _read_pages(reply.get("pages", {})), _read_cursors(reply["has"])
+                self._write(arrived.device, pages, has)
 
     async def _first_copy(self, device: str) -> None:
+        await asyncio.to_thread(self._settle_in)
         try:
             await self._pull(device)
         except DeviceUnreachable:
-            # It goes on by itself when they next meet.
             log.warning("the first copy broke off; the rest comes when the devices meet")
-        if device in self._apart:
-            raise DeviceError(f"joined, but no data is shared: {NEEDS_UPDATE}")
         if self._had_timers and not checked(self._env).scheduler_enabled:
             await asyncio.to_thread(change, self._env, "scheduler_enabled", "true")
-            await asyncio.to_thread(self._shared.start, self._site)
+            await self.take_in()
         if any(device.shows for device in self._devices.others()):
             await asyncio.to_thread(self._show_too)
         # What this one brought along.
         await self._send_news(device)
         self._restart()
+
+    def _settle_in(self) -> None:
+        with self._gate:
+            self.backups.finish()
+            self._shared.write_files()
+            self._drop_files(self._let_go - self._folders())
 
     def _show_too(self) -> None:
         """The others show notifications, so this one does, unless the user has said here
@@ -433,16 +584,19 @@ class Sync(Follower):
     def _look(self) -> tuple[bool, set[str]]:
         """Whether anything changed here since the last look, by anyone, and by what names
         the sign-ins are renewed that are new here."""
-        self._shared.look()
-        news = False
-        for name, db in self._databases.items():
-            upto = db.upto()
-            if upto != self._told[name]:
-                news = True
-                self._told[name] = upto
-                self._sweep(name)
-        edited = (renewed_as(kind, key) for kind, key in self._shared.edited())
-        return news, {sign_in for sign_in in edited if sign_in}
+        with self._gate:
+            if not self._attached:
+                return False, set()
+            self._shared.look()
+            news = False
+            for name, db in self._databases.items():
+                upto = db.upto()
+                if upto != self._told[name]:
+                    news = True
+                    self._told[name] = upto
+                    self._sweep(name)
+            edited = (renewed_as(kind, key) for kind, key in self._shared.edited())
+            return news, {sign_in for sign_in in edited if sign_in}
 
     def _sweep(self, name: str) -> None:
         """What was deleted takes with it all that was kept of it."""
@@ -500,33 +654,49 @@ class Sync(Follower):
         while more:
             at = await asyncio.to_thread(self._cursors, device)
             reply = await self._devices.ask(
-                device, {"ask": PULL, "shape": self._shape, "at": at}, wait=PULL_SECONDS
+                device,
+                {"ask": PULL, "format": FORMAT, "shapes": self._shapes, "at": at},
+                wait=PULL_SECONDS,
             )
-            if not self._same_shape(device, reply):
+            alike = self._shared_with(device, reply)
+            if not alike:
                 return
             pages, has = _read_pages(reply.get("pages")), _read_cursors(reply.get("has"))
             await asyncio.to_thread(self._shared.note_read, device, has)
             for name in await asyncio.to_thread(self._take, device, pages, has):
                 self.changed(name)
             more = bool(reply.get("more"))
-        for follower in self._devices.followers:
-            follower.caught_up(device)
+        if STORE in alike:
+            for follower in self._devices.followers:
+                follower.caught_up(device)
         await self._get_files(device)
 
-    def _same_shape(self, device: str, message: Message) -> bool:
-        if message.get("shape") == self._shape:
-            self._apart.discard(device)
-            return True
-        if device not in self._apart:
-            log.warning("device %s shares no data: %s", device[:8], NEEDS_UPDATE)
-            self._apart.add(device)
-        return False
+    def _shared_with(self, device: str, message: Message) -> frozenset[str]:
+        """The databases that are made of the same things there. The others aren't shared
+        rather than guessed at."""
+        alike = _alike(self._shapes, message)
+        apart = frozenset(self._shapes) - alike
+        if apart != self._apart.get(device, frozenset()):
+            if apart:
+                log.warning(
+                    "device %s has another version of: %s", device[:8], ", ".join(sorted(apart))
+                )
+                self._apart[device] = apart
+            else:
+                del self._apart[device]
+        return alike
 
     def _cursors(self, device: str) -> dict[str, Cursor]:
         return {name: db.cursor(device) for name, db in self._databases.items()}
 
     def _take(self, device: str, pages: dict[str, Page], has: dict[str, Cursor]) -> list[str]:
         """Writes what came. The databases that changed."""
+        with self._gate:
+            if not self._attached:
+                raise DeviceError("this device is on its own now")
+            return self._in_files(self._write(device, pages, has))
+
+    def _write(self, device: str, pages: dict[str, Page], has: dict[str, Cursor]) -> list[str]:
         changed: list[str] = []
         for name, page in pages.items():
             db = self._databases.get(name)
@@ -537,11 +707,14 @@ class Sync(Follower):
             came = db.apply(device, page, peer_has=has.get(name, ("", 0)), keep=keep)
             self._sweep(name)
             if name == NOTEBOOK:
-                for gone in folders - self._folders():
-                    shutil.rmtree(self._settings.workspace_files / gone, ignore_errors=True)
+                self._drop_files(folders - self._folders())
             if came.tables:
                 changed.append(name)
-        return self._in_files(changed)
+        return changed
+
+    def _drop_files(self, folders: set[str]) -> None:
+        for gone in folders:
+            shutil.rmtree(self._settings.workspace_files / gone, ignore_errors=True)
 
     def _in_files(self, changed: list[str]) -> list[str]:
         """What changed, by the kinds of files where it is one of those, once written."""
@@ -554,25 +727,30 @@ class Sync(Follower):
 
     async def _answer_pull(self, device: str, message: Message) -> Message:
         await self._ready()
-        if not self._same_shape(device, message):
-            return {"shape": self._shape}
+        alike = self._shared_with(device, message)
+        ours: Message = {"format": FORMAT, "shapes": self._shapes}
+        if not alike:
+            return ours
         at = _read_cursors(message.get("at"))
         await asyncio.to_thread(self._shared.note_read, device, at)
-        return await asyncio.to_thread(self._pages, device, at)
+        return ours | await asyncio.to_thread(self._pages, device, at, alike)
 
-    def _pages(self, device: str, at: dict[str, Cursor]) -> Message:
-        pages: dict[str, Any] = {}
-        left, more = REPLY_BYTES, False
-        for name, db in self._databases.items():
-            if left <= 0:
-                more = True
-                break
-            page = db.changes(*at.get(name, ("", 0)), limit=left)
-            if page.rows or page.more or page.upto != at.get(name, ("", 0))[1]:
-                pages[name] = page.model_dump(mode="json")
-                left -= size_of(page)
-            more = more or page.more
-        return {"shape": self._shape, "pages": pages, "has": self._cursors(device), "more": more}
+    def _pages(self, device: str, at: dict[str, Cursor], names: frozenset[str]) -> Message:
+        with self._gate:
+            if not self._attached:
+                raise DeviceError("this device is on its own now")
+            pages: dict[str, Any] = {}
+            left, more = REPLY_BYTES, False
+            for name in (name for name in self._databases if name in names):
+                if left <= 0:
+                    more = True
+                    break
+                page = self._databases[name].changes(*at.get(name, ("", 0)), limit=left)
+                if page.rows or page.more or page.upto != at.get(name, ("", 0))[1]:
+                    pages[name] = page.model_dump(mode="json")
+                    left -= size_of(page)
+                more = more or page.more
+            return {"pages": pages, "has": self._cursors(device), "more": more}
 
     async def _answer_news(self, device: str, message: Message) -> Message:
         self._pull_soon(device)
@@ -642,10 +820,26 @@ class Sync(Follower):
 
     # Below
 
-    def _do(self, work: Coroutine[Any, Any, None]) -> None:
+    def _do(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
         task = asyncio.create_task(work)
         self._beside.add(task)
         task.add_done_callback(self._beside.discard)
+        return task
+
+
+def _alike(shapes: dict[str, str], message: Message) -> frozenset[str]:
+    theirs = message.get("shapes")
+    if message.get("format") != FORMAT or not isinstance(theirs, dict):
+        return frozenset()
+    return frozenset(name for name, shape in shapes.items() if theirs.get(name) == shape)
+
+
+def _of_the_user(name: str, page: Page) -> bool:
+    """Whether there is anything in a page that the user keeps: more than questions asked."""
+    rows = [row for row in page.rows if not row.gone and name != JOURNAL]
+    if name == STORE:
+        return any(row.table == STORE and json.loads(row.key)[0] == PROFILE for row in rows)
+    return any(row.table == OF_THE_USER.get(name) for row in rows)
 
 
 def _read_pages(pages: object) -> dict[str, Page]:
@@ -667,13 +861,13 @@ def _read_cursors(at: object) -> dict[str, Cursor]:
 
 
 def _kind(kept: Kept) -> str:
-    return str(loads(kept.key)[0]) if kept.store == STORE else kept.store
+    return str(json.loads(kept.key)[0]) if kept.store == STORE else kept.store
 
 
 def _text(kept: Kept) -> str:
     """The text in it: a card or a tool is kept as the JSON it is made of."""
-    value = loads(kept.value)
+    value = json.loads(kept.value)
     if kept.column in ("face", "plan"):
-        made = loads(value)
+        made = json.loads(value)
         return "\n".join(str(made[k]) for k in ("title", "name", "body", "script") if made.get(k))
     return str(value)

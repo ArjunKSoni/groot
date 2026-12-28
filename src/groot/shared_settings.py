@@ -39,6 +39,7 @@ class SettingsFile:
     """`settings.env`, each setting a value of its own."""
 
     kind = "setting"
+    stays = True
 
     def __init__(self, path: Path, env: Path) -> None:
         self._path = path
