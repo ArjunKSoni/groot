@@ -4,7 +4,9 @@
 package dev.groot.android
 
 import android.content.Context
+import android.os.SystemClock
 import android.system.Os
+import android.util.Log
 import com.chaquo.python.PyException
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
@@ -65,29 +67,39 @@ object Groot {
 
     private suspend fun call(name: String, vararg given: String?): Output = calls.async {
         try {
-            Output(loaded().callAttr(name, *given)?.toString().orEmpty())
+            val module = loading.withLock {
+                bridge ?: load().also { module ->
+                    bridge = module
+                    // A background alarm or a command can arrive before the activity.
+                    // Settings must remain available even if startup fails.
+                    try {
+                        module.callAttr("start", ZoneId.systemDefault().id)
+                        if (name == "start") return@async Output("")
+                    } catch (problem: PyException) {
+                        if (name != "run") throw problem
+                    }
+                }
+            }
+            Output(module.callAttr(name, *given)?.toString().orEmpty())
         } catch (problem: PyException) {
             Output(null, problem.message.orEmpty().removePrefix("GrootError: ").ifEmpty { "it failed" })
         }
     }.await()
 
-    private suspend fun loaded(): PyObject = loading.withLock {
-        bridge ?: run {
-            val home = File(app.filesDir, "groot")
-            copy("config", File(home, "config"))
-            // Read as Groot's own code is loaded, so they come before Python.
-            Os.setenv("GROOT_ROOT", home.path, true)
-            Os.setenv("GROOT_DATA_DIR", home.path, true)
-            // A phone sleeps and has no agents: it leaves both to the user's computers.
-            Os.setenv("GROOT_CAN_BE_MASTER", "false", true)
-            Os.setenv("GROOT_TAKES_WORK", "false", true)
-            if (!Python.isStarted()) Python.start(AndroidPlatform(app))
-            Python.getInstance().getModule("groot_android").also { module ->
-                bridge = module
-                // One that can't start still answers what it can: its settings, above all.
-                runCatching { module.callAttr("start", ZoneId.systemDefault().id) }
-            }
-        }
+    private fun load(): PyObject {
+        val began = SystemClock.elapsedRealtime()
+        val home = File(app.filesDir, "groot")
+        copy("config", File(home, "config"))
+        // Read as Groot's own code is loaded, so they come before Python.
+        Os.setenv("GROOT_ROOT", home.path, true)
+        Os.setenv("GROOT_DATA_DIR", home.path, true)
+        Os.setenv("GROOT_CAN_BE_MASTER", "false", true)
+        Os.setenv("GROOT_TAKES_WORK", "false", true)
+        if (!Python.isStarted()) Python.start(AndroidPlatform(app))
+        val python = SystemClock.elapsedRealtime()
+        val module = Python.getInstance().getModule("groot_android")
+        Log.i("Groot", "Runtime ${python - began} ms, imports ${SystemClock.elapsedRealtime() - python} ms")
+        return module
     }
 
     private fun copy(asset: String, target: File) {

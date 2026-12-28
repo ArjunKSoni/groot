@@ -12,6 +12,8 @@ each turn sends only what is new. When that can't be used, the turn goes as a
 plain request with the whole transcript.
 """
 
+from __future__ import annotations
+
 import asyncio
 import hashlib
 import json
@@ -19,21 +21,8 @@ import logging
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
-import openai
-from openai.resources.responses.responses import AsyncResponsesConnection
-from openai.types.responses import (
-    FunctionToolParam,
-    Response,
-    ResponseFunctionCallOutputItemListParam,
-    ResponseIncludable,
-    ResponseInputItemParam,
-    ResponseInputMessageContentListParam,
-    ResponseTextConfigParam,
-)
-from openai.types.responses.responses_client_event_param import ResponseCreate
-from openai.types.shared_params import Reasoning
 from websockets.exceptions import WebSocketException
 
 from groot.config import Effort, Settings
@@ -60,12 +49,28 @@ from groot.llm.chatgpt_connection import (
     KeptConnection,
 )
 from groot.llm.openai import (
+    load_openai,
     mapped_errors,
     read_stream,
     response_usage,
     to_model_turn,
     to_tool_param,
 )
+
+if TYPE_CHECKING:
+    import openai
+    from openai.resources.responses.responses import AsyncResponsesConnection
+    from openai.types.responses import (
+        FunctionToolParam,
+        Response,
+        ResponseFunctionCallOutputItemListParam,
+        ResponseIncludable,
+        ResponseInputItemParam,
+        ResponseInputMessageContentListParam,
+        ResponseTextConfigParam,
+    )
+    from openai.types.responses.responses_client_event_param import ResponseCreate
+    from openai.types.shared_params import Reasoning
 
 log = logging.getLogger(__name__)
 
@@ -88,6 +93,7 @@ FAST: Literal["priority"] = "priority"
 
 class ChatGPTProvider(BaseLLMProvider):
     name = "chatgpt"
+    warm_up = staticmethod(load_openai)
     model_setting = "chatgpt_model"
     # The models OpenAI's Sign in with ChatGPT guide names, for when the plan can't be asked.
     known_models = ("gpt-6.2-sol", "gpt-6.1-sol")
@@ -97,6 +103,7 @@ class ChatGPTProvider(BaseLLMProvider):
     @classmethod
     async def list_models(cls, settings: Settings) -> list[str]:
         """The models the signed-in plan offers, in the plan's own order."""
+        await cls.warm_up()
         provider = cls(settings)
         async with provider.client():
             return await provider.plan_models()
@@ -129,6 +136,8 @@ class ChatGPTProvider(BaseLLMProvider):
     def client(self) -> openai.AsyncOpenAI:
         """One client for the process. It asks the token store before every
         request, so the hourly access token renews without a new client."""
+        import openai
+
         if self._client is None:
             self._client = openai.AsyncOpenAI(
                 api_key=self.tokens.access_token, base_url=RESOURCE, max_retries=0
@@ -141,6 +150,9 @@ class ChatGPTProvider(BaseLLMProvider):
             raise ConnectionLost("it could not be opened a moment ago")
         # Renewing the hourly token can take seconds, which say nothing about
         # whether connections work here: done first, outside the time limit.
+        await self.warm_up()
+        import openai
+
         await self.tokens.access_token()
         try:
             async with asyncio.timeout(OPEN_SECONDS):
@@ -211,6 +223,9 @@ class ChatGPTProvider(BaseLLMProvider):
         A response that stopped early (`response.incomplete`) is returned for
         the caller to map; a failed or broken stream is an LLMError.
         """
+        await self.warm_up()
+        import openai
+
         reasoning: Reasoning = {"effort": effort or self.settings.effort}
         key = cache_key(instructions, tools)
         with mapped_errors(SERVICE, credentials_hint=LOGIN_HINT), _plan_errors():
@@ -248,6 +263,8 @@ def _plan_errors() -> Iterator[None]:
     """Signed out, or the plan's usage limit (not a short rate limit): say so
     plainly. Errors sent inside the stream carry no status code: they become
     LLMErrors too. Everything else is left to `mapped_errors`."""
+    import openai
+
     try:
         yield
     except AuthError as exc:
@@ -407,7 +424,7 @@ class ChatGPTSession(LLMSession):
         )
         # Replayed unchanged next turn: messages, tool calls and reasoning.
         self._input.extend(
-            cast(ResponseInputItemParam, item.model_dump(exclude_none=True))
+            cast("ResponseInputItemParam", item.model_dump(exclude_none=True))
             for item in response.output
         )
         return to_model_turn(response)
@@ -417,7 +434,7 @@ class ChatGPTSession(LLMSession):
         return said
 
     def resume(self, transcript: Sequence[dict[str, Any]]) -> None:
-        self._input = [cast(ResponseInputItemParam, item) for item in transcript]
+        self._input = [cast("ResponseInputItemParam", item) for item in transcript]
 
 
 def _log_lost(what: str, lost: ConnectionLost) -> None:

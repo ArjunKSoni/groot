@@ -320,6 +320,14 @@ class EventHandler:
         """Make the next question start fresh."""
         self.conversations.forget(datetime.now(self._settings.tz))
 
+    async def warm_up(self) -> None:
+        """Load only the selected provider's library, without starting a conversation."""
+        try:
+            await self._agent.provider.warm_up()
+        except Exception as exc:
+            # A question can try again. A library failure must not stop the local service.
+            log.warning("Could not preload the model library: %s", type(exc).__name__)
+
     def prepare(self, *, in_session: bool) -> None:
         """The user has started speaking: get the model ready for the question,
         so its first turn starts sooner. Nothing they said is part of this, and

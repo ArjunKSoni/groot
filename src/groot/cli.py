@@ -19,7 +19,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import asdict
 from datetime import date, datetime, timedelta
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, get_args
 from urllib.parse import quote, urlsplit
@@ -1494,7 +1494,9 @@ def _print_proposal(proposal: dict[str, Any]) -> None:
         print(line)
 
 
+@cache
 def _parser() -> argparse.ArgumentParser:
+    """The embedded client runs many commands. Only the arguments change between calls."""
     parser = argparse.ArgumentParser(prog="groot", description="Your personal assistant.")
     sub = parser.add_subparsers(dest="command", required=True)
 

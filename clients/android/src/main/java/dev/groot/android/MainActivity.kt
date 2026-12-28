@@ -59,6 +59,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
+            LaunchedEffect(groot.isAwake, groot.board.loaded) {
+                if (groot.isAwake && groot.board.loaded) reportFullyDrawn()
+            }
             val isDark = Choices.appearance.isDark
             // Groot's own choice of light or dark counts for the system's bars too.
             LaunchedEffect(isDark) {

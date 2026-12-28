@@ -8,23 +8,13 @@ or task would outgrow the server's request limit, so old screenshots and then
 old tool results are cleared before each request to stay under it.
 """
 
+from __future__ import annotations
+
 import json
 from collections.abc import Sequence
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx2
-import openai
-from openai.types.chat import (
-    ChatCompletion,
-    ChatCompletionAssistantMessageParam,
-    ChatCompletionContentPartParam,
-    ChatCompletionFunctionToolParam,
-    ChatCompletionMessage,
-    ChatCompletionMessageFunctionToolCallParam,
-    ChatCompletionMessageParam,
-    ChatCompletionToolMessageParam,
-)
-from openai.types.shared_params import ResponseFormatJSONSchema
 
 from groot.config import Effort, Settings
 from groot.errors import LLMError
@@ -45,7 +35,21 @@ from groot.llm.base import (
     Usage,
     without_pictures,
 )
-from groot.llm.openai import mapped_errors
+from groot.llm.openai import load_openai, mapped_errors
+
+if TYPE_CHECKING:
+    import openai
+    from openai.types.chat import (
+        ChatCompletion,
+        ChatCompletionAssistantMessageParam,
+        ChatCompletionContentPartParam,
+        ChatCompletionFunctionToolParam,
+        ChatCompletionMessage,
+        ChatCompletionMessageFunctionToolCallParam,
+        ChatCompletionMessageParam,
+        ChatCompletionToolMessageParam,
+    )
+    from openai.types.shared_params import ResponseFormatJSONSchema
 
 SERVICE = "the OpenAI-compatible server"
 CREDENTIALS_HINT = "check GROOT_COMPAT_API_KEY"
@@ -58,14 +62,18 @@ TOO_LONG = (
 
 
 def _client(settings: Settings) -> openai.AsyncOpenAI:
+    import openai
+
     key = settings.compat_api_key.get_secret_value() or NO_KEY
     return openai.AsyncOpenAI(base_url=settings.compat_base_url, api_key=key)
 
 
-def local_text_provider(settings: Settings) -> "OpenAICompatibleProvider | None":
+def local_text_provider(settings: Settings) -> OpenAICompatibleProvider | None:
     """An opt-in tool-free text editor. Never use a configured vendor key or proxy."""
     if not settings.local_text_model.strip():
         return None
+    import openai
+
     base = f"http://127.0.0.1:{settings.local_text_port}/v1"
     local = settings.model_copy(
         update={"compat_model": settings.local_text_model, "compat_base_url": base}
@@ -82,11 +90,13 @@ def local_text_provider(settings: Settings) -> "OpenAICompatibleProvider | None"
 
 class OpenAICompatibleProvider(BaseLLMProvider):
     name = "openai_compatible"
+    warm_up = staticmethod(load_openai)
     model_setting = "compat_model"
 
     @classmethod
     async def list_models(cls, settings: Settings) -> list[str]:
         """The models the server lists at /models, as OCP and most such servers do."""
+        await cls.warm_up()
         with mapped_errors(SERVICE, credentials_hint=CREDENTIALS_HINT):
             async with _client(settings) as client:
                 return sorted([model.id async for model in client.models.list()])
@@ -143,6 +153,9 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         response_format: ResponseFormatJSONSchema | None = None,
         effort: Effort | None = None,
     ) -> ChatCompletion:
+        await self.warm_up()
+        import openai
+
         with mapped_errors(SERVICE, credentials_hint=CREDENTIALS_HINT):
             return await self.client().chat.completions.create(
                 model=self.model,
@@ -262,7 +275,7 @@ class OpenAICompatibleSession(LLMSession):
         return said
 
     def resume(self, transcript: Sequence[dict[str, Any]]) -> None:
-        self._messages.extend(cast(ChatCompletionMessageParam, message) for message in transcript)
+        self._messages.extend(cast("ChatCompletionMessageParam", message) for message in transcript)
         self._tool_messages = [message for message in self._messages if message["role"] == "tool"]
 
 

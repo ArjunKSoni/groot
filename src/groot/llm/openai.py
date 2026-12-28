@@ -4,23 +4,15 @@ Uses the Responses API. The conversation is kept server-side and chained with
 `previous_response_id`, so each request sends only the new input items.
 """
 
+from __future__ import annotations
+
+import asyncio
 import json
 import os
 from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from typing import Any
-
-import openai
-from openai.types.responses import (
-    FunctionToolParam,
-    Response,
-    ResponseFunctionCallOutputItemListParam,
-    ResponseInputParam,
-    ResponsesServerEvent,
-    ResponseStreamEvent,
-    ResponseTextConfigParam,
-)
-from openai.types.shared_params import Reasoning
+from importlib import import_module
+from typing import TYPE_CHECKING, Any
 
 from groot.config import Effort, Settings
 from groot.errors import ConfigError, LLMError
@@ -38,10 +30,36 @@ from groot.llm.base import (
     Usage,
 )
 
+if TYPE_CHECKING:
+    import openai
+    from openai.types.responses import (
+        FunctionToolParam,
+        Response,
+        ResponseFunctionCallOutputItemListParam,
+        ResponseInputParam,
+        ResponsesServerEvent,
+        ResponseStreamEvent,
+        ResponseTextConfigParam,
+    )
+    from openai.types.shared_params import Reasoning
+
 MAX_OUTPUT_TOKENS = 16_000
 
 
+_loaded = False
+
+
+async def load_openai() -> None:
+    """Import once off the event loop, including when a question arrives during startup."""
+    global _loaded
+    if not _loaded:
+        await asyncio.to_thread(import_module, "openai")
+        _loaded = True
+
+
 def _client(settings: Settings) -> openai.AsyncOpenAI:
+    import openai
+
     kept = settings.openai_api_key.get_secret_value()
     if not kept or "OPENAI_API_KEY" in os.environ:
         # The SDK reads it from there itself.
@@ -51,11 +69,15 @@ def _client(settings: Settings) -> openai.AsyncOpenAI:
 
 class OpenAIProvider(BaseLLMProvider):
     name = "openai"
+    warm_up = staticmethod(load_openai)
     model_setting = "openai_model"
 
     @classmethod
     async def list_models(cls, settings: Settings) -> list[str]:
         """Every model the API key can use, by name."""
+        await cls.warm_up()
+        import openai
+
         with mapped_errors("OpenAI", credentials_hint="check OPENAI_API_KEY"):
             try:
                 client = _client(settings)
@@ -77,6 +99,8 @@ class OpenAIProvider(BaseLLMProvider):
 
     def client(self) -> openai.AsyncOpenAI:
         """Built on first use, with OPENAI_API_KEY from the environment or the setting."""
+        import openai
+
         if self._client is None:
             try:
                 self._client = _client(self.settings)
@@ -123,6 +147,10 @@ class OpenAIProvider(BaseLLMProvider):
     ) -> Response:
         """The finished response, streamed when `on_text` wants the answer's
         text as it arrives and the account may stream this model."""
+        await self.warm_up()
+        import openai
+        from openai.types.responses import Response
+
         reasoning: Reasoning = {"effort": effort or self.settings.effort}
 
         async def ask(*, streaming: bool) -> Response:
@@ -156,6 +184,8 @@ class OpenAIProvider(BaseLLMProvider):
 @contextmanager
 def mapped_errors(service: str, *, credentials_hint: str) -> Iterator[None]:
     """Turn OpenAI SDK errors into LLMError. Shared with the OpenAI-compatible adapter."""
+    import openai
+
     try:
         yield
     except openai.AuthenticationError as exc:

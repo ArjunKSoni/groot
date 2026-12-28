@@ -154,6 +154,8 @@ def create_app(
                 talk = partial(talk_on_discord, settings, services)
                 beside.append(asyncio.create_task(group.master.while_leading(talk)))
             await group.start()
+            # Give local storage and device sync the CPU first, then warm up beside the API.
+            beside.append(asyncio.create_task(services.handler.warm_up()))
             try:
                 yield
             finally:

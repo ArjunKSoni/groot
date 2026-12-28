@@ -24,7 +24,6 @@ from typing import Any
 from urllib.parse import quote, urlencode
 
 import httpx2
-import jwt
 
 from groot.callback import wait_for_callback
 from groot.config import Settings
@@ -210,6 +209,8 @@ def sign_in_path(settings: Settings) -> Path:
 
 def verify_id_token(token: str, *, client_id: str, nonce: str) -> dict[str, Any]:
     """Check the ID token's signature, issuer, audience, expiry and nonce."""
+    import jwt
+
     if not token:
         raise AuthError("ChatGPT sign-in returned no ID token")
     try:
