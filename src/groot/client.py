@@ -71,8 +71,9 @@ def request(
     if response.is_error:
         # Validation errors can include the original question or a screen capture.
         detail = body.get("detail") if isinstance(body, dict) else None
-        reason = detail if isinstance(detail, str) else "request failed"
-        raise GrootError(f"service error {response.status_code}: {reason}")
+        if isinstance(detail, str):
+            raise GrootError(detail)
+        raise GrootError(f"service error {response.status_code}: request failed")
     return body
 
 
@@ -125,7 +126,7 @@ def ask_streaming(
                 if isinstance(item.get("say"), str):
                     say(item["say"])
                 elif "error" in item:
-                    raise GrootError(f"service error: {item['error']}")
+                    raise GrootError(str(item["error"]))
                 elif "result" in item:
                     result = item["result"]
     except httpx2.ConnectError:

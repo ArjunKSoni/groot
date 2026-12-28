@@ -45,6 +45,7 @@ apart.
 | Activity | `BoardActivity.swift`, `Tokens.swift` | `BoardActivity.kt` |
 | Settings: pages, names, search | `Settings.swift` | `Settings.kt`, `SettingsModel.kt` |
 | Devices | `Devices.swift` | `Devices.kt` |
+| A device's code as a picture, and the camera that reads it | `Scan.swift` | `Scan.kt` |
 | MCP servers | `MCPSettings.swift` | `Servers.kt` |
 | Privacy | `Privacy.swift` | `Privacy.kt` |
 | The menu | `App.swift` | `MainActivity.kt` |
@@ -73,7 +74,9 @@ Each of these has a reason. Anything else that differs is a mistake.
 | The rounded face is Nunito | Apple's isn't free to ship |
 | An answer that comes while the app is away is a notification | There is nothing else to see it on |
 | Ask from anywhere: the assistant gesture, sharing into Groot, a tile and a widget | What a phone has in place of hotkeys |
+| On a cold start the question field opens first and saved cards appear read-only until the service answers | The phone starts the service inside the app. On the Mac it usually runs already. |
 | **Stay connected**, in Settings → Devices | Android puts an app to sleep |
+| The picture of a device's code fills the card | A computer's camera has to read it off a small screen |
 | No **Made by Groot** page, and no settings about what only a computer does | A phone has no sandbox, agents or voice engines: `COMPUTER_ONLY` in `settings_catalog.py` hides them |
 | Nothing about Voice ID, the screen, or doing things in other apps | The phone app doesn't do these |
 | No **Where** in Privacy | An app's own folder can't be opened on a phone |

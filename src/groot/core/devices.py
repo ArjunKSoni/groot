@@ -20,13 +20,14 @@ import subprocess
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 from typing import TypeAlias
 
 from pydantic import BaseModel, ValidationError
 
 from groot.domain.devices import (
+    FORMAT,
     About,
     Admission,
     Device,
@@ -73,11 +74,17 @@ SERVER = "server:"
 UNKNOWN = "~"
 
 CODE_IS_SPENT = "that code no longer works; make a new one on the other device"
+OLDER_GROOT = "an older version of Groot; update it, then try again. Nothing was changed"
 
 HELLO, JOIN, LEAVE = "hello", "join", "leave"
+# Seconds a device that couldn't join after all takes to say so.
+GOODBYE_SECONDS = 3.0
 
 
 Answer: TypeAlias = Callable[[str, Message], Awaitable[Message]]
+# Asks the device that let this one in, before it belongs with it.
+Ask: TypeAlias = Callable[[Message, float], Awaitable[Message]]
+Prepare: TypeAlias = Callable[[str, Ask], Awaitable[None]]
 
 
 def this_machine() -> tuple[str, str]:
@@ -135,8 +142,8 @@ class DeviceView(BaseModel):
     can: list[str] = []
     # It is the master for the time being (core/master.py).
     master: bool = False
-    # It has another version of Groot, so no data is shared with it (core/sync.py).
-    needs_update: bool = False
+    # Why data isn't shared with it, or not all, as a sentence (core/sync.py).
+    problem: str = ""
 
 
 class DevicesView(BaseModel):
@@ -207,10 +214,10 @@ class Devices:
         self._opening = asyncio.Lock()
         self._invitation: _Open | None = None
         self._seen: dict[str, datetime] = {}
-        self._was_removed = False
         self._started = False
         self._joining = False
         self._asking: asyncio.Task[None] | None = None
+        self._parting: asyncio.Task[None] | None = None
         self._news = asyncio.Event()
         # What else devices ask each other than to be let in and who is there, by name.
         self.answers: dict[str, Answer] = {}
@@ -235,6 +242,8 @@ class Devices:
         if self._asking is not None:
             self._asking.cancel()
             await asyncio.gather(self._asking, return_exceptions=True)
+        if self._parting is not None:
+            await asyncio.wait({self._parting})
         self._keep_seen()
         await self._hang_up_all()
 
@@ -285,9 +294,14 @@ class Devices:
             if waiting
             else [],
             inviting_until=invitation.until if invitation else None,
-            was_removed=self._was_removed,
+            was_removed=self._store.was_removed(),
             always_on=any(device.leads and not device.battery for device in found),
         )
+
+    @property
+    def inviting(self) -> bool:
+        """Whether a code is out that another device may join with."""
+        return self._current() is not None
 
     async def invite(self) -> str:
         """The code for adding a device. It works once, for ten minutes; an earlier one stops."""
@@ -310,38 +324,43 @@ class Devices:
         self._store.note_added(waiting.about.here, self._clock())
         self._add(device, waiting.about)
         self._invitation = None
-        self._was_removed = False
+        self._store.note_was_removed(None)
         for follower in self.followers:
             follower.welcomes()
         log.info("device %s joined", device[:8])
         self._news.set()
 
-    async def join(self, code: str, prepare: Callable[[], Awaitable[None]] | None = None) -> str:
+    async def join(self, code: str, prepare: Prepare | None = None) -> str:
         """Joins the devices the code is from, once the user has said yes over there. What is
-        here is prepared before anything reaches it. The device it joined."""
+        here is prepared first: if that fails, this device stays on its own. The device it
+        joined."""
         invitation = Invitation.read(code)
         if self._store.listed():
             raise DeviceError("this device already belongs with others; leave them first")
         if self._joining:
             raise DeviceError("this device is already waiting to be let in")
-        self._joining, joined = True, False
+        self._joining, let_in, joined = True, False, False
+        ask = partial(self._ask_inviter, invitation)
         try:
             await self._start_afresh()
             line = await self._line_up()
             while (hello := await self._knock(line, invitation)) is None:
                 await self._sleep(KNOCK_EVERY)
+            let_in = True
+            if prepare is not None:
+                await prepare(invitation.device, ask)
             for follower in self.followers:
                 await follower.joins()
-            if prepare is not None:
-                await prepare()
             self._add(invitation.device, hello.me)
             self._merge(hello)
             joined = True
         finally:
             self._joining = False
             if not joined:
+                if let_in:
+                    with contextlib.suppress(DeviceError):
+                        await ask({"ask": LEAVE}, GOODBYE_SECONDS)
                 await self._start_afresh()
-        self._was_removed = False
         self._saw(invitation.device)
         for follower in self.followers:
             follower.heard(invitation.device, hello)
@@ -369,7 +388,7 @@ class Devices:
             raise DeviceError("this device is the only one")
         line = await self._line_up()
         # On its own before anybody is told: one that knows it has left would answer a hello
-        # as if the user had removed it, and then what is here is erased.
+        # as if the user had removed it.
         await self._forget_group()
         try:
             for follower in self.followers:
@@ -484,7 +503,7 @@ class Devices:
 
     async def _answer_join(self, device: str, message: Message) -> Message:
         if self._store.find(device) is not None:
-            return {"state": "yes", **await self._hello()}
+            return {"state": "yes", "format": FORMAT, **await self._hello()}
         invitation = self._current()
         given = str(message.get("secret", ""))
         if invitation is None or not secrets.compare_digest(
@@ -497,13 +516,24 @@ class Devices:
                 about = About.model_validate(message.get("me"))
             except ValidationError:
                 raise DeviceError("this device couldn't be read; it may need an update") from None
+            if (older := _older(message, about.name, self._name)) is not None:
+                raise DeviceError(f"“{older}” has {OLDER_GROOT}")
+            self._forget_broken_off(about.here)
             if about.here in self.in_order():
-                return {"state": "copy", "of": self.name_of(about.here)}
+                of = self.name_of(about.here)
+                return {"state": "copy", "format": FORMAT, "of": of}
             knock = invitation.knock = _Knock(device, about, now)
         if knock.device != device:
             raise DeviceError(CODE_IS_SPENT)
         knock.at = now
-        return {"state": "no" if knock.refused else "waiting"}
+        return {"state": "no" if knock.refused else "waiting", "format": FORMAT}
+
+    def _forget_broken_off(self, here: str) -> None:
+        """A device that was let in and never heard from since broke off then: this is the
+        same one, trying again."""
+        for device in self._store.listed():
+            if device.here == here and device.seen_at is None and device.id not in self._seen:
+                self._drop(device.id)
 
     # Keeping in touch
 
@@ -516,14 +546,26 @@ class Devices:
         hello = await self._hello()
         heard = await asyncio.gather(*(self._say_hello(line, device, hello) for device in others))
         await self._if_alone()
-        # On another line by now, it has left them meanwhile, or belongs with others.
-        if not all(heard) and line is self._line:
-            # The user did that on another device: this one is on its own again.
-            log.info("this device was removed from the others")
-            await self._start_afresh()
-            self._was_removed = True
+        if not all(heard):
+            if self._parting is None or self._parting.done():
+                self._parting = asyncio.create_task(self._part(line))
+            # Several hear of it at once, and those that follow stop what they had going, which
+            # may be what heard of it: that ends the waiting, and never the parting.
+            await asyncio.shield(self._parting)
+
+    async def _part(self, line: Line) -> None:
+        """The user removed this device on another one: it is on its own again."""
+        if line is not self._line:
+            # It has left them meanwhile, or belongs with others.
+            return
+        log.info("this device was removed from the others")
+        await self._forget_group()
+        self._store.note_was_removed(self._clock())
+        try:
             for follower in self.followers:
                 await follower.removed()
+        finally:
+            await line.close()
 
     async def _say_hello(self, line: Line, device: Device, hello: Message) -> bool:
         """False when `device` says that this one was removed."""
@@ -657,7 +699,12 @@ class Devices:
     async def _knock(self, line: Line, invitation: Invitation) -> Hello | None:
         """The host's hello once the user has said yes; None while they haven't answered."""
         about = await self._about()
-        message = {"ask": JOIN, "secret": invitation.secret, "me": about.model_dump(mode="json")}
+        message = {
+            "ask": JOIN,
+            "format": FORMAT,
+            "secret": invitation.secret,
+            "me": about.model_dump(mode="json"),
+        }
         try:
             reply = await line.ask(
                 invitation.device, invitation.contact, message, wait=KNOCK_SECONDS
@@ -668,6 +715,8 @@ class Devices:
             raise DeviceError(
                 "the other device can't be reached; is it on, and are both online?"
             ) from None
+        if (older := _older(reply, "the other device", "this device")) is not None:
+            raise DeviceError(f"{older} has {OLDER_GROOT}")
         match reply.get("state"):
             case "yes":
                 return _read_hello(reply)
@@ -680,6 +729,10 @@ class Devices:
                 )
             case _:
                 return None
+
+    async def _ask_inviter(self, invitation: Invitation, message: Message, wait: float) -> Message:
+        line = await self._line_up()
+        return await line.ask(invitation.device, invitation.contact, message, wait=wait)
 
     def _waiting(self) -> _Knock | None:
         """The newcomer the user has yet to answer, if it is still there."""
@@ -745,6 +798,14 @@ def _read_hello(message: Message) -> Hello:
         return Hello.model_validate(message)
     except ValidationError:
         raise DeviceError("a device said something unreadable; one may need an update") from None
+
+
+def _older(message: Message, theirs: str, ours: str) -> str | None:
+    """Which of two devices has too old a Groot to belong with the other, if one has."""
+    given = message.get("format")
+    if given == FORMAT:
+        return None
+    return ours if isinstance(given, int) and given > FORMAT else theirs
 
 
 def _in_words(can: Iterable[str], everywhere: set[str]) -> list[str]:

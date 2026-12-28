@@ -1,7 +1,7 @@
 """The tool hub: connects to every registered MCP server and routes tool calls.
 
 The agent loop sees tools only through this hub, named `<server>__<tool>`.
-Groot's own servers must start, or the service doesn't. A server you added is
+On a phone, built-ins with fixed schemas can connect on first use. A server you added is
 kept apart: it gets only its own environment, a time limit to answer, and if
 it fails to start or offers a tool name model APIs refuse, that server or tool
 is skipped and reported in `problems` instead of stopping Groot. One that fails
@@ -14,9 +14,10 @@ it goes there (`elsewhere`); nothing but this hub knows that it does.
 
 import json
 import re
-from collections.abc import Callable, Sequence
-from contextlib import AsyncExitStack
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Self, TypeAlias
@@ -87,10 +88,40 @@ GoogleSigner: TypeAlias = Callable[[ServerSpec], httpx2.Auth]
 _RUNS_UNASKED = frozenset({PermissionLevel.READ, PermissionLevel.PRIVATE_WRITE})
 
 
+async def descriptions(client: Client) -> AsyncIterator[KnownTool]:
+    """The complete MCP listing in server order, also used at APK build time."""
+    cursor: str | None = None
+    while True:
+        page = await client.list_tools(cursor=cursor)
+        for tool in page.tools:
+            yield KnownTool.model_construct(
+                name=tool.name,
+                description=tool.description or "",
+                input_schema=dict(tool.input_schema),
+                output_schema=tool.output_schema,
+                says_read_only=bool(tool.annotations and tool.annotations.read_only_hint),
+            )
+        cursor = page.next_cursor
+        if cursor is None:
+            return
+
+
+def _open_local(
+    factory: LocalServerFactory, spec: ServerSpec
+) -> AbstractAsyncContextManager[Client]:
+    return open_client(factory(spec))
+
+
+@dataclass(frozen=True)
+class _Deferred:
+    factory: LocalServerFactory
+    tools: tuple[KnownTool, ...]
+
+
 class ToolHub:
     def __init__(
         self,
-        servers: Sequence[tuple[ServerSpec, ClientTarget | None]],
+        servers: Sequence[tuple[ServerSpec, ClientTarget | _Deferred | None]],
         *,
         auth_dir: Path | None = None,
         google: GoogleSigner | None = None,
@@ -110,6 +141,7 @@ class ToolHub:
         self._known = known
         self._clients: dict[str, Client] = {}
         self._links: dict[str, Link] = {}
+        self._local_links: dict[str, Link] = {}
         self._tools: dict[str, RegisteredTool] = {}
         self._stack = AsyncExitStack()
         # Server or tool name to why it was skipped: only servers you added.
@@ -133,8 +165,15 @@ class ToolHub:
         here: str = "",
         known: KnownTools | None = None,
         local: LocalServerFactory | None = None,
+        catalog: Mapping[str, tuple[KnownTool, ...]] | None = None,
     ) -> Self:
-        servers = [(spec, client_target(spec, local)) for spec in specs]
+        servers: list[tuple[ServerSpec, ClientTarget | _Deferred | None]] = []
+        for spec in specs:
+            tools = catalog.get(spec.module) if catalog and spec.module else None
+            if local and tools and not spec.added and not spec.required:
+                servers.append((spec, _Deferred(local, tools)))
+            else:
+                servers.append((spec, client_target(spec, local)))
         return cls(
             servers, auth_dir=auth_dir, google=google, renewals=renewals, here=here, known=known
         )
@@ -146,6 +185,15 @@ class ToolHub:
                     raise ConfigError(f"{spec.name!r} is reached only by {spec.behind!r}")
                 if spec.only_on and spec.only_on != self._here:
                     self._list_away(spec, "it runs on another of your devices")
+                    continue
+                if isinstance(target, _Deferred):
+                    # The same registry and registration path as live discovery. Only the
+                    # transport and server construction wait until the first checked call.
+                    for tool in target.tools:
+                        self._register(spec, tool)
+                    link = Link(spec.name, partial(_open_local, target.factory, spec))
+                    self._local_links[spec.name] = link
+                    self._stack.push_async_callback(link.close)
                     continue
                 if target is None:
                     if not self._list_away(spec, "commands cannot run here"):
@@ -220,21 +268,8 @@ class ToolHub:
         await self._stack.aclose()
 
     async def _register_tools(self, spec: ServerSpec, client: Client) -> None:
-        cursor: str | None = None
-        while True:
-            page = await client.list_tools(cursor=cursor)
-            for tool in page.tools:
-                described = KnownTool.model_construct(
-                    name=tool.name,
-                    description=tool.description or "",
-                    input_schema=dict(tool.input_schema),
-                    output_schema=tool.output_schema,
-                    says_read_only=bool(tool.annotations and tool.annotations.read_only_hint),
-                )
-                self._register(spec, described)
-            cursor = page.next_cursor
-            if cursor is None:
-                return
+        async for tool in descriptions(client):
+            self._register(spec, tool)
 
     def _register(self, spec: ServerSpec, tool: KnownTool, *, away: bool = False) -> None:
         qualified = f"{spec.name}{SEPARATOR}{tool.name}"
@@ -408,7 +443,7 @@ class ToolHub:
         self, tool: RegisteredTool, arguments: dict[str, object], *, whole: bool
     ) -> CallResult:
         try:
-            if link := self._links.get(tool.server.name):
+            if link := self._links.get(tool.server.name) or self._local_links.get(tool.server.name):
                 result = await link.run(lambda client: client.call_tool(tool.tool_name, arguments))
             else:
                 result = await self._clients[tool.server.name].call_tool(tool.tool_name, arguments)

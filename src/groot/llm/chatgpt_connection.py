@@ -12,24 +12,27 @@ closed, quiet, an error) ends it with ConnectionLost, and the caller sends the
 whole transcript as a plain request instead.
 """
 
+from __future__ import annotations
+
 import asyncio
 import contextlib
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from typing import TypeAlias
+from typing import TYPE_CHECKING, TypeAlias
 
-import openai
-from openai.resources.responses.responses import AsyncResponsesConnection
-from openai.types.responses import Response, ResponseInputItemParam
-from openai.types.responses.responses_client_event_param import ResponseCreate
 from websockets.exceptions import WebSocketException
 
 from groot.errors import GrootError, LLMError
 from groot.llm.base import TextSink
-from groot.llm.openai import AnswerText
+from groot.llm.openai import AnswerText, load_openai
 
-Connect: TypeAlias = Callable[[], Awaitable[AsyncResponsesConnection]]
+if TYPE_CHECKING:
+    from openai.resources.responses.responses import AsyncResponsesConnection
+    from openai.types.responses import Response, ResponseInputItemParam
+    from openai.types.responses.responses_client_event_param import ResponseCreate
+
+Connect: TypeAlias = Callable[[], Awaitable["AsyncResponsesConnection"]]
 
 # How long to wait for the connection to open, and for the service to start answering.
 OPEN_SECONDS = 3.0
@@ -88,6 +91,9 @@ class KeptConnection:
         have yet. The caller adds the reply's output to the transcript. With
         `generate` off, the service only takes it in, ready for what follows.
         `on_text` gets the answer's text as it arrives."""
+        await load_openai()
+        import openai
+
         live, finished = self._live(), False
         self._cancel_idle()
         try:

@@ -154,6 +154,8 @@ def create_app(
                 talk = partial(talk_on_discord, settings, services)
                 beside.append(asyncio.create_task(group.master.while_leading(talk)))
             await group.start()
+            # Give local storage and device sync the CPU first, then warm up beside the API.
+            beside.append(asyncio.create_task(services.handler.warm_up()))
             try:
                 yield
             finally:
@@ -365,6 +367,17 @@ def create_app(
     async def what_is_kept(svc: Svc) -> list[Kept]:
         """What Groot keeps about the user and for how long: counts, never contents."""
         return await svc.privacy.listing()
+
+    @app.post(
+        "/privacy/backups/back", dependencies=protected, status_code=status.HTTP_204_NO_CONTENT
+    )
+    async def bring_back(svc: Svc) -> Response:
+        """Add what was on this device before it shared it with others, and isn't any more."""
+        try:
+            await svc.privacy.bring_back()
+        except DeviceError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.delete("/privacy/{kind}", dependencies=protected, status_code=status.HTTP_204_NO_CONTENT)
     async def delete_kept(kind: Deletable, svc: Svc) -> Response:

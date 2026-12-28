@@ -66,13 +66,19 @@ MIGRATIONS = (
     );
     """,
 )
-TABLES = (Table("shared", ("kind", "key"), keep=("value",)), Table("kept", ("id",)))
+TABLES = (
+    Table("shared", ("kind", "key"), ("kind", "key", "value"), keep=("value",)),
+    Table("kept", ("id",), ("id", "at", "store", "tbl", "pk", "col", "value", "site")),
+)
 
 
 class SharedFile(Protocol):
     """One file, as rows that can each change by themselves."""
 
     kind: str
+    # Whether Groot never deletes the file itself. One that isn't there any more is lost then,
+    # and written again: only what is taken out of a file is a deletion.
+    stays: bool
 
     def paths(self) -> Sequence[Path]:
         """What to watch; the first one is locked while the file is changed."""
@@ -94,8 +100,9 @@ class SharedFile(Protocol):
 class WholeFile:
     """A file that is one thing. Without a value there is no file."""
 
-    def __init__(self, kind: str, path: Path, *, keeps: bool = False) -> None:
+    def __init__(self, kind: str, path: Path, *, keeps: bool = False, stays: bool = False) -> None:
         self.kind = kind
+        self.stays = stays
         self._path = path
         self._keeps = keeps
 
@@ -121,6 +128,8 @@ class WholeFile:
 class JsonFile:
     """An object in a file, such as a sign-in. Its `own` fields are this device's; so are the
     `passing` ones, which only hold for what is shared as it is now."""
+
+    stays = False
 
     def __init__(
         self, kind: str, path: Path, *, own: Sequence[str] = (), passing: Sequence[str] = ()
@@ -161,6 +170,8 @@ class JsonFile:
 
 class Folder:
     """A folder of small files of one kind, each a value of its own."""
+
+    stays = False
 
     def __init__(self, kind: str, path: Path, suffix: str) -> None:
         self.kind = kind
@@ -238,14 +249,22 @@ class SharedStore:
             self.db.attach(site, newcomer=True)
             return
         if newcomer or not self.db.attached():
-            for file in self._files.values():
-                self._agree(file)
+            self.start_over()
         self.db.attach(site, newcomer=newcomer)
         for file in self._files.values():
             self._agree(file)
         if newcomer:
             # From before it belonged with the others.
             self._edited.clear()
+
+    def start_over(self) -> None:
+        """Takes the files as they are. Alone, they are all there is: what is noted of them
+        is from an earlier time, and says nothing about what was edited or deleted."""
+        with self.db.writing() as conn:
+            for table in ("agreed", "shared"):
+                conn.execute(f"DELETE FROM {table}")
+        for file in self._files.values():
+            self._agree(file)
 
     def look(self, *, now: bool = False) -> None:
         """Takes in the files that were edited, once they have stopped changing or right
@@ -275,11 +294,8 @@ class SharedStore:
         """Whether there is anything in a file."""
         return bool(self._readable(self._files[kind]))
 
-    def forget_files(self, kinds: Sequence[str] | None = None) -> None:
-        """Deletes what the files hold here, and only here: all, or those of some kinds."""
-        if kinds is None:
-            self.db.empty()
-            kinds = tuple(self._files)
+    def forget_files(self, kinds: Sequence[str]) -> None:
+        """Deletes what the files of some kinds hold here, and only here."""
         with self.db.writing() as conn:
             for table in ("agreed", "shared"):
                 conn.executemany(f"DELETE FROM {table} WHERE kind = ?", [(kind,) for kind in kinds])
@@ -291,11 +307,17 @@ class SharedStore:
         """Makes a file and its rows the same: first what was edited here, then what came
         from elsewhere. Whether the file changed."""
         with exclusively(file.paths()[0]):
+            # Before it is read: an edit right after that is noticed at the next look.
+            found = _signature(file)
             here = self._readable(file)
             if here is None:
                 return False
             with self.db.writing() as conn:
                 agreed = _values(conn, "agreed", file.kind)
+                lost = file.stays and bool(agreed) and not file.paths()[0].exists()
+                if lost:
+                    log.warning("the %s here was gone, and is written again", file.kind)
+                    here = agreed
                 new = {k: v for k, v in here.items() if agreed.get(k) != v}
                 self._edited |= {(file.kind, key) for key in new}
                 conn.executemany(
@@ -309,7 +331,7 @@ class SharedStore:
                 )
                 wanted = _values(conn, "shared", file.kind)
                 self._set_agreed(conn, file.kind, here)
-            if wanted != here:
+            if wanted != here or lost:
                 try:
                     file.write(self._in_order(file.kind, wanted))
                 except (OSError, ValueError, GrootError) as exc:
@@ -320,9 +342,13 @@ class SharedStore:
                     return False
                 with self.db.writing() as conn:
                     self._set_agreed(conn, file.kind, wanted)
+                found = _signature(file)
             self._unwritten.pop(file.kind, None)
-            self._read[file.kind] = self._seen[file.kind] = _signature(file)
-        return wanted != here
+            self._read[file.kind] = self._seen[file.kind] = found
+            if wanted and not found:
+                # Gone again at once: looked at anew.
+                del self._read[file.kind]
+        return wanted != here or lost
 
     def _readable(self, file: SharedFile) -> dict[str, str] | None:
         try:
@@ -349,6 +375,20 @@ class SharedStore:
             return added.get(_key(kind, key), (0, "")), key
 
         return {key: values[key] for key in sorted(values, key=place)}
+
+    def bring_back(self, earlier: Sequence[SharedFile]) -> set[str]:
+        """Adds what earlier copies of the files hold and these don't. Which kinds changed."""
+        changed = set()
+        for before in earlier:
+            file = self._files[before.kind]
+            had = self._readable(before)
+            with self._turn, exclusively(file.paths()[0]):
+                here = self._readable(file)
+                if not had or here is None or had.keys() <= here.keys():
+                    continue
+                file.write({**here, **{k: v for k, v in had.items() if k not in here}})
+            changed.add(file.kind)
+        return changed
 
     # How far the others are
 

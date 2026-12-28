@@ -151,7 +151,7 @@ triggers, no notes.
    Of two versions the later stays, everywhere, whatever arrives first. No device orders changes for the others.
    A deletion is noted and reaches all, but for what a device drops for its age (`by_age`). What belonged to something deleted goes too
    (`_mend`), and only once that deletion has been heard of: until then the rest may still be on its way.
-4. What the service read at its start and has changed since makes it start again once it has nothing to do (`core/restarts.py`).
+4. What the service read at its start and has changed since makes it start again once it has nothing to do, and never while a device is joining or a code for one is out (`core/restarts.py`).
 
 **What must happen once** (`core/master.py`)
 
@@ -387,7 +387,8 @@ Never edit one that has shipped.
 | No device can ask as the user, say yes for them or reach another's Mac: what they may ask of each other is a short list of questions | `devices.answers`, `core/work.py` (`_answer_call`) |
 | A change handed to another device runs only as the proposal the user confirmed, and once | `core/work.py` (`_confirmed`), `storage/actions.py` (`claim`) |
 | A sign-in is renewed by one device only, which knows it has the newest | `core/master.py` (`may_renew`), `core/signins.py` |
-| A removed device erases what was shared; a lost one's sign-ins are ended | `core/sync.py` (`removed`), `core/lost.py` |
+| Nothing another device says erases what is on this one: a removed device keeps all but the sign-ins only one may renew; a lost one's sign-ins are ended | `core/sync.py` (`removed`), `core/lost.py`, `tests/test_data_safety.py` |
+| A device joins whole or not at all, with a copy put aside on both sides first | `core/sync.py` (`join`), `core/backups.py` |
 | Permission levels enforced before every call | `domain/permissions.py`, `agent/loop.py` |
 | Writes become proposals; confirmed actions run exactly as stored | `storage/actions.py`, `core/actions.py` |
 | A change to an event runs only on the event the proposal showed | `servers/rules/shown.py` |

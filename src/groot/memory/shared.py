@@ -26,6 +26,7 @@ def _key(line: str) -> str:
 
 class ProfileFile:
     kind = "memory"
+    stays = True
 
     def __init__(self, path: Path) -> None:
         self._path = path

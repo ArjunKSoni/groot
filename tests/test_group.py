@@ -1,5 +1,6 @@
 """What the service does with the user's other devices (bootstrap.py, core/group.py)."""
 
+import asyncio
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,9 +11,12 @@ import pytest
 from groot.bootstrap import Synced, make_databases
 from groot.cli import _parser, cmd_serve
 from groot.config import Settings
+from groot.core.group import Group
+from groot.core.restarts import Restarts
 from groot.settings_catalog import change
 from groot.storage.synced import TABLES, synced_databases
 from groot.tools.registry import ServerSpec
+from tests.homes import Home, homes
 
 pytestmark = pytest.mark.anyio
 
@@ -151,3 +155,39 @@ def test_the_service_starts_again_in_its_own_process(
 
     # Assert
     assert started == ([[sys.executable, "groot", "serve"]] if again else [])
+
+
+def group(home: Home) -> Group:
+    others: Any = SimpleNamespace()
+    return Group(home.devices, home.sync, home.master, others, Restarts(), others)
+
+
+async def test_a_code_the_user_was_shown_is_not_lost_to_a_restart(tmp_path: Path) -> None:
+    async with homes(tmp_path, "mac", "phone", joined=False) as (mac, phone):
+        # Arrange
+        before = group(mac).busy()
+
+        # Act
+        code = await mac.devices.invite()
+
+        # Assert
+        assert code
+        assert (before, group(mac).busy()) == (False, True)
+        await phone.join(mac)
+        assert not group(mac).busy()
+
+
+async def test_no_restart_cuts_off_a_device_that_is_joining(tmp_path: Path) -> None:
+    async with homes(tmp_path, "mac", "phone", joined=False) as (mac, phone):
+        # Arrange
+        code = await mac.devices.invite()
+
+        # Act
+        joining = asyncio.create_task(phone.sync.join(code, "add"))
+        await asyncio.sleep(0)
+
+        # Assert
+        assert group(phone).busy()
+        joining.cancel()
+        await asyncio.wait({joining})
+        assert not group(phone).busy()

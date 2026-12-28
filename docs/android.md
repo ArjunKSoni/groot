@@ -23,11 +23,21 @@ conversation.
 Your voice is recognized on the phone itself where Android can do that. For a language the phone
 hasn't got, its usual speech service is used, which may send what it hears to its maker.
 
+## When you open Groot
+
+You can type or speak while Groot starts. A question waits in memory until the service is ready.
+Stop it or replace it before then and it won't be sent. You can read saved cards while the
+service starts. The card controls appear when the Board connects, and live cards get fresh data.
+
+With **Settings → Devices → Stay connected** on, returning to Groot can skip a cold start.
+Android shows a persistent notification and the phone uses more battery. Android may still stop
+the process.
+
 ## Join your other devices
 
-On the Mac choose **Settings → Devices → Add a Device**. Read the code with the phone's camera or
-send it to yourself, paste it in the app under **Settings → Devices → Join**, and say yes on the
-Mac. The other way round works too.
+On the Mac choose **Settings → Devices → Add a Device**. In the app choose **Settings → Devices →
+Scan…**, hold the phone to the code on the Mac's screen, and say yes on the Mac. The other way round
+works too: **Add a Device** on the phone, **Scan…** on the Mac. Without a camera, copy the code and paste it.
 
 ## What it doesn't do
 
@@ -59,7 +69,27 @@ phone. For an older phone with 32-bit Android, say `armv7` and `assembleArmv7Deb
 `prepare.py` downloads is checked against `uv.lock` or a fixed hash, and stays in `.tools/android/`.
 
 There are two builds because Python for Android ended its 32-bit support at 3.11. So **the code in
-`src/groot` has to run on Python 3.11 too**. Release signing isn't set up: this is a debug build.
+`src/groot` has to run on Python 3.11 too**.
+
+### Test startup on your phone
+
+The benchmark build runs with R8, resource shrinking and a Baseline Profile. It uses the local
+debug key so you can upgrade a debug build signed with that key and keep your data. Release
+builds still need a production signing key. For the 32-bit Galaxy A13, after preparing `armv7`, run
+
+```sh
+clients/android/gradlew -p clients/android assembleArmv7Benchmark
+adb install -r clients/android/build/outputs/apk/armv7/benchmark/Groot-armv7-benchmark.apk
+adb shell am start -S -W -n dev.groot.android/.MainActivity
+adb logcat -d -s Groot:I ActivityTaskManager:I | grep -E 'Groot|dev.groot.android'
+```
+
+For 64-bit Android use `arm64` and `assembleArm64Benchmark`. The launch command stops any
+current work in the app. Measure several times with the phone unlocked. Android's first frame,
+the saved Board preview and the fully drawn live Board are separate milestones. An answer may
+also wait for the selected model library or the network.
+
+### Python dependencies
 
 The app gets the Python libraries `uv sync` installed, without their compiled parts. Most work
 without them. Those that don't are in `COMPILED` in `prepare.py`, which builds them for the phone. A new
@@ -81,6 +111,13 @@ dependency that needs its compiled part goes there too, or it fails on a phone o
 - The service's differences are in the shared code, behind `machine.on_android()`: Groot's own
   servers run in its process (`servers/in_process.py`), settings that do nothing on a phone are
   hidden (`settings_catalog.py`), and a phone leaves what must happen once to a computer.
+- The preview uses the same Board store and markup parser as the whiteboard server. It opens
+  `board.db` read-only after checking the registry. It never runs a tool or saves a second copy.
+- Gradle generates `android-tools.json` from built-in servers with fixed descriptions, using empty
+  temporary stores. Keep servers whose tools vary with settings out of `_FIXED`. The hub registers
+  tools in the usual order, uses permissions from the active registry and opens those servers on
+  first use. Missing or unreadable metadata falls back to normal discovery. The app copies
+  bundled configuration on install and update.
 - The alarms are the app's (`Alarms.kt`): one for the next reminder, set anew whenever the list
   changes. When it rings, `groot reminders ring` decides whether this phone is the one to say it.
 - `config/` is packed from the repository when the app is built. Never copy it, or anything else
@@ -92,7 +129,7 @@ dependency that needs its compiled part goes there too, or it fails on a phone o
 
 ```sh
 clients/android/gradlew -p clients/android testArm64DebugUnitTest
-uv run pytest tests/test_android.py tests/test_design.py
+uv run pytest tests/test_android.py tests/test_android_catalog.py tests/test_design.py
 uv run mypy --python-version 3.11 src/groot clients/android/src/main/python
 ```
 

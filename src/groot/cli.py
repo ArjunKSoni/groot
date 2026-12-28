@@ -19,7 +19,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import asdict
 from datetime import date, datetime, timedelta
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, get_args
 from urllib.parse import quote, urlsplit
@@ -473,7 +473,8 @@ def cmd_memory(settings: Settings, args: argparse.Namespace) -> None:
 
 
 def cmd_privacy(settings: Settings, args: argparse.Namespace) -> None:
-    """What Groot keeps about you; `delete` empties one of them for good."""
+    """What Groot keeps about you; `delete` empties one of them for good, and `bring-back` adds
+    what was on this device before it shared it with others."""
     local = args.action == "delete" and args.kind == "voice_id"
     listing: list[dict[str, Any]] = []
     if not local:
@@ -483,9 +484,9 @@ def cmd_privacy(settings: Settings, args: argparse.Namespace) -> None:
 
         listing.insert(0, privacy(settings))
     if args.action == "delete":
-        kept = next(entry for entry in listing if entry["id"] == args.kind)
-        if not kept["deleting"]:
-            print(f"{kept['title']}: nothing to delete.")
+        kept = next((entry for entry in listing if entry["id"] == args.kind), None)
+        if kept is None or not kept["deleting"]:
+            print(f"{kept['title'] if kept else args.kind}: nothing to delete.")
             return
         print(f"{kept['title']} ({kept['count']}). {kept['deleting']} This can't be undone.")
         if not args.yes and input("Delete? [y/N] ").strip().lower() not in {"y", "yes"}:
@@ -498,6 +499,17 @@ def cmd_privacy(settings: Settings, args: argparse.Namespace) -> None:
         else:
             client.request(settings, "DELETE", f"/privacy/{args.kind}")
         print(f"Deleted: {kept['title'].lower()}.")
+        return
+    if args.action == "bring-back":
+        what = next((entry["bringing_back"] for entry in listing if entry["bringing_back"]), None)
+        if what is None:
+            print("There is no copy from before this device shared what it had.")
+            return
+        if not args.yes and not _said_yes(f"{what} Bring it back?"):
+            print("Nothing changed.")
+            return
+        client.request(settings, "POST", "/privacy/backups/back")
+        print("Brought back.")
         return
     if args.json:
         print(json.dumps(listing))
@@ -552,15 +564,18 @@ def cmd_devices(settings: Settings, args: argparse.Namespace) -> None:
             for device in view["devices"]:
                 can = f"  {' · '.join(device['can'])}" if device["can"] else ""
                 print(f"{device['name']}  ({device['system']})  {_presence(settings, device)}{can}")
-                if device["needs_update"]:
-                    print("    has another version of Groot: update both to share data again")
+                if device["problem"]:
+                    print(f"    {device['problem']}")
             if view["work"]:
                 print("\nWaiting for a device")
             for run in view["work"]:
                 asked = datetime.fromisoformat(run["asked"]).astimezone(settings.tz)
                 print(f"[{run['id']}] {run['title']}  needs {run['needs']}, asked {asked:%a %H:%M}")
             if view["was_removed"]:
-                print("It was removed from your other devices. `groot devices join` adds it again.")
+                print(
+                    "It was removed from your other devices, and still has all it had. "
+                    "`groot devices join` adds it again."
+                )
             if len(view["devices"]) > 1 and not view["always_on"]:
                 print("None of them is always on: reminders wait while all your devices sleep.")
 
@@ -588,7 +603,10 @@ def _add_device(settings: Settings, *, only_code: bool) -> None:
 def _join_devices(settings: Settings, how: str | None) -> None:
     asks = how is None and sys.stdin.isatty()
     if asks and client.request(settings, "GET", "/devices")["has_data"]:
-        print("Groot knows things on this device already. A copy is kept either way.")
+        print(
+            "Groot knows things on this device already. A copy is kept either way, and "
+            "`groot privacy bring-back` adds what is in it again."
+        )
         how = "add" if _said_yes("Bring them along to your other devices?") else "replace"
     # Read from stdin: the code lets a device in, so it stays out of process lists.
     if sys.stdin.isatty():
@@ -605,7 +623,7 @@ def _join_devices(settings: Settings, how: str | None) -> None:
         {"code": code, "how": how or "add"},
         timeout=client.JOIN_TIMEOUT,
     )
-    print("This is one of your devices now, and has all that the others have.")
+    print("This is one of your devices now. What the others have is here or on its way.")
 
 
 def _order_devices(settings: Settings, wanted: list[str]) -> None:
@@ -650,7 +668,7 @@ def _device_called(devices: list[dict[str, Any]], which: str) -> dict[str, Any]:
 def _remove_device(settings: Settings, args: argparse.Namespace) -> None:
     devices = client.request(settings, "GET", "/devices")["devices"]
     device = _device_called([d for d in devices if not d["this"]], args.device)
-    what = "It erases what it shares once it is back." if not args.lost else ""
+    what = "It keeps all it has and goes on by itself."
     if args.lost:
         what = (
             "Your sign-ins end, and you sign in again once. What Groot knows stays on it, how "
@@ -1494,7 +1512,9 @@ def _print_proposal(proposal: dict[str, Any]) -> None:
         print(line)
 
 
+@cache
 def _parser() -> argparse.ArgumentParser:
+    """The embedded client runs many commands. Only the arguments change between calls."""
     parser = argparse.ArgumentParser(prog="groot", description="Your personal assistant.")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -1640,6 +1660,9 @@ def _parser() -> argparse.ArgumentParser:
     privacy_delete = privacy_sub.add_parser("delete", help="delete all of one kind, for good")
     privacy_delete.add_argument("kind", choices=["journal", "trace", "backups", "voice_id"])
     privacy_delete.add_argument("--yes", action="store_true", help="don't ask")
+    privacy_sub.add_parser(
+        "bring-back", help="add what was here before this device shared it, and isn't any more"
+    ).add_argument("--yes", action="store_true", help="don't ask")
     devices = sub.add_parser("devices", help="your devices: who is there, adding and removing")
     devices.add_argument("--json", action="store_true", help="machine-readable")
     devices_sub = devices.add_subparsers(dest="action")

@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 
@@ -48,11 +49,20 @@ class GrootApp : Application() {
         scope.launch { panel.followFinished() }
     }
 
+    private var waking = false
+
     /** Starts Groot if it doesn't run yet, and takes up a new time zone. */
     fun wake() {
-        scope.launch {
+        if (waking) return
+        waking = true
+        // Enqueue the IO work before the activity inflates its first frame.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             trouble = ""
-            val started = Groot.start()
+            val started = try {
+                Groot.start()
+            } finally {
+                waking = false
+            }
             trouble = started.error
             if (started.ok) {
                 isAwake = true
@@ -71,7 +81,10 @@ class GrootApp : Application() {
         if (isVisible == isShown) return
         isVisible = isShown
         board.appear(isShown)
-        if (isShown) return wake()
+        if (isShown) {
+            if (Choices.staysConnected && Awake.service == null) Awake.update()
+            return wake()
+        }
         panel.leave()
         scope.launch { Alarms.plan(this@GrootApp) }
     }
@@ -80,6 +93,9 @@ class GrootApp : Application() {
     private inner class Visibility : ActivityLifecycleCallbacks {
         private var shown by mutableIntStateOf(0)
 
+        override fun onActivityPreCreated(activity: Activity, savedInstanceState: Bundle?) {
+            if (!isAwake) wake()
+        }
         override fun onActivityStarted(activity: Activity) = show(++shown > 0)
         override fun onActivityStopped(activity: Activity) {
             shown--

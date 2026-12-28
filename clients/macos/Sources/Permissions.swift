@@ -45,7 +45,12 @@ enum Permissions {
         case .screenRecording:
             _ = CGRequestScreenCaptureAccess()
         }
-        let url = "x-apple.systempreferences:com.apple.preference.security?\(kind.pane)"
+        show(kind.pane)
+    }
+
+    /// Opens a page of System Settings → Privacy & Security.
+    static func show(_ pane: String) {
+        let url = "x-apple.systempreferences:com.apple.preference.security?\(pane)"
         if let settings = URL(string: url) { NSWorkspace.shared.open(settings) }
     }
 }

@@ -141,7 +141,8 @@ fun DotGrid(modifier: Modifier = Modifier) {
 
 @Composable
 private fun Cards(model: BoardModel) {
-    if (!model.loaded) return
+    if (!model.loaded && model.cards.isEmpty()) return EmptyNote(
+        Icons.board, "What can I help with?", "Type a question or tap the microphone.")
     if (model.cards.isEmpty()) return EmptyNote(
         Icons.board, "Nothing on the board",
         "Ask Groot to show you something: “Put my week on the board”, “Chart what I spent” or “Draw how that works”.")
@@ -171,11 +172,13 @@ private fun BoardCardView(card: BoardCard, isFresh: Boolean, model: BoardModel, 
                 Text(card.origin, color = Palette.current.secondary, style = Typeface.key)
             }
         }
-        if (card.isLive) IconButton(Icons.refresh, "Read it again") { model.refresh(card) }
-        IconButton(
-            Icons.pin, if (card.kept) "Kept until you take it off. Tap to let it go" else "Keep it on the board", filled = card.kept,
-        ) { model.keep(card) }
-        IconButton(Icons.close, "Take it off the board") { model.remove(card) }
+        if (model.loaded) {
+            if (card.isLive) IconButton(Icons.refresh, "Read it again") { model.refresh(card) }
+            IconButton(
+                Icons.pin, if (card.kept) "Kept until you take it off. Tap to let it go" else "Keep it on the board", filled = card.kept,
+            ) { model.keep(card) }
+            IconButton(Icons.close, "Take it off the board") { model.remove(card) }
+        }
     }
     if (card.problem.isNotEmpty()) LibraryProblem(card.problem)
     if (card.isLive && card.blocks.isEmpty() && card.problem.isEmpty()) Detail("Reading it…")

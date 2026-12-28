@@ -47,9 +47,17 @@ GREETINGS_AT_ONCE = 32
 FIRST_PORT, PORTS = 49152, 16384
 
 _BYE = 0
-_TURNED_AWAY: dict[Admission, tuple[int, type[DeviceError]]] = {
-    Admission.UNKNOWN: (1, DeviceUnknown),
-    Admission.REMOVED: (2, DeviceRemoved),
+# What a device that isn't let in is told, as a number and a word. Code 2, "removed", is what
+# an earlier Groot said, and what makes one erase all it has: it is understood, never said. One
+# that doesn't know the word takes the device for out of reach, and keeps everything.
+_TURNED_AWAY: dict[Admission, tuple[int, str]] = {
+    Admission.UNKNOWN: (1, "unknown"),
+    Admission.REMOVED: (3, "off-the-list"),
+}
+_REFUSALS: dict[str, type[DeviceError]] = {
+    "unknown": DeviceUnknown,
+    "off-the-list": DeviceRemoved,
+    "removed": DeviceRemoved,
 }
 
 
@@ -248,8 +256,8 @@ class IrohLine:
         admission = self._answers.admit(device)
         if admission is Admission.YES:
             return False
-        code, _ = _TURNED_AWAY[admission]
-        connection.close(code, admission.value.encode())
+        code, word = _TURNED_AWAY[admission]
+        connection.close(code, word.encode())
         return True
 
     # Bookkeeping
@@ -288,10 +296,8 @@ def _options(key: bytes, relay: Relay, address: str | None) -> iroh.EndpointOpti
 def _refusal(connection: iroh.Connection) -> DeviceError | None:
     """Why the other device closed the connection, if it doesn't let this one in."""
     reason = connection.close_reason() or ""
-    for admission, (_, error) in _TURNED_AWAY.items():
-        if admission.value in reason:
-            return error(f"this device is {admission.value} over there")
-    return None
+    refused = next((error for word, error in _REFUSALS.items() if word in reason), None)
+    return refused("this device isn't let in over there") if refused else None
 
 
 def _packed(message: Message) -> bytes:

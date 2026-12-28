@@ -1,22 +1,14 @@
 """Claude adapter. The only module that imports the Anthropic SDK."""
 
+from __future__ import annotations
+
+import asyncio
 import json
 import os
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from typing import Any, cast
-
-import anthropic
-from anthropic.types.beta import (
-    BetaContextManagementConfigParam,
-    BetaImageBlockParam,
-    BetaMessage,
-    BetaMessageParam,
-    BetaOutputConfigParam,
-    BetaTextBlockParam,
-    BetaToolParam,
-    BetaToolResultBlockParam,
-)
+from importlib import import_module
+from typing import TYPE_CHECKING, Any, cast
 
 from groot.config import Effort, Settings
 from groot.errors import LLMError
@@ -36,6 +28,19 @@ from groot.llm.base import (
     Usage,
     without_pictures,
 )
+
+if TYPE_CHECKING:
+    import anthropic
+    from anthropic.types.beta import (
+        BetaContextManagementConfigParam,
+        BetaImageBlockParam,
+        BetaMessage,
+        BetaMessageParam,
+        BetaOutputConfigParam,
+        BetaTextBlockParam,
+        BetaToolParam,
+        BetaToolResultBlockParam,
+    )
 
 MAX_TOKENS = 16_000
 
@@ -57,9 +62,22 @@ _STOP_REASONS = {
 }
 
 
+_loaded = False
+
+
+async def load_anthropic() -> None:
+    """Import once off the event loop, including when a question arrives during startup."""
+    global _loaded
+    if not _loaded:
+        await asyncio.to_thread(import_module, "anthropic")
+        _loaded = True
+
+
 @contextmanager
 def mapped_errors() -> Iterator[None]:
     """Turn every SDK failure into LLMError."""
+    import anthropic
+
     try:
         yield
     except anthropic.AuthenticationError as exc:
@@ -82,6 +100,8 @@ def mapped_errors() -> Iterator[None]:
 
 
 def _client(settings: Settings) -> anthropic.AsyncAnthropic:
+    import anthropic
+
     kept = settings.anthropic_api_key.get_secret_value()
     if not kept or "ANTHROPIC_API_KEY" in os.environ:
         # The SDK looks for credentials itself.
@@ -91,6 +111,7 @@ def _client(settings: Settings) -> anthropic.AsyncAnthropic:
 
 class AnthropicProvider(BaseLLMProvider):
     name = "anthropic"
+    warm_up = staticmethod(load_anthropic)
     model_setting = "anthropic_model"
     known_models = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2")
     strongest = "claude-opus-5-6"
@@ -98,6 +119,7 @@ class AnthropicProvider(BaseLLMProvider):
     @classmethod
     async def list_models(cls, settings: Settings) -> list[str]:
         """Every model the account can use, newest first, as the Models API lists them."""
+        await cls.warm_up()
         with mapped_errors():
             async with _client(settings) as client:
                 return [model.id async for model in client.models.list()]
@@ -163,6 +185,9 @@ class AnthropicProvider(BaseLLMProvider):
         context_management: BetaContextManagementConfigParam | None = None,
     ) -> BetaMessage:
         """Send one Messages request, translating every SDK failure into LLMError."""
+        await self.warm_up()
+        import anthropic
+
         betas = [FALLBACK_BETA]
         if context_management is not None:
             betas.append(CONTEXT_EDITING_BETA)
@@ -228,6 +253,8 @@ class AnthropicSession(LLMSession):
         return to_model_turn(response)
 
     def transcript(self) -> list[dict[str, Any]]:
+        import anthropic
+
         said: list[dict[str, Any]] = []
         for message in self._messages:
             content: Any = message["content"]
@@ -241,7 +268,7 @@ class AnthropicSession(LLMSession):
         return said
 
     def resume(self, transcript: Sequence[dict[str, Any]]) -> None:
-        self._messages = [cast(BetaMessageParam, message) for message in transcript]
+        self._messages = [cast("BetaMessageParam", message) for message in transcript]
 
 
 def to_model_turn(response: BetaMessage) -> ModelTurn:

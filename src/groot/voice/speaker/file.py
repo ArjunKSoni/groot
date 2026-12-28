@@ -71,6 +71,8 @@ class VoiceprintFile:
     used is each device's own setting."""
 
     kind = f"voiceprint {SPEAKER_MODEL}"
+    # Forgetting a voice deletes it.
+    stays = False
 
     def __init__(self, path: Path) -> None:
         self._path = path

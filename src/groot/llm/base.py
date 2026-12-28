@@ -189,6 +189,10 @@ class BaseLLMProvider(StructuredModel):
     #: The setting naming this provider's model, so Settings can offer a menu for it.
     model_setting: ClassVar[str]
 
+    @staticmethod
+    async def warm_up() -> None:
+        """Load local libraries only. No client, sign-in or network request."""
+
     @classmethod
     async def list_models(cls, settings: Settings) -> list[str]:
         """The models the provider offers right now, for Settings' menu.

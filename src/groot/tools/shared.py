@@ -13,6 +13,7 @@ OFF = "off "
 
 class ServersFile:
     kind = "server"
+    stays = True
 
     def __init__(self, path: Path) -> None:
         self._path = path

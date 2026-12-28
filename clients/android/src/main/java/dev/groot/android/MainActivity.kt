@@ -10,6 +10,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color.TRANSPARENT
 import android.os.Bundle
+import android.os.Process
+import android.os.SystemClock
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -59,6 +62,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
+            LaunchedEffect(groot.board.hasPreview) {
+                if (groot.board.hasPreview) {
+                    val elapsed = SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime()
+                    Log.i("Groot", "Board preview composed after ${elapsed} ms")
+                }
+            }
+            LaunchedEffect(groot.isAwake, groot.board.loaded) {
+                if (groot.isAwake && groot.board.loaded) reportFullyDrawn()
+            }
             val isDark = Choices.appearance.isDark
             // Groot's own choice of light or dark counts for the system's bars too.
             LaunchedEffect(isDark) {
@@ -142,7 +154,8 @@ private fun BoardScreen(app: GrootApp, listen: () -> Unit) = Box(Modifier.fillMa
         Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
             BoardHeader(board, menu(app))
             Box(Modifier.weight(1f)) {
-                if (app.isAwake) BoardContent(board) else Waking(app)
+                if (!app.isAwake && app.trouble.isNotEmpty()) StartProblem(app)
+                else BoardContent(board)
             }
         }
     }
@@ -165,17 +178,14 @@ private fun menu(app: GrootApp) = listOf(
     MenuItem("New Conversation", action = app.panel::newConversation),
     MenuItem("Speak Responses", checked = Choices.spokenResponses) { Choices.speakResponses(!Choices.spokenResponses) },
     MenuItem("Open When Groot Draws", checked = Choices.boardOpensItself) { Choices.openBoardItself(!Choices.boardOpensItself) },
-    MenuItem("Clear What You Don't Keep", enabled = app.board.cards.any { !it.kept }, action = app.board::clear),
+    MenuItem("Clear What You Don't Keep", enabled = app.board.loaded && app.board.cards.any { !it.kept }, action = app.board::clear),
     MenuItem("Settings…") { app.settings.open() },
 )
 
-/** Before the board: Groot starts, or can't. */
+/** Startup failures still leave a way to repair settings and try again. */
 @Composable
-private fun Waking(app: GrootApp) = Box(Modifier.fillMaxSize().padding(bottom = LocalFootRoom.current), Alignment.Center) {
-    if (app.trouble.isEmpty()) Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Working(24.dp)
-        Detail("Starting Groot…", Modifier.padding(top = 10.dp))
-    } else Column(Modifier.widthIn(max = 340.dp).padding(horizontal = 14.dp), Arrangement.spacedBy(10.dp)) {
+private fun StartProblem(app: GrootApp) = Box(Modifier.fillMaxSize().padding(bottom = LocalFootRoom.current), Alignment.Center) {
+    Column(Modifier.widthIn(max = 340.dp).padding(horizontal = 14.dp), Arrangement.spacedBy(10.dp)) {
         ProblemLine(app.trouble, Typeface.body)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GrootButton("Try Again", ButtonKind.PRIMARY, onClick = app::wake)

@@ -8,15 +8,12 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.PersistableBundle
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,17 +24,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.EncodeHintType
-import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -50,8 +40,8 @@ class Device(sent: JSONObject) {
     val isLive = sent.optBoolean("live")
     /** It looks after what must happen once, for the time being. */
     val isMaster = sent.optBoolean("master")
-    /** It has another version of Groot, so no data is shared with it. */
-    val needsUpdate = sent.optBoolean("needs_update")
+    /** Why data isn't shared with it, or not all, as a sentence. Empty: everything is. */
+    val problem = sent.text("problem")
     /** What it can do that not every device can. */
     val can = sent.texts("can")
     private val seenAt = sent.textOrNull("seen_at")
@@ -147,6 +137,11 @@ class DevicesModel(private val app: GrootApp) {
             if (listing == null) fail("Couldn't load your devices. ${output.error}")
             return
         }
+        // What was said last, such as that this phone had joined, is no longer so.
+        if (found.wasRemoved && listing?.wasRemoved == false && !busy) {
+            failed = false
+            message = ""
+        }
         listing = found
         if (!found.isInviting) code = null
     }
@@ -239,8 +234,9 @@ class DevicesModel(private val app: GrootApp) {
 fun DevicesPane(model: DevicesModel) {
     var removing by remember { mutableStateOf<Device?>(null) }
     var isLeaving by remember { mutableStateOf(false) }
-    /** The code typed, while the user says what becomes of what is on this phone. */
+    /** The code, while the user says what becomes of what is on this phone. */
     var joining by remember { mutableStateOf<String?>(null) }
+    var isScanning by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { model.watch() }
 
     val listing = model.listing
@@ -252,14 +248,16 @@ fun DevicesPane(model: DevicesModel) {
     model.code?.let { if (listing.waiting.isEmpty()) Invitation(it) }
     DeviceList(listing, model, { removing = it }) { isLeaving = true }
     if (listing.work.isNotEmpty()) WorkList(listing.work, model)
-    if (listing.isAlone && model.code == null) JoinCard(listing, model) { joining = it }
+    val join = { code: String -> if (listing.hasData) joining = code else model.join(code, bringing = true) }
+    if (listing.isAlone && model.code == null) JoinCard(listing, model, { isScanning = true }, join)
+    if (isScanning) CodeScanner({ isScanning = false; join(it) }) { isScanning = false }
 
     removing?.let { device ->
         GrootAlert(
             "Remove ${device.name}?",
-            "Your other devices stop talking to it at once. One you still have erases what it shares once it is back. If it’s " +
-                "lost, the sign-ins it has end, and you sign in again once. What Groot knows stays on it, how your voice " +
-                "sounds included, as safe as that device’s own lock.",
+            "Your other devices stop talking to it at once. Nothing on it is deleted: it goes on by itself, and may ask you " +
+                "to sign in to ChatGPT again. If it’s lost, the sign-ins it has end, and you sign in again once. What Groot " +
+                "knows stays on it, how your voice sounds included, as safe as that device’s own lock.",
             { removing = null },
         ) {
             GrootButton("I Still Have It") { removing = null; model.remove(device, isLost = false) }
@@ -276,7 +274,7 @@ fun DevicesPane(model: DevicesModel) {
         GrootAlert(
             "Groot already knows things on this phone",
             "Your memory, to-dos and workspaces can join those on your other devices, or make way for them. A copy of what is " +
-                "here now is kept either way.",
+                "here now is kept either way, and Settings → Privacy brings it back.",
             { joining = null },
         ) {
             GrootButton("Bring Them Along", ButtonKind.PRIMARY) { joining = null; model.join(code, bringing = true) }
@@ -321,7 +319,7 @@ private fun DeviceRow(
     Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
         TitleAndTags(device.name, listOfNotNull("Master for now".takeIf { device.isMaster && !listing.isAlone }))
         Detail((listOf(device.system, device.presence) + device.can).joinToString("  ·  "))
-        if (device.needsUpdate) Detail("It has another version of Groot. Update both to share data again.", color = palette.problem)
+        if (device.problem.isNotEmpty()) Detail(device.problem, color = palette.problem)
     }
     if (listing.isAlone) return@Row
     // What the Mac has as buttons, and as dragging a row.
@@ -366,33 +364,17 @@ private fun Invitation(code: String) = Column(verticalArrangement = Arrangement.
     Card {
         Column(Modifier.padding(14.dp), Arrangement.spacedBy(10.dp)) {
             Text(
-                inline("On the new device, paste this code in Settings → Devices, or run `groot devices join`. It works once, for 10 minutes."),
+                inline("On the new device, scan this in Settings → Devices, or paste the code there. In a terminal, run `groot devices join`. It works once, for 10 minutes."),
                 color = Palette.current.secondary, style = Typeface.detail)
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(code, Modifier.weight(1f), style = Typeface.code, maxLines = 3, overflow = TextOverflow.MiddleEllipsis)
                 GrootButton("Copy") { copySecret(context, code) }
             }
-            Detail("Another phone's camera can read it too.")
             CodePicture(code)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Working(15.dp)
                 Detail("Waiting for the new device…")
             }
-        }
-    }
-}
-
-@Composable
-private fun CodePicture(code: String) {
-    val dots = remember(code) { QRCodeWriter().encode(code, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 0)) }
-    Canvas(
-        Modifier.size(200.dp).clip(RoundedCornerShape(Metrics.fieldRadius)).background(Color.White).padding(14.dp)
-            .semantics { contentDescription = "The code, for a camera" },
-    ) {
-        val side = size.width / dots.width
-        for (x in 0 until dots.width) for (y in 0 until dots.height) {
-            // A little larger, so that no light shows between two of them.
-            if (dots[x, y]) drawRect(Color.Black, Offset(x * side, y * side), Size(side + 0.5f, side + 0.5f))
         }
     }
 }
@@ -405,7 +387,7 @@ private fun copySecret(context: Context, text: String) {
 }
 
 @Composable
-private fun JoinCard(listing: DeviceListing, model: DevicesModel, ask: (String) -> Unit) =
+private fun JoinCard(listing: DeviceListing, model: DevicesModel, scan: () -> Unit, join: (String) -> Unit) =
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         var typed by remember { mutableStateOf("") }
         CardTitle("Join your other devices")
@@ -413,15 +395,17 @@ private fun JoinCard(listing: DeviceListing, model: DevicesModel, ask: (String) 
             Column(Modifier.padding(14.dp), Arrangement.spacedBy(10.dp)) {
                 Detail(
                     if (listing.wasRemoved)
-                        "This phone was removed from your other devices. Add a Device on one of them shows a new code for it."
-                    else "Is Groot on another machine of yours? Choose Add a Device there, and paste its code here.")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    GrootField(typed, { typed = it }, Modifier.weight(1f), "groot-…", "The code", !model.joining, isCode = true)
+                        "This phone was removed from your other devices, and still has all it had. Add a Device on one of them shows a new code for it."
+                    else "Is Groot on another machine of yours? Choose Add a Device there, and scan or paste its code here.")
+                GrootField(typed, { typed = it }, Modifier.fillMaxWidth(), "groot-…", "The code", !model.joining, isCode = true)
+                Buttons {
                     if (model.joining) GrootButton("Cancel", onClick = model::cancelJoin)
-                    else GrootButton("Join", enabled = !model.busy && typed.isNotBlank()) {
-                        val code = typed.trim()
-                        typed = ""
-                        if (listing.hasData) ask(code) else model.join(code, bringing = true)
+                    else {
+                        if (hasCamera(LocalContext.current)) GrootButton("Scan…", enabled = !model.busy, onClick = scan)
+                        GrootButton("Join", enabled = !model.busy && typed.isNotBlank()) {
+                            join(typed.trim())
+                            typed = ""
+                        }
                     }
                 }
             }

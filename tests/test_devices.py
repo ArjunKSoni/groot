@@ -15,7 +15,7 @@ from groot.core.devices import (
     Devices,
     this_machine,
 )
-from groot.domain.devices import Admission, Answers, Contact, Follower, Invitation, Message
+from groot.domain.devices import FORMAT, Admission, Answers, Contact, Follower, Invitation, Message
 from groot.errors import DeviceCopied, DeviceError
 from tests.fake_network import FakeLine, Network, device, until
 
@@ -139,7 +139,7 @@ async def test_guessed_secret_never_reaches_the_user(tmp_path: Path) -> None:
     # Arrange
     laptop = device(Network(), tmp_path, "laptop")
     real = Invitation.read(await laptop.invite())
-    asked = {"ask": "join", "me": {"name": "desktop", "system": "Linux"}}
+    asked = {"ask": "join", "format": FORMAT, "me": {"name": "desktop", "system": "Linux"}}
 
     # Act
     with pytest.raises(DeviceError, match="no longer works"):
@@ -670,6 +670,26 @@ async def test_last_other_device_hears_that_it_was_removed(tmp_path: Path, quick
     await until(lambda: not network.lines)
     await laptop.close()
     await desktop.close()
+
+
+async def test_that_it_was_removed_is_still_said_after_a_restart(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    await join(desktop, laptop)
+    await laptop.remove(desktop_id := laptop.others()[0].id)
+    await desktop.ask_around()
+
+    # Act
+    again = device(network, tmp_path, "desktop")
+    said = again.listing().was_removed
+    await join(again, laptop)
+
+    # Assert
+    assert said
+    assert not again.listing().was_removed
+    assert not device(network, tmp_path, "desktop").listing().was_removed
+    assert desktop_id not in [other.id for other in laptop.others()]
 
 
 async def test_device_that_slept_hears_it_was_removed_when_it_wakes(

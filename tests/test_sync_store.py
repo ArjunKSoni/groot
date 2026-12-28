@@ -30,18 +30,18 @@ def another_title(row: Mapping[str, Any], number: int) -> dict[str, Any]:
 
 
 TABLES = (
-    Table("notes", ("id",), cells=True, keep=("text",)),
-    Table("log", ("id",)),
+    Table("notes", ("id",), ("id", "text", "due", "nudges"), cells=True, keep=("text",)),
+    Table("log", ("id",), ("id", "words", "learned")),
     Table(
         "spaces",
         ("id",),
+        ("id", "title"),
         cells=True,
-        local=("rowid",),
         same="title = :title",
         another=another_title,
     ),
-    Table("pages", ("space", "number")),
-    Table("marks", ("id",)),
+    Table("pages", ("space", "number"), ("space", "number", "text")),
+    Table("marks", ("id",), ("id", "page")),
 )
 
 
@@ -405,14 +405,32 @@ def test_what_belonged_to_something_deleted_goes_with_it(a: Copy, b: Copy) -> No
         assert copy.rows("SELECT * FROM marks") == [("m", None)]
 
 
-def test_a_device_with_other_tables_is_refused(a: Copy, b: Copy) -> None:
+def test_a_database_that_lacks_what_is_shared_has_another_shape(a: Copy, b: Copy) -> None:
     # Arrange
     a.join()
-    b.db.execute("ALTER TABLE notes ADD COLUMN colour TEXT")
+    b.db.execute("ALTER TABLE notes DROP COLUMN due")
     b.join()
 
     # Act & Assert
     assert a.synced.shape() != b.synced.shape()
+
+
+def test_a_column_only_one_device_has_stays_there(a: Copy, b: Copy) -> None:
+    # Arrange
+    b.db.execute("ALTER TABLE notes ADD COLUMN colour TEXT")
+    b.do("INSERT INTO notes VALUES ('1', 'milk', NULL, 0, 'white')")
+    a.join()
+    b.join()
+
+    # Act
+    a.synced.apply("b", b.synced.changes("", 0), peer_has=("", 0))
+    a.do("UPDATE notes SET text = 'oat milk'")
+    b.synced.apply("a", a.synced.changes("", 0), peer_has=("", 0))
+
+    # Assert
+    assert a.synced.shape() == b.synced.shape()
+    assert a.rows(NOTES) == [("1", "oat milk", None, 0)]
+    assert b.rows("SELECT * FROM notes") == [("1", "oat milk", None, 0, "white")]
 
 
 def test_unreadable_changes_are_refused_and_change_nothing(a: Copy, b: Copy) -> None:

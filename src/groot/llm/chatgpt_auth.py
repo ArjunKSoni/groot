@@ -24,12 +24,12 @@ from typing import Any
 from urllib.parse import quote, urlencode
 
 import httpx2
-import jwt
 
 from groot.callback import wait_for_callback
 from groot.config import Settings
 from groot.domain.signins import Renewals
 from groot.errors import AuthError
+from groot.machine import or_run
 from groot.storage.files import exclusively, write_private
 
 ISSUER = "https://auth.openai.com"
@@ -61,7 +61,7 @@ SIGNED_OUT_ERRORS = frozenset(
         "refresh_token_reused",
     }
 )
-LOGIN_HINT = "sign in under Settings → Model, or run `groot chatgpt-login`"
+LOGIN_HINT = "sign in under Settings → Model" + or_run("chatgpt-login")
 # What the user's devices call this sign-in among them.
 SIGN_IN = "chatgpt"
 
@@ -210,6 +210,8 @@ def sign_in_path(settings: Settings) -> Path:
 
 def verify_id_token(token: str, *, client_id: str, nonce: str) -> dict[str, Any]:
     """Check the ID token's signature, issuer, audience, expiry and nonce."""
+    import jwt
+
     if not token:
         raise AuthError("ChatGPT sign-in returned no ID token")
     try:

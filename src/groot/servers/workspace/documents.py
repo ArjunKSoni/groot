@@ -8,8 +8,6 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
 
-from pypdf import PdfReader
-
 from groot.errors import ToolError
 from groot.servers.workspace.store import BODY_LIMIT
 
@@ -37,6 +35,8 @@ def text_of(path: Path) -> str:
 
 
 def _pdf(path: Path) -> str:
+    from pypdf import PdfReader
+
     pages: list[str] = []
     size = 0
     try:

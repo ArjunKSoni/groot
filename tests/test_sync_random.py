@@ -164,7 +164,7 @@ def everything(home: Home) -> dict[str, list[str]]:
         with db.reading() as conn:
             for table in db.tables.values():
                 rows = [dict(row) for row in conn.execute(f"SELECT * FROM {table.name}")]
-                kept = [{k: v for k, v in row.items() if k not in table.local} for row in rows]
+                kept = [{k: v for k, v in row.items() if k in table.columns} for row in rows]
                 found[f"{name}.{table.name}"] = sorted(json.dumps(row) for row in kept)
     return found
 

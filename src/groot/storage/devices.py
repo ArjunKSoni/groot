@@ -6,6 +6,9 @@ from datetime import datetime
 
 from groot.domain.devices import About, Device
 
+# Stands for this device, once the user has removed it from the others.
+_THIS = "this"
+
 
 class DeviceStore:
     def __init__(self, conn: sqlite3.Connection) -> None:
@@ -24,7 +27,9 @@ class DeviceStore:
         return _device(row) if row else None
 
     def removed(self) -> list[str]:
-        rows = self._conn.execute("SELECT id FROM devices WHERE removed_at IS NOT NULL")
+        rows = self._conn.execute(
+            "SELECT id FROM devices WHERE removed_at IS NOT NULL AND id != ?", (_THIS,)
+        )
         return [row["id"] for row in rows]
 
     def is_removed(self, device: str) -> bool:
@@ -73,6 +78,20 @@ class DeviceStore:
             "SELECT removed_at FROM devices WHERE removed_at IS NOT NULL AND told_at IS NULL"
         )
         return any(datetime.fromisoformat(row["removed_at"]) > since for row in rows)
+
+    def was_removed(self) -> bool:
+        """Whether the user removed this device from the others, and it hasn't been with any
+        since."""
+        return self.is_removed(_THIS)
+
+    def note_was_removed(self, now: datetime | None) -> None:
+        """None: that is over."""
+        if now is None:
+            with self._conn:
+                self._conn.execute("DELETE FROM devices WHERE id = ?", (_THIS,))
+        else:
+            self.remove(_THIS, now)
+            self.told(_THIS, now)
 
     def forget_all(self) -> None:
         with self._conn:

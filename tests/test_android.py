@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from groot.machine import or_run
+
 ROOT = Path(__file__).parents[1]
 BRIDGE = ROOT / "clients/android/src/main/python"
 
@@ -26,6 +28,7 @@ def phone(tmp_path: Path) -> dict[str, str]:
         "GROOT_ROOT": str(tmp_path),
         "GROOT_DATA_DIR": str(tmp_path),
         "GROOT_CAN_BE_MASTER": "false",
+        "GROOT_TIMEZONE": "Asia/Kolkata",
         "GROOT_TAKES_WORK": "false",
         "GROOT_PORT": str(port),
     }
@@ -69,7 +72,7 @@ print(json.dumps({
     assert {"computer", "desk", "reminders", "rules", "whiteboard"} <= own
     assert "I have two cats" in str(said["memory"])
     assert said["cards"] == []
-    assert "409" in str(said["refused"])
+    assert "no action 'nothing'" in str(said["refused"])
 
 
 def test_a_service_that_cannot_start_says_why_and_leaves_the_settings(
@@ -120,3 +123,77 @@ except GrootError as exc:
 
     # Assert
     assert said["said"] == "the sign-in was cancelled"
+
+
+def test_board_can_be_read_before_the_service_imports(phone: dict[str, str]) -> None:
+    # Arrange
+    script = """
+import json, sys, groot_android as groot
+from datetime import datetime, UTC
+from groot.config import Settings
+from groot.servers.whiteboard.store import BoardStore, Face
+store = BoardStore(Settings().board_path)
+store.add(Face("Note", body="Remember this"), datetime.now(UTC), kept=True)
+store.add(Face("Today", live="todos__list_todos", arguments={"secret": "hidden"}),
+          datetime.now(UTC), kept=False)
+store.close()
+print(json.dumps({"preview": json.loads(groot.preview("Asia/Kolkata")), "heavy":
+                  sorted({"fastapi", "mcp", "uvicorn", "groot.bootstrap", "groot.callback",
+                          "certifi", "webbrowser"} & sys.modules.keys())}))
+"""
+
+    # Act
+    said = in_the_app(phone, script)
+
+    # Assert
+    assert said["heavy"] == []
+    preview = said["preview"]
+    assert isinstance(preview, dict)
+    note, live = preview["cards"]
+    assert note["blocks"][0]["text"] == "Remember this"
+    assert live["blocks"] == []
+    assert "arguments" not in live
+    assert "hidden" not in str(said)
+
+
+def test_preview_respects_a_disabled_board(phone: dict[str, str]) -> None:
+    # Arrange
+    script = """
+import json, groot_android as groot
+from groot.config import Settings
+Settings().added_servers_path.write_text('disabled = ["whiteboard"]')
+print(json.dumps({"preview": groot.preview("Asia/Kolkata")}))
+"""
+
+    # Act
+    said = in_the_app(phone, script)
+
+    # Assert
+    assert said["preview"] is None
+
+
+def test_first_launch_preview_creates_no_database(phone: dict[str, str]) -> None:
+    # Arrange
+    script = """
+import json, groot_android as groot
+from groot.config import Settings
+preview = json.loads(groot.preview("Asia/Kolkata"))
+print(json.dumps({"preview": preview, "exists": Settings().board_path.exists()}))
+"""
+
+    # Act
+    said = in_the_app(phone, script)
+
+    # Assert
+    assert said == {"preview": {"cards": []}, "exists": False}
+
+
+def test_a_phone_is_never_told_to_use_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Arrange
+    monkeypatch.setattr("groot.machine.on_android", lambda: True)
+
+    # Act
+    hint = "sign in under Settings → Model" + or_run("chatgpt-login")
+
+    # Assert
+    assert hint == "sign in under Settings → Model"

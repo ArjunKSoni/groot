@@ -70,10 +70,11 @@ class PanelModel(private val app: GrootApp) {
     /** One question, and the id its stop shares: a late stop never ends another. */
     private class Turn(val question: String, val isSpoken: Boolean) {
         val id: String = UUID.randomUUID().toString().replace("-", "")
+        var sent = false
         var isStopped = false
     }
 
-    private var turn: Turn? = null
+    private var turn by mutableStateOf<Turn?>(null)
     private var makingWay: Job? = null
     /** Questions that went on in the background and haven't ended yet. */
     private var goingOn by mutableIntStateOf(0)
@@ -107,6 +108,19 @@ class PanelModel(private val app: GrootApp) {
 
     private suspend fun answer(mine: Turn) {
         makingWay?.join()
+        // A question typed during cold start may be stopped or replaced before it is sent.
+        if (!app.isAwake) {
+            snapshotFlow { turn !== mine || app.isAwake || app.trouble.isNotEmpty() }.first { it }
+        }
+        if (turn !== mine) return
+        if (!app.isAwake) {
+            turn = null
+            seedling.state = SeedlingState.IDLE
+            if (draft.isEmpty()) draft = mine.question
+            mode = PanelMode.Problem(app.trouble, isGroots = true)
+            return
+        }
+        mine.sent = true
         val output = Groot.ask(JSONObject().put("text", mine.question).put("voice_turn", mine.id))
         val reply = output.read { Reply(JSONObject(it)) }
         if (reply?.goesOn == true) goOn()
@@ -137,7 +151,7 @@ class PanelModel(private val app: GrootApp) {
     private fun makeWay() {
         val before = turn ?: return
         turn = null
-        makingWay = app.scope.launch { steer(before, makeWay = true) }
+        if (before.sent) makingWay = app.scope.launch { steer(before, makeWay = true) }
     }
 
     /** Stops the pending answer, or what is being said. */
@@ -150,7 +164,7 @@ class PanelModel(private val app: GrootApp) {
         mode = PanelMode.Ask
         app.scope.launch {
             seedling.state = SeedlingState.STOPPED
-            steer(mine, makeWay = false)
+            if (mine.sent) steer(mine, makeWay = false)
             delay(SHRUG)
             if (seedling.state == SeedlingState.STOPPED) seedling.state = SeedlingState.IDLE
         }
